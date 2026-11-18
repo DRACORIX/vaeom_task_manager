@@ -1,0 +1,61 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import cookie from "@fastify/cookie";
+import fstatic from "@fastify/static";
+import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
+import { auditRoutes } from "./audit.js";
+import { authRoutes } from "./auth.js";
+import type { Config } from "./config.js";
+import type { Db } from "./db.js";
+import { security } from "./security.js";
+import { taskRoutes } from "./tasks.js";
+import { updateRoutes } from "./update.js";
+
+export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
+
+export async function buildApp(cfg: Config, db: Db) {
+  const app = Fastify({
+    logger: cfg.NODE_ENV === "test" ? false : {
+      level: cfg.LOG_LEVEL,
+      redact: ["req.headers.cookie", "req.headers.authorization", "req.headers[\"x-csrf-token\"]", "res.headers[\"set-cookie\"]"],
+    },
+    trustProxy: cfg.TRUST_PROXY,
+    bodyLimit: 64 * 1024,
+    genReqId: () => randomUUID(),
+    routerOptions: { maxParamLength: 100 },
+  });
+
+  const routes: RouteInfo[] = [];
+  app.addHook("onRoute", (r) => {
+    const methods = Array.isArray(r.method) ? r.method : [r.method];
+    for (const m of methods) routes.push({ method: m, url: r.url, public: !!r.config?.public, role: r.config?.role });
+  });
+  app.decorate("routesList", routes);
+
+  await app.register(cookie);
+  await security(app, db, cfg);
+
+  app.get("/healthz", { config: { public: true }, logLevel: "warn" }, async () => ({ status: "ok" }));
+  await authRoutes(app, db, cfg);
+  await taskRoutes(app, db);
+  await updateRoutes(app, db, cfg);
+  await auditRoutes(app, db);
+
+  if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
+    await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method !== "GET" || req.url.startsWith("/api/")) return reply.code(404).send({ error: "Introuvable" });
+      return reply.header("Cache-Control", "no-store").sendFile("index.html");
+    });
+  } else {
+    app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: "Introuvable" }));
+  }
+  return app;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    routesList: RouteInfo[];
+  }
+}

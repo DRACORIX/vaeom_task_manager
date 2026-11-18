@@ -1,0 +1,43 @@
+import type { FastifyInstance } from "fastify";
+import { UpdateStatus } from "@vaeom/shared";
+import { audit } from "./audit.js";
+import type { Config } from "./config.js";
+import type { Db } from "./db.js";
+import { HttpError } from "./http.js";
+
+// L'URL de l'updater est fixe (configuration) : aucune URL fournie par l'utilisateur, pas de SSRF (A01:2025).
+export async function updateRoutes(app: FastifyInstance, db: Db, cfg: Config) {
+  const call = async (path: string, method: "GET" | "POST") => {
+    try {
+      const r = await fetch(new URL(path, cfg.UPDATER_URL), {
+        method,
+        headers: { authorization: `Bearer ${cfg.UPDATER_TOKEN}` },
+        signal: AbortSignal.timeout(8000),
+        redirect: "error",
+      });
+      if (!r.ok) throw new Error(String(r.status));
+      return UpdateStatus.parse(await r.json());
+    } catch (e) {
+      logWarn(app, e);
+      throw new HttpError(503, "Service de mise à jour injoignable");
+    }
+  };
+
+  app.get("/api/admin/update", { config: { role: "admin" } }, () => call("/status", "GET"));
+
+  app.post("/api/admin/update/check", { config: { role: "admin" } }, async (req) => {
+    audit(db, req, "maj.verification");
+    return call("/check", "POST");
+  });
+
+  app.post("/api/admin/update/apply", { config: { role: "admin", rateLimit: { max: 3, timeWindow: "10 minutes" } } }, async (req) => {
+    audit(db, req, "maj.lancement");
+    return call("/apply", "POST");
+  });
+
+  app.get("/api/version", async () => ({ version: cfg.APP_VERSION }));
+}
+
+function logWarn(app: FastifyInstance, e: unknown) {
+  app.log.warn({ err: e instanceof Error ? e.message : String(e) }, "updater injoignable");
+}

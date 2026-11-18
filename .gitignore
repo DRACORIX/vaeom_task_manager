@@ -1,0 +1,23 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-*
+*.log
+
+# Pilotage IA et kit : hors dépôt (kit = profil personnel, dépôt destiné à devenir public)
+pilotage/
+.claude/
+CLAUDE.local.md
+NV_PROJET_IA/
+
+*.pem
+*.key
+*.p12
+.DS_Store
+Thumbs.db

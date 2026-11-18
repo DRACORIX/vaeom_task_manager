@@ -1,0 +1,1 @@
+{ "name": "@vaeom/updater", "version": "0.1.0", "private": true, "type": "module", "scripts": { "build": "node build.mjs", "dev": "tsx watch src/index.ts" } }

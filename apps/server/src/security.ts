@@ -1,0 +1,129 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Role } from "@vaeom/shared";
+import type { Config } from "./config.js";
+import { type Db, now } from "./db.js";
+import { HttpError } from "./http.js";
+
+export const COOKIE = "__Host-vaeom_sid";
+const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export type SessionUser = { id: number; username: string; role: Role; csrfToken: string; sid: string };
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    public?: boolean;
+    role?: Role;
+  }
+  interface FastifyRequest {
+    user?: SessionUser;
+  }
+}
+
+export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+export const token = (bytes = 32) => randomBytes(bytes).toString("base64url");
+
+export function safeEqual(a: string, b: string): boolean {
+  const ha = createHash("sha256").update(a).digest();
+  const hb = createHash("sha256").update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+
+export function createSession(db: Db, cfg: Config, req: FastifyRequest, reply: FastifyReply, userId: number) {
+  const sid = token();
+  const csrf = token();
+  const t = new Date();
+  const expires = new Date(t.getTime() + cfg.SESSION_TTL_HOURS * 3600e3);
+  db.prepare(
+    "INSERT INTO sessions(id_hash,user_id,csrf_token,ip,user_agent,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
+  ).run(sha256(sid), userId, csrf, req.ip, (req.headers["user-agent"] ?? "").slice(0, 200), t.toISOString(), t.toISOString(), expires.toISOString());
+  reply.setCookie(COOKIE, sid, { path: "/", httpOnly: true, secure: true, sameSite: "strict", expires });
+  return csrf;
+}
+
+export function destroySession(db: Db, reply: FastifyReply, sid: string) {
+  db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(sid));
+  reply.clearCookie(COOKIE, { path: "/", httpOnly: true, secure: true, sameSite: "strict" });
+}
+
+function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
+  const row = db
+    .prepare(
+      `SELECT s.user_id id, u.username, u.role, s.csrf_token csrfToken, s.last_seen_at lastSeen, s.expires_at expires
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?`,
+    )
+    .get(sha256(sid)) as (Omit<SessionUser, "sid"> & { lastSeen: string; expires: string }) | undefined;
+  if (!row) return null;
+  const t = Date.now();
+  if (Date.parse(row.expires) < t || Date.parse(row.lastSeen) + cfg.SESSION_IDLE_MINUTES * 60e3 < t) {
+    db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(sid));
+    return null;
+  }
+  if (t - Date.parse(row.lastSeen) > 60e3) db.prepare("UPDATE sessions SET last_seen_at=? WHERE id_hash=?").run(now(), sha256(sid));
+  return { id: row.id, username: row.username, role: row.role, csrfToken: row.csrfToken, sid };
+}
+
+export async function security(app: FastifyInstance, db: Db, cfg: Config) {
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'"],
+        imgSrc: ["'self'", "data:"],
+        fontSrc: ["'self'"],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        upgradeInsecureRequests: [],
+      },
+    },
+    strictTransportSecurity: { maxAge: 31536000, includeSubDomains: true },
+    referrerPolicy: { policy: "no-referrer" },
+    crossOriginEmbedderPolicy: true,
+  });
+  app.addHook("onSend", async (_req, reply) => {
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+    reply.header("Cache-Control", reply.getHeader("Cache-Control") ?? "no-store");
+  });
+
+  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
+
+  // Contrôle d'accès refusé par défaut : toute route /api exige une session, sauf config.public.
+  // Décision sur le motif de route résolu par le routeur (après décodage), jamais sur l'URL brute : /%61pi/... = /api/...
+  app.addHook("onRequest", async (req) => {
+    if (!req.routeOptions.url?.startsWith("/api/")) return;
+    const sid = req.cookies[COOKIE];
+    if (sid && sid.length < 100) req.user = loadSession(db, cfg, sid) ?? undefined;
+
+    if (!SAFE.has(req.method)) {
+      const origin = req.headers.origin;
+      const site = req.headers["sec-fetch-site"];
+      if (origin ? origin !== cfg.PUBLIC_ORIGIN : site !== undefined && site !== "same-origin") {
+        throw new HttpError(403, "Origine refusée");
+      }
+    }
+
+    const rc = req.routeOptions.config;
+    if (rc.public) return;
+    if (!req.user) throw new HttpError(401, "Authentification requise");
+    if (!SAFE.has(req.method)) {
+      const h = req.headers["x-csrf-token"];
+      if (typeof h !== "string" || !safeEqual(h, req.user.csrfToken)) throw new HttpError(403, "Jeton CSRF invalide");
+    }
+    if (rc.role && req.user.role !== rc.role) throw new HttpError(403, "Accès refusé");
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    const e = err as { statusCode?: number; status?: number; message: string; code?: string };
+    const status = e instanceof HttpError ? e.status : (e.statusCode ?? 500);
+    if (status >= 500) req.log.error({ err }, "erreur interne");
+    const message = status >= 500 ? "Erreur interne" : status === 429 ? "Trop de requêtes" : e.message;
+    reply.code(status).send({ error: message });
+  });
+}

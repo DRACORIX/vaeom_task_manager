@@ -1,0 +1,76 @@
+name: vaeom
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=32m,mode=1777"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  app:
+    <<: *hardening
+    image: ${VAEOM_IMAGE:-ghcr.io/dracorix/task_manager}:latest
+    container_name: vaeom-app
+    labels: ["vaeom.role=app"]
+    environment:
+      PUBLIC_ORIGIN: https://${VAEOM_DOMAIN:?VAEOM_DOMAIN requis}
+      SETUP_TOKEN: ${SETUP_TOKEN:?}
+      UPDATER_TOKEN: ${UPDATER_TOKEN:?}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes: ["vaeom-data:/data"]
+    networks: [vaeom]
+    depends_on:
+      updater: { condition: service_healthy }
+    mem_limit: 512m
+    pids_limit: 200
+
+  # Seul service avec accès au socket Docker : aucun port publié, jeton obligatoire.
+  updater:
+    <<: *hardening
+    image: ${VAEOM_IMAGE:-ghcr.io/dracorix/task_manager}-updater:latest
+    container_name: vaeom-updater
+    environment:
+      VAEOM_IMAGE: ${VAEOM_IMAGE:-ghcr.io/dracorix/task_manager}
+      UPDATER_TOKEN: ${UPDATER_TOKEN:?}
+      REGISTRY_USER: ${REGISTRY_USER:-}
+      REGISTRY_TOKEN: ${REGISTRY_TOKEN:-}
+      AUTO_UPDATE: ${AUTO_UPDATE:-true}
+      CHECK_INTERVAL_HOURS: ${CHECK_INTERVAL_HOURS:-6}
+      VERIFY_SIGNATURE: ${VERIFY_SIGNATURE:-true}
+    group_add: ["${DOCKER_GID:?DOCKER_GID requis}"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - vaeom-data:/data
+      - vaeom-updater:/state
+    networks: [vaeom]
+    mem_limit: 256m
+    pids_limit: 100
+
+  caddy:
+    <<: *hardening
+    image: caddy:2.11.8-alpine
+    container_name: vaeom-caddy
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      VAEOM_DOMAIN: ${VAEOM_DOMAIN}
+      VAEOM_TLS: ${VAEOM_TLS:-internal}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [vaeom]
+    depends_on: [app]
+
+networks:
+  vaeom: {}
+
+volumes:
+  vaeom-data:
+  vaeom-updater:
+  caddy-data:
+  caddy-config:

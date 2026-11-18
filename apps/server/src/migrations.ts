@@ -1,0 +1,96 @@
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Db, now, tx } from "./db.js";
+
+// Règle : migrations append-only, jamais modifiées une fois publiées. C'est ce qui permet 1.2 -> 1.4 sans passer par 1.3.
+export const migrations: { id: number; name: string; sql: string }[] = [
+  {
+    id: 1,
+    name: "socle",
+    sql: `
+      CREATE TABLE users(
+        id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('admin','user')),
+        failed_logins INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE sessions(
+        id_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        csrf_token TEXT NOT NULL,
+        ip TEXT,
+        user_agent TEXT,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX sessions_user ON sessions(user_id);
+      CREATE TABLE tasks(
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK(status IN ('a_faire','en_cours','fait')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX tasks_owner ON tasks(owner_id);
+      CREATE TABLE audit(
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT,
+        action TEXT NOT NULL,
+        ip TEXT,
+        detail TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX audit_at ON audit(at);`,
+  },
+];
+
+export class DowngradeError extends Error {}
+
+const KEEP_BACKUPS = 5;
+
+export function migrate(db: Db, opts: { dataDir: string | null; appVersion: string }) {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations(
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL, app_version TEXT NOT NULL)`);
+  const done = new Set((db.prepare("SELECT id FROM schema_migrations").all() as { id: number }[]).map((r) => r.id));
+  const dbMax = Math.max(0, ...done);
+  const known = migrations.at(-1)?.id ?? 0;
+  if (dbMax > known) {
+    throw new DowngradeError(`Base au schéma ${dbMax}, application au schéma ${known} : retour arrière interdit.`);
+  }
+  const pending = migrations.filter((m) => !done.has(m.id));
+  if (!pending.length) return { applied: [] as number[], backup: null as string | null };
+
+  let backup: string | null = null;
+  if (opts.dataDir && done.size > 0) backup = snapshot(db, opts.dataDir, opts.appVersion, dbMax, known);
+
+  const ins = db.prepare("INSERT INTO schema_migrations(id,name,applied_at,app_version) VALUES(?,?,?,?)");
+  for (const m of pending) {
+    tx(db, () => {
+      db.exec(m.sql);
+      ins.run(m.id, m.name, now(), opts.appVersion);
+    });
+  }
+  return { applied: pending.map((m) => m.id), backup };
+}
+
+function snapshot(db: Db, dataDir: string, appVersion: string, from: number, to: number): string {
+  const dir = join(dataDir, "backups");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, `pre-${Date.now()}-${appVersion.replace(/[^\w.-]/g, "_")}.db`);
+  db.prepare("VACUUM INTO ?").run(file);
+  // Lu par l'updater pour restaurer la base en cas de retour arrière.
+  writeFileSync(
+    join(dir, "last-migration.json"),
+    JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now() }),
+    { mode: 0o600 },
+  );
+  const olds = readdirSync(dir).filter((f) => f.startsWith("pre-") && f.endsWith(".db")).sort();
+  for (const f of olds.slice(0, Math.max(0, olds.length - KEEP_BACKUPS))) rmSync(join(dir, f));
+  return file;
+}

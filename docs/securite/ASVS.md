@@ -1,0 +1,21 @@
+# ASVS 5.0 niveau 2 : exigences couvertes (socle v0.1)
+
+> Statut : ✅ couvert et prouvé · 🟡 partiel · ⬜ à faire (lot indiqué). Preuve = test ou job CI.
+
+| Chapitre | Exigence clé | Statut | Preuve / note |
+|---|---|---|---|
+| V1 Encodage et injection | Requêtes paramétrées, encodage de sortie (React) | ✅ | `csrf-injection.test.ts`, `xss.test.tsx` |
+| V2 Validation | Validation positive côté serveur (Zod strict) | ✅ | `packages/shared`, tests 400 |
+| V3 Sécurité web frontale | CSP, HSTS, cookies, anti-clickjacking | ✅ | `headers.test.ts` |
+| V4 API | Contrôle d'accès par route, méthodes explicites | ✅ | `access.test.ts` |
+| V6 Authentification | Longueur ≥ 12, pas de règle de composition, verrouillage, limitation | ✅ | `auth.test.ts` |
+| V6 Authentification | MFA (TOTP / WebAuthn) | ⬜ | Lot 2 |
+| V6 Authentification | Contrôle contre mots de passe compromis | ⬜ | Lot 2 (liste locale, pas d'appel externe) |
+| V7 Sessions | Jeton aléatoire, rotation, expiration absolue et d'inactivité, révocation | ✅ | `auth.test.ts` |
+| V8 Autorisation | Refus par défaut, IDOR | ✅ | `access.test.ts` |
+| V11 Cryptographie | argon2id, aléa CSPRNG, temps constant | ✅ | `passwords.ts`, `security.ts` |
+| V12 Communications | TLS 1.2+ (Caddy par défaut) | ✅ | `deploy/Caddyfile` |
+| V13 Configuration | Secrets hors dépôt, `*_FILE` supporté, durcissement conteneurs | ✅ | `.gitignore`, `docker-compose.yml`, gitleaks |
+| V14 Données | Sauvegarde avant migration | 🟡 | Sauvegarde planifiée et chiffrée : lot 2 |
+| V15 Code sécurisé et architecture | SBOM, dépendances auditées, signature | ✅ | `release.yml`, CI |
+| V16 Journalisation | Événements de sécurité journalisés, sans secret | ✅ | `auth.test.ts`, masquage pino |
