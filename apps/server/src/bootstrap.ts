@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "./passwords.js";
 // Alphabets sans caractères ambigus (i, l, o, 0, 1, I, O).
 export const ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz";
 const PWD_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const KEY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const KEY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // gitleaks:allow (alphabet, pas un secret)
 
 const pick = (alphabet: string, n: number) => Array.from({ length: n }, () => alphabet[randomInt(alphabet.length)]).join("");
 const groups = (s: string) => s.match(/.{1,5}/g)!.join("-");
