@@ -1,0 +1,52 @@
+# Tutoriel : premier accès administrateur et récupération
+
+## Ce qui se passe à l'installation
+Au premier démarrage, l'application crée seule le compte **administrateur local**. Il n'y a ni écran d'installation ni jeton à saisir. Elle génère :
+
+| Élément | Format | Exemple |
+|---|---|---|
+| Identifiant | 20 lettres minuscules, sans `i`, `l`, `o` | `vnmmkcecexqtpvjfdfkj` |
+| Mot de passe | 20 caractères en groupes de 5, sans caractères ambigus | `Kq7Rt-mZ2pa-...` |
+| Clé de récupération | 30 caractères en groupes de 5 | `H7KQ2-...` |
+
+Ces trois éléments ne sont affichés **qu'une seule fois**. Le serveur ne garde que des empreintes irréversibles (argon2id). Personne, pas même l'hébergeur, ne peut les relire.
+
+## 1. Récupérer les identifiants
+**Avec le script d'installation** : `install.sh` les affiche automatiquement à la fin. Il n'y a rien d'autre à faire.
+
+**Sinon** (installation manuelle, ou affichage manqué), sur le serveur :
+```bash
+cd /opt/vaeom
+sudo docker compose exec app /nodejs/bin/node /app/server.mjs premier-acces
+```
+- La première exécution affiche les identifiants et les détruit.
+- Les suivantes répondent « déjà récupérés ».
+
+**Ranger les trois éléments dans un gestionnaire de mots de passe** (KeePass, Bitwarden…). La clé de récupération se range à part : c'est la clé de secours.
+
+## 2. Se connecter
+1. Ouvrir `https://<votre-domaine>`.
+2. Saisir l'identifiant et le mot de passe.
+3. Recommandé : **Compte → Changer le mot de passe**.
+
+## 3. Accès perdu (mot de passe oublié, compte verrouillé)
+Sur le serveur :
+```bash
+cd /opt/vaeom
+sudo docker compose exec app /nodejs/bin/node /app/server.mjs reset-admin
+```
+1. Coller la clé de récupération, puis appuyer sur Entrée. Les tirets et la casse sont ignorés.
+2. Le serveur affiche un **nouveau mot de passe** et une **nouvelle clé de récupération**. L'ancienne clé ne fonctionne plus.
+3. Les sessions ouvertes de l'administrateur sont fermées, et le compte est déverrouillé.
+4. Ranger la nouvelle clé à la place de l'ancienne.
+
+Chaque tentative, réussie ou non, est inscrite au journal d'audit (Admin → Audit).
+
+## 4. Clé de récupération perdue aussi
+Il faut un accès root au serveur et une restauration de sauvegarde. Aucune porte dérobée n'existe, par conception.
+
+## En développement (poste local)
+```bash
+npm run premier-acces   # affiche les identifiants (une seule fois)
+npm run reset-admin     # demande la clé de récupération
+```

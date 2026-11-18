@@ -4,7 +4,6 @@ export const Username = z.string().trim().min(3).max(64).regex(/^[a-zA-Z0-9._-]+
 // ASVS V2.1 : 12 caractères minimum, 128 maximum, pas de règle de composition.
 export const Password = z.string().min(12).max(128);
 
-export const SetupBody = z.object({ setupToken: z.string().min(16).max(256), username: Username, password: Password }).strict();
 export const LoginBody = z.object({ username: Username, password: z.string().min(1).max(128) }).strict();
 
 export const Role = z.enum(["admin", "user"]);

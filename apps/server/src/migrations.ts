@@ -48,6 +48,11 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       );
       CREATE INDEX audit_at ON audit(at);`,
   },
+  {
+    id: 2,
+    name: "parametres",
+    sql: `CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

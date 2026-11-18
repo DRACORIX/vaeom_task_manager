@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ORIGIN, auth, createUser, makeApp, setupAdmin } from "./helpers.js";
 
-const PUBLIC = ["GET /healthz", "GET /api/auth/setup", "POST /api/auth/setup", "POST /api/auth/login"];
+const PUBLIC = ["GET /healthz", "POST /api/auth/login"];
 
 // OWASP A01:2025 Contrôle d'accès défaillant
 describe("contrôle d'accès", () => {
@@ -47,7 +47,7 @@ describe("contrôle d'accès", () => {
 
   it("refuse l'assignation de masse (champ role dans le corps)", async () => {
     const { app } = await makeApp();
-    const r = await app.inject({ method: "POST", url: "/api/auth/setup", headers: { origin: ORIGIN }, payload: { setupToken: "s".repeat(40), username: "x1x", password: "motdepasse-solide-1", role: "admin" } });
+    const r = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN }, payload: { username: "x1x", password: "motdepasse-solide-1", role: "admin" } });
     expect(r.statusCode).toBe(400);
   });
 
@@ -57,7 +57,7 @@ describe("contrôle d'accès", () => {
     for (const url of ["/%61pi/admin/audit", "/%61%70%69/tasks", "/api/admin/%61udit", "/api//admin/audit", "/API/admin/audit"]) {
       const r = await app.inject({ url });
       expect([401, 404], url).toContain(r.statusCode);
-      expect(r.body, url).not.toContain("setup.admin_cree");
+      expect(r.body, url).not.toContain("auth.connexion");
     }
     const post = await app.inject({ method: "POST", url: "/%61pi/admin/update/apply", headers: { origin: ORIGIN }, payload: {} });
     expect(post.statusCode).toBe(401);

@@ -19,6 +19,9 @@ export function Login({ onDone }: { onDone: (m: Me) => void }) {
         <ErrorText error={m.error} />
         <button className="btn-primary w-full" disabled={m.isPending}>Se connecter</button>
       </form>
+      <p className="mt-4 text-xs text-zinc-500">
+        Premier accès : identifiant et mot de passe fournis à l'installation (commande <code>premier-acces</code> sur le serveur).
+      </p>
     </AuthCard>
   );
 }

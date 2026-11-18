@@ -12,7 +12,7 @@ curl -fsSL -H "Authorization: token <JETON>" -H "Accept: application/vnd.github.
 sudo bash install.sh
 ```
 - Dépôt privé : `<JETON>` = jeton GitHub classique avec les droits `repo` (lecture) et `read:packages`. Une fois le dépôt public, il ne faut plus de jeton.
-- Le script demande le domaine (ou l'IP), le mode de certificat et l'activation des mises à jour automatiques. Il génère les secrets (`/opt/vaeom/.env`, droits 600), démarre l'outil et affiche le **jeton d'installation** pour créer le compte administrateur sur `https://<domaine>`.
+- Le script demande le domaine (ou l'IP), le mode de certificat et l'activation des mises à jour automatiques. Il génère les secrets (`/opt/vaeom/.env`, droits 600), démarre l'outil et affiche **une seule fois** les identifiants administrateur (identifiant, mot de passe, clé de récupération). Tutoriel : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
 ## Mettre à jour
 Rien à faire : l'outil vérifie au démarrage et toutes les 6 h, puis se met à jour vers la dernière version (sans passer par les versions intermédiaires). Le bouton **Mises à jour → Mettre à jour** est aussi disponible. En cas d'échec, l'ancienne version et la base sont restaurées automatiquement. Détails : [`docs/MISE-A-JOUR.md`](docs/MISE-A-JOUR.md).
@@ -31,9 +31,10 @@ npm run dev        # API :8080 + interface http://localhost:5173 (rechargement �
 npm run verify     # lint (règles sécurité), types, tests, audit des dépendances
 npm run build
 ```
-1. Ouvrir http://localhost:5173 → écran d'installation.
-2. Jeton d'installation (dev uniquement) : `dev-setup-token-dev-setup-token-0000`. Choisir un identifiant et un mot de passe (≥ 12 caractères).
-3. Base locale : `data/vaeom.db`. Pour repartir de zéro, supprimer `data/`.
+1. Récupérer les identifiants admin (une seule fois) : `npm run premier-acces`.
+2. Ouvrir http://localhost:5173 et se connecter.
+3. Accès perdu : `npm run reset-admin` (demande la clé de récupération).
+4. Base locale : `data/vaeom.db`. Pour repartir de zéro : arrêter, supprimer `data/`, relancer.
 
 La page **Mises à jour** affiche une erreur en dev : l'updater n'existe qu'avec Docker.
 Architecture et décisions : [`docs/adr/`](docs/adr/). Instructions pour l'IA : [`CLAUDE.md`](CLAUDE.md).

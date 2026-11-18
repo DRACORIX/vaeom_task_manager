@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
-import { LoginBody, Password, SetupBody } from "@vaeom/shared";
+import { LoginBody, Password } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import type { Config } from "./config.js";
-import { type Db, now, tx } from "./db.js";
+import { type Db, tx } from "./db.js";
 import { HttpError, noContent, parse } from "./http.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./passwords.js";
-import { COOKIE, createSession, destroySession, safeEqual, sha256 } from "./security.js";
+import { COOKIE, createSession, destroySession, sha256 } from "./security.js";
 
 const MAX_FAILS = 10;
 const LOCK_MINUTES = 15;
@@ -15,28 +15,6 @@ const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip:
 type UserRow = { id: number; username: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null };
 
 export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
-  const hasUsers = () => !!db.prepare("SELECT 1 FROM users LIMIT 1").get();
-
-  app.get("/api/auth/setup", { config: { public: true } }, async () => ({ required: !hasUsers() }));
-
-  app.post("/api/auth/setup", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
-    const body = parse(SetupBody, req.body);
-    if (!safeEqual(body.setupToken, cfg.SETUP_TOKEN)) {
-      audit(db, req, "setup.refuse", "", body.username);
-      throw new HttpError(403, "Jeton d'installation invalide");
-    }
-    const hash = await hashPassword(body.password);
-    const id = tx(db, () => {
-      if (hasUsers()) throw new HttpError(409, "Installation déjà effectuée");
-      return Number(
-        db.prepare("INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,'admin',?)").run(body.username, hash, now()).lastInsertRowid,
-      );
-    });
-    const csrfToken = createSession(db, cfg, req, reply, id);
-    audit(db, req, "setup.admin_cree", "", body.username);
-    return { id, username: body.username, role: "admin", csrfToken };
-  });
-
   app.post("/api/auth/login", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
     const body = parse(LoginBody, req.body);
     const u = db.prepare("SELECT * FROM users WHERE username=?").get(body.username) as UserRow | undefined;

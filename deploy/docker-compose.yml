@@ -18,7 +18,6 @@ services:
     labels: ["vaeom.role=app"]
     environment:
       PUBLIC_ORIGIN: https://${VAEOM_DOMAIN:?VAEOM_DOMAIN requis}
-      SETUP_TOKEN: ${SETUP_TOKEN:?}
       UPDATER_TOKEN: ${UPDATER_TOKEN:?}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes: ["vaeom-data:/data"]

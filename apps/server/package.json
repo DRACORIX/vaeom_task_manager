@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/dev.ts",
+    "cli": "tsx src/dev.ts",
     "build": "node build.mjs"
   },
   "dependencies": {

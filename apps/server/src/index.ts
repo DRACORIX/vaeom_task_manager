@@ -1,7 +1,8 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildApp } from "./app.js";
 import { pruneAudit } from "./audit.js";
+import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, takeFirstAccess } from "./bootstrap.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { DowngradeError, migrate } from "./migrations.js";
@@ -16,6 +17,30 @@ try {
 } catch (e) {
   console.error(JSON.stringify({ msg: e instanceof Error ? e.message : String(e) }));
   process.exit(e instanceof DowngradeError ? 3 : 1);
+}
+
+// Commandes console : docker compose exec app /nodejs/bin/node /app/server.mjs <commande>
+const cmd = process.argv[2];
+if (cmd === "premier-acces") {
+  console.log(takeFirstAccess(cfg.DATA_DIR) ?? "Identifiants initiaux déjà récupérés (affichage unique). En cas de perte : commande reset-admin.");
+  process.exit(0);
+}
+if (cmd === "reset-admin") {
+  // Clé lue sur l'entrée standard, jamais en argument (visible dans la liste des processus et l'historique du shell).
+  process.stdout.write("Clé de récupération : ");
+  const key = readFileSync(0, "utf8").split(/\r?\n/)[0] ?? "";
+  const out = await resetAdmin(db, key);
+  console.log(out ? `\n${out}` : "\nClé invalide. Tentative journalisée.");
+  process.exit(out ? 0 : 1);
+}
+if (cmd) {
+  console.error(`Commande inconnue : ${cmd}. Disponibles : premier-acces, reset-admin.`);
+  process.exit(2);
+}
+
+await ensureAdmin(db, cfg.DATA_DIR);
+if (existsSync(join(cfg.DATA_DIR, FIRST_ACCESS_FILE))) {
+  console.log(JSON.stringify({ msg: "Identifiants administrateur en attente de récupération : commande premier-acces (affichage unique)." }));
 }
 pruneAudit(db);
 db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOString());

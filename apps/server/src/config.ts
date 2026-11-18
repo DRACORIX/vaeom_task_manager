@@ -9,7 +9,6 @@ const Env = z.object({
   DATA_DIR: z.string().default("/data").transform((p) => resolve(p)),
   WEB_DIR: z.string().default("/app/web").transform((p) => resolve(p)),
   PUBLIC_ORIGIN: z.url().transform((u) => new URL(u).origin),
-  SETUP_TOKEN: z.string().min(32),
   UPDATER_URL: z.url().default("http://updater:8081"),
   UPDATER_TOKEN: z.string().min(32),
   TRUST_PROXY: z.string().default("loopback,uniquelocal"),
@@ -20,7 +19,7 @@ const Env = z.object({
 });
 export type Config = z.infer<typeof Env>;
 
-const SECRET_KEYS = ["SETUP_TOKEN", "UPDATER_TOKEN"] as const;
+const SECRET_KEYS = ["UPDATER_TOKEN"] as const;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const merged: Record<string, string | undefined> = { ...env };

@@ -4,16 +4,17 @@ import { openDb } from "../src/db.js";
 import { migrate } from "../src/migrations.js";
 
 export const ORIGIN = "https://vaeom.test";
-export const SETUP = "s".repeat(40);
+const dbOf = new WeakMap<object, import("../src/db.js").Db>();
 
 export async function makeApp(over: Record<string, string> = {}, before?: (app: Awaited<ReturnType<typeof buildApp>>) => void) {
   const cfg = loadConfig({
-    NODE_ENV: "test", PUBLIC_ORIGIN: ORIGIN, SETUP_TOKEN: SETUP, UPDATER_TOKEN: "u".repeat(40),
+    NODE_ENV: "test", PUBLIC_ORIGIN: ORIGIN, UPDATER_TOKEN: "u".repeat(40),
     UPDATER_URL: "http://127.0.0.1:9", WEB_DIR: "/nonexistent", APP_VERSION: "1.0.0", ...over,
   });
   const db = openDb(":memory:");
   migrate(db, { dataDir: null, appVersion: cfg.APP_VERSION });
   const app = await buildApp(cfg, db);
+  dbOf.set(app, db);
   before?.(app);
   await app.ready();
   return { app, db, cfg };
@@ -28,10 +29,9 @@ export function cookieOf(res: { headers: Record<string, unknown> }): string {
   return first.split(";")[0]!;
 }
 
+// Admin créé comme au premier démarrage (base directe), puis connecté.
 export async function setupAdmin(app: App, username = "admin", password = "motdepasse-solide-1"): Promise<Session> {
-  const r = await app.inject({ method: "POST", url: "/api/auth/setup", headers: { origin: ORIGIN }, payload: { setupToken: SETUP, username, password } });
-  if (r.statusCode !== 200) throw new Error(r.body);
-  return { cookie: cookieOf(r), csrf: r.json().csrfToken };
+  return createUser(app, dbOf.get(app)!, username, password, "admin");
 }
 
 export async function createUser(app: App, db: import("../src/db.js").Db, username: string, password = "motdepasse-solide-2", role = "user") {

@@ -81,10 +81,14 @@ jobs:
         run: |
           docker run -d --name vaeom --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
             -p 8080:8080 -e PUBLIC_ORIGIN=http://localhost:8080 \
-            -e SETUP_TOKEN=$(openssl rand -hex 24) -e UPDATER_TOKEN=$(openssl rand -hex 24) vaeom:ci
+            -e UPDATER_TOKEN=$(openssl rand -hex 24) vaeom:ci
           for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' vaeom)" = healthy ] && break; sleep 2; done
           docker inspect -f '{{.State.Health.Status}}' vaeom | grep -q healthy
           test "$(docker exec vaeom /nodejs/bin/node -e 'console.log(process.getuid())')" = 65532
+      - name: Premier accès affiché une seule fois
+        run: |
+          docker exec vaeom /nodejs/bin/node /app/server.mjs premier-acces | grep -Eq 'Identifiant +: [a-hj-km-np-z]{20}$'
+          docker exec vaeom /nodejs/bin/node /app/server.mjs premier-acces | grep -q 'déjà récupérés'
       - name: OWASP ZAP baseline (DAST)
         uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
         with:

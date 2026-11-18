@@ -24,8 +24,6 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
-  setupRequired: () => req<{ required: boolean }>("GET", "/api/auth/setup"),
-  setup: (b: { setupToken: string; username: string; password: string }) => req<Me>("POST", "/api/auth/setup", b),
   login: (b: { username: string; password: string }) => req<Me>("POST", "/api/auth/login", b),
   logout: () => req<void>("POST", "/api/auth/logout"),
   me: () => req<Me>("GET", "/api/auth/me"),

@@ -33,7 +33,6 @@ else
   cat > .env <<EOF
 VAEOM_DOMAIN=${VAEOM_DOMAIN}
 VAEOM_TLS=${VAEOM_TLS}
-SETUP_TOKEN=$(secret)
 UPDATER_TOKEN=$(secret)
 REGISTRY_USER=${REGISTRY_USER}
 REGISTRY_TOKEN=${REGISTRY_TOKEN}
@@ -58,6 +57,12 @@ fi
 docker compose pull
 docker compose up -d
 
+echo "Démarrage…"
+for _ in $(seq 1 60); do
+  [[ "$(docker inspect -f '{{.State.Health.Status}}' vaeom-app 2>/dev/null)" == healthy ]] && break; sleep 3
+done
+[[ "$(docker inspect -f '{{.State.Health.Status}}' vaeom-app 2>/dev/null)" == healthy ]] || die "l'application ne démarre pas : docker compose logs app"
+
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
 fi
@@ -65,8 +70,9 @@ fi
 cat <<EOF
 
 Vaeom Task Manager est lancé : https://${VAEOM_DOMAIN}
-Jeton d'installation (à saisir une seule fois pour créer l'administrateur) :
-  ${SETUP_TOKEN}
+
+$(docker compose exec -T app /nodejs/bin/node /app/server.mjs premier-acces)
+
 Fichiers : ${DIR} (.env en 600, à sauvegarder avec le volume vaeom-data).
 Journaux : cd ${DIR} && docker compose logs -f
 EOF

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ORIGIN, SETUP, auth, cookieOf, createUser, makeApp, setupAdmin } from "./helpers.js";
+import { ORIGIN, auth, cookieOf, createUser, makeApp, setupAdmin } from "./helpers.js";
 
 type App = Awaited<ReturnType<typeof makeApp>>["app"];
 const login = (app: App, username: string, password: string, ip = "10.0.0.1") =>
@@ -7,24 +7,10 @@ const login = (app: App, username: string, password: string, ip = "10.0.0.1") =>
 
 // OWASP A07:2025 Identification et authentification
 describe("authentification", () => {
-  it("installation : jeton obligatoire, une seule fois", async () => {
-    const { app } = await makeApp();
-    const bad = await app.inject({ method: "POST", url: "/api/auth/setup", headers: { origin: ORIGIN }, payload: { setupToken: "x".repeat(40), username: "admin", password: "motdepasse-solide-1" } });
-    expect(bad.statusCode).toBe(403);
-    await setupAdmin(app);
-    const again = await app.inject({ method: "POST", url: "/api/auth/setup", headers: { origin: ORIGIN }, payload: { setupToken: SETUP, username: "admin2", password: "motdepasse-solide-1" } });
-    expect(again.statusCode).toBe(409);
-  });
-
-  it("refuse un mot de passe de moins de 12 caractères", async () => {
-    const { app } = await makeApp();
-    const r = await app.inject({ method: "POST", url: "/api/auth/setup", headers: { origin: ORIGIN }, payload: { setupToken: SETUP, username: "admin", password: "court" } });
-    expect(r.statusCode).toBe(400);
-  });
-
   it("cookie de session : __Host-, HttpOnly, Secure, SameSite=Strict", async () => {
     const { app } = await makeApp();
-    const r = await app.inject({ method: "POST", url: "/api/auth/setup", headers: { origin: ORIGIN }, payload: { setupToken: SETUP, username: "admin", password: "motdepasse-solide-1" } });
+    await setupAdmin(app);
+    const r = await login(app, "admin", "motdepasse-solide-1");
     const c = String(r.headers["set-cookie"]);
     expect(c).toMatch(/^__Host-vaeom_sid=/);
     expect(c).toContain("HttpOnly");
@@ -32,6 +18,13 @@ describe("authentification", () => {
     expect(c).toContain("SameSite=Strict");
     expect(c).toContain("Path=/");
     expect(c).not.toContain("Domain=");
+  });
+
+  it("refuse un nouveau mot de passe de moins de 12 caractères", async () => {
+    const { app } = await makeApp();
+    const s = await setupAdmin(app);
+    const r = await app.inject({ method: "POST", url: "/api/auth/password", headers: auth(s), payload: { current: "motdepasse-solide-1", next: "court" } });
+    expect(r.statusCode).toBe(400);
   });
 
   it("message identique pour compte inconnu et mauvais mot de passe", async () => {
@@ -93,6 +86,6 @@ describe("authentification", () => {
     await setupAdmin(app);
     await login(app, "admin", "mauvais-mot-de-passe");
     const actions = (db.prepare("SELECT action FROM audit ORDER BY id").all() as { action: string }[]).map((r) => r.action);
-    expect(actions).toEqual(["setup.admin_cree", "auth.echec"]);
+    expect(actions).toEqual(["auth.connexion", "auth.echec"]);
   });
 });
