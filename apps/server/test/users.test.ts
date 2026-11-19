@@ -62,7 +62,7 @@ describe("inscription libre", () => {
     const { app } = await makeApp();
     const s = await setupAdmin(app);
     const put = await app.inject({ method: "PUT", url: "/api/admin/settings", headers: auth(s), payload: { registrationOpen: false } });
-    expect(put.json()).toEqual({ registrationOpen: false });
+    expect(put.json()).toEqual({ registrationOpen: false, timezone: "Europe/Paris" });
     expect((await app.inject({ url: "/api/auth/registration" })).json()).toEqual({ open: false });
     expect((await register(app, { firstName: "A", lastName: "B", password: STRONG })).statusCode).toBe(403);
   });

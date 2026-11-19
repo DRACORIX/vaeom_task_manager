@@ -1,0 +1,68 @@
+# Tutoriel : agenda, jours fériés et fuseau horaire
+
+L'**Agenda** est la page d'accueil. Il réunit vos tâches et celles des équipes dont vous voyez le calendrier.
+
+## Les vues
+| Vue | Touche | Contenu |
+|---|---|---|
+| Mois | `1` | Le mois en grille. Jusqu'à 3 tâches par jour, puis « + N autres » |
+| Semaine | `2` | Les 7 jours (ou 5) heure par heure, avec une ligne « Journée » pour les tâches sans heure |
+| Jour | `3` | Une journée heure par heure |
+
+- **Naviguer** : `←` / `→`, ou les flèches à côté de **Aujourd'hui**.
+- **Revenir à aujourd'hui** : `t`.
+- **Dans la vue Mois**, cliquer sur le numéro d'un jour ouvre ce jour.
+- Les raccourcis sont des touches simples, sans conflit avec le navigateur, et ne s'activent pas pendant une saisie.
+
+## Voir les week-ends
+La case **Voir les week-ends** affiche ou masque samedi et dimanche, en vue Mois comme en vue Semaine. Le choix est mémorisé sur ce navigateur.
+
+## Repères
+- **Aujourd'hui** : numéro sur pastille orange. En vue Semaine et Jour, une **ligne orange** marque l'heure actuelle.
+- **Passé** : estompé. **Futur** : normal.
+- **Tâche importante** : fond rouge hachuré qui défile très lentement, et petite flamme. L'animation s'arrête si le système demande de réduire les animations.
+- **Jour férié** : étiquette tramée (« Toussaint ») et colonne légèrement teintée, comme les week-ends.
+- **Tâche faite** : barrée, en gris.
+
+## Ajouter une tâche
+- **Nouvelle tâche**, ou la touche `n`.
+- Ou cliquer :
+  - sur un jour en vue Mois (tâche « journée ») ;
+  - sur une heure en vue Semaine ou Jour (créneau d'une heure, modifiable).
+
+Dans la fenêtre :
+| Champ | Rôle |
+|---|---|
+| Titre | Obligatoire, 200 caractères au plus |
+| Notes | Facultatif, 10 000 caractères au plus |
+| Date | Sans date, la tâche reste « à planifier » (liste **Tâches**) |
+| Début / Fin | Sans heure, la tâche occupe la journée. Avec heures, il faut les deux, la fin après le début |
+| Calendrier | Le vôtre (privé) ou celui d'une équipe où vous avez « Ajouter » |
+| Importante | Hachures rouges dans l'agenda |
+
+**Annuler** (ou `Échap`) ferme la fenêtre sans rien enregistrer.
+
+## Modifier, terminer, supprimer
+Cliquer sur une tâche. Selon vos droits :
+- les champs sont modifiables ou grisés ;
+- la case **Faite** est proposée ;
+- **Supprimer** apparaît si vous avez le droit.
+
+Voir [équipes et droits](equipes-et-droits.md).
+
+## Jours fériés (administrateur)
+**Administration → Paramètres → Jours fériés** :
+1. **Pays** : France (11 jours légaux, fêtes mobiles calculées chaque année : Pâques, Ascension, Pentecôte), ou Aucun.
+2. **Alsace-Moselle** : ajoute le Vendredi saint et la Saint-Étienne.
+3. **Décocher** un jour que l'entreprise travaille (souvent le lundi de Pentecôte).
+4. **Jours de l'entreprise** : ajouter une date et un libellé (« Pont de l'Ascension », « Fermeture annuelle »).
+5. **Enregistrer** : l'agenda de tout le monde est à jour, et le changement est inscrit au journal.
+
+## Fuseau horaire (administrateur)
+**Administration → Paramètres → Fuseau horaire**. Choisir celui du pays de l'installation (par défaut `Europe/Paris`).
+
+- Les heures sont stockées en temps universel (UTC) et affichées dans ce fuseau.
+- Une réunion à 9 h reste à 9 h après le passage à l'heure d'été ou d'hiver.
+- Une heure qui n'existe pas (2 h 30 le jour du passage à l'heure d'été) est décalée à 3 h 30.
+
+Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).

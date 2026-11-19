@@ -15,4 +15,4 @@ Acceptée (2026-11-18), validée par l'humain le 2026-11-18.
 
 ## Conséquences
 - **[+]** Aucune fuite de données personnelles au passage en public.
-- **[-]** La mémoire n'est pas sauvegardée par Git tant que le dépôt dédié n'existe pas (copie actuelle : `Z:\19_Outils_Scripts\01_VAEOM_Task_Manager\NV_PROJET_IA`).
+- **[-]** La mémoire n'est pas sauvegardée par Git tant que le dépôt dédié n'existe pas (copie actuelle sur le partage réseau Z:).

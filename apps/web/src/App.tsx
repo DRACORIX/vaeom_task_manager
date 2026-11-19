@@ -4,6 +4,9 @@ import { Navigate, Route, Routes } from "react-router";
 import { api, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
 import { Account } from "./pages/Account";
+import { Agenda } from "./pages/Agenda";
+import { Settings } from "./pages/Settings";
+import { Teams } from "./pages/Teams";
 import { Audit } from "./pages/Audit";
 import { Login } from "./pages/Login";
 import { Tasks } from "./pages/Tasks";
@@ -40,9 +43,12 @@ export function App() {
   return (
     <Layout me={me.data}>
       <Routes>
-        <Route path="/" element={<Tasks />} />
+        <Route path="/" element={<Agenda me={me.data} />} />
+        <Route path="/taches" element={<Tasks />} />
+        <Route path="/equipes" element={<Teams me={me.data} />} />
         <Route path="/compte" element={<Account />} />
         {admin && <Route path="/admin/utilisateurs" element={<Users />} />}
+        {admin && <Route path="/admin/parametres" element={<Settings />} />}
         {admin && <Route path="/admin/mises-a-jour" element={<Updates />} />}
         {admin && <Route path="/admin/audit" element={<Audit />} />}
         <Route path="*" element={<Navigate to="/" replace />} />

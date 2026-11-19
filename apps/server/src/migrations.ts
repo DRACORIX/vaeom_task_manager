@@ -62,6 +62,41 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE users ADD COLUMN email TEXT;
       CREATE UNIQUE INDEX users_email ON users(email COLLATE NOCASE) WHERE email IS NOT NULL;`,
   },
+  {
+    // ADR-004 (équipes, droits) et ADR-005 (temps). Types temporels : instant = ISO UTC, date civile = YYYY-MM-DD.
+    id: 4,
+    name: "equipes-agenda",
+    sql: `
+      CREATE TABLE teams(
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL                                  -- instant
+      );
+      CREATE TABLE team_members(
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('responsable','membre')),
+        perms INTEGER NOT NULL DEFAULT 1 CHECK(perms BETWEEN 0 AND 63),
+        added_at TEXT NOT NULL,                                   -- instant
+        PRIMARY KEY(team_id, user_id)
+      );
+      CREATE INDEX team_members_user ON team_members(user_id);
+      ALTER TABLE tasks ADD COLUMN due_date TEXT;                 -- date civile
+      ALTER TABLE tasks ADD COLUMN start_at TEXT;                 -- instant
+      ALTER TABLE tasks ADD COLUMN end_at TEXT;                   -- instant
+      ALTER TABLE tasks ADD COLUMN important INTEGER NOT NULL DEFAULT 0 CHECK(important IN (0,1));
+      CREATE INDEX tasks_owner_due ON tasks(owner_id, due_date);
+      INSERT OR IGNORE INTO settings(key,value) VALUES('timezone','Europe/Paris');`,
+  },
+  {
+    // Une tâche peut appartenir au calendrier d'une équipe ; les droits viennent alors de team_members.perms.
+    id: 5,
+    name: "taches-equipe",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
+      CREATE INDEX tasks_team_due ON tasks(team_id, due_date);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

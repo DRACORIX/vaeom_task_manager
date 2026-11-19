@@ -44,7 +44,7 @@ export function Brand({ className = "" }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
       <Halftone shape="disque" cols={9} rows={9} className="size-6 text-accent" />
-      <span className="font-display text-xl font-medium tracking-tight text-ink">Vaeom Task Manager</span>
+      <span className="font-display text-lg font-medium whitespace-nowrap text-ink">Vaeom Task Manager</span>
     </span>
   );
 }

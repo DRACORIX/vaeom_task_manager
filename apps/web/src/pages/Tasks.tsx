@@ -14,7 +14,7 @@ const COLS: { key: Task["status"]; label: string; empty: string }[] = [
 
 export function Tasks() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["tasks"], queryFn: api.tasks });
+  const q = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks() });
   const invalidate = () => qc.invalidateQueries({ queryKey: ["tasks"] });
   const create = useMutation({ mutationFn: api.createTask, onSuccess: invalidate });
   const patch = useMutation({ mutationFn: ({ id, status }: { id: number; status: Task["status"] }) => api.patchTask(id, { status }), onSuccess: invalidate });

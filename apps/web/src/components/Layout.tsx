@@ -1,6 +1,7 @@
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ListTodo, LogOut, RefreshCw, ScrollText, UserRound, Users } from "lucide-react";
+import { hasPerm } from "@vaeom/shared";
+import { CalendarDays, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, UserRound, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { api } from "../api";
@@ -17,6 +18,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const qc = useQueryClient();
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
   const admin = me.role === "admin";
+  const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
+  const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
   const logout = async () => {
     await api.logout().catch(() => {});
     qc.setQueryData(["me"], null);
@@ -26,11 +29,15 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
       <aside className="flex flex-col gap-6 border-b hairline bg-surface/70 px-6 py-5 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
         <Brand />
         <nav aria-label="Navigation principale" className="flex flex-wrap gap-1 md:flex-col">
-          <NavLink to="/" end className={link}><ListTodo aria-hidden />Tâches</NavLink>
+          <NavLink to="/" end className={link}><CalendarDays aria-hidden />Agenda</NavLink>
+          <NavLink to="/taches" className={link}><ListTodo aria-hidden />Tâches</NavLink>
+          {!admin && manages && <NavLink to="/equipes" className={link}><Network aria-hidden />Mes équipes</NavLink>}
           {admin && (
             <>
               <p className="mt-5 mb-1 hidden px-3 text-sm text-ink-3 md:block">Administration</p>
               <NavLink to="/admin/utilisateurs" className={link}><Users aria-hidden />Utilisateurs</NavLink>
+              <NavLink to="/equipes" className={link}><Network aria-hidden />Équipes</NavLink>
+              <NavLink to="/admin/parametres" className={link}><Settings2 aria-hidden />Paramètres</NavLink>
               <NavLink to="/admin/audit" className={link}><ScrollText aria-hidden />Journal</NavLink>
               <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>
             </>
@@ -48,7 +55,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <p className="meta px-3">Version {version.data?.version ?? "…"}</p>
         </div>
       </aside>
-      <main className="enter w-full max-w-[1440px] px-6 py-8 md:px-10">{children}</main>
+      <main className="enter mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
     </div>
   );
 }

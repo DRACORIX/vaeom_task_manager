@@ -1,4 +1,10 @@
-import type { AdminUserPage, AuditEntry, CreatedUser, CreateUserBody, InstanceSettings, Me, RegisterBody, Task, TaskInput, UpdateStatus } from "@vaeom/shared";
+import type {
+  AdminUserPage, AuditEntry, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  TeamDetail, TeamSummary, UpdateStatus,
+} from "@vaeom/shared";
+
+const qs = (o: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
 
 // Le jeton CSRF reste en mémoire (jamais en localStorage) ; le cookie de session est HttpOnly.
 let csrf = "";
@@ -30,9 +36,9 @@ export const api = {
   logout: () => req<void>("POST", "/api/auth/logout"),
   me: () => req<Me>("GET", "/api/auth/me"),
   changePassword: (b: { current: string; next: string }) => req<void>("POST", "/api/auth/password", b),
-  tasks: () => req<Task[]>("GET", "/api/tasks"),
+  tasks: (range: { from?: string; to?: string; team?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
-  patchTask: (id: number, b: Partial<TaskInput>) => req<Task>("PATCH", `/api/tasks/${id}`, b),
+  patchTask: (id: number, b: TaskPatch) => req<Task>("PATCH", `/api/tasks/${id}`, b),
   deleteTask: (id: number) => req<void>("DELETE", `/api/tasks/${id}`),
   version: () => req<{ version: string }>("GET", "/api/version"),
   updateStatus: () => req<UpdateStatus>("GET", "/api/admin/update"),
@@ -43,5 +49,20 @@ export const api = {
     req<AdminUserPage>("GET", `/api/admin/users?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),
   createUser: (b: CreateUserBody) => req<CreatedUser>("POST", "/api/admin/users", b),
   settings: () => req<InstanceSettings>("GET", "/api/admin/settings"),
-  saveSettings: (b: InstanceSettings) => req<InstanceSettings>("PUT", "/api/admin/settings", b),
+  saveSettings: (b: { registrationOpen: boolean }) => req<InstanceSettings>("PUT", "/api/admin/settings", b),
+  saveTimezone: (timezone: string) => req<{ timezone: string }>("PUT", "/api/admin/timezone", { timezone }),
+  calendarContext: () => req<{ timezone: string; today: string; now: string }>("GET", "/api/calendar/context"),
+  holidays: (from: string, to: string) => req<Holiday[]>("GET", `/api/calendar/holidays?${qs({ from, to })}`),
+  holidayConfig: () => req<{ config: HolidayConfig; catalog: Holiday[] }>("GET", "/api/admin/holidays"),
+  saveHolidayConfig: (c: HolidayConfig) => req<{ config: HolidayConfig }>("PUT", "/api/admin/holidays", c),
+  teams: () => req<TeamSummary[]>("GET", "/api/admin/teams"),
+  myTeams: () => req<MyTeam[]>("GET", "/api/teams/mine"),
+  team: (id: number) => req<TeamDetail>("GET", `/api/teams/${id}`),
+  createTeam: (b: { name: string; description?: string }) => req<TeamDetail>("POST", "/api/admin/teams", b),
+  patchTeam: (id: number, b: { name?: string; description?: string }) => req<TeamDetail>("PATCH", `/api/admin/teams/${id}`, b),
+  deleteTeam: (id: number) => req<void>("DELETE", `/api/admin/teams/${id}`),
+  setMember: (teamId: number, userId: number, b: { role: "responsable" | "membre"; perms: number }) =>
+    req<TeamDetail>("PUT", `/api/teams/${teamId}/members/${userId}`, { role: b.role, perms: b.perms }),
+  removeMember: (teamId: number, userId: number) => req<TeamDetail>("DELETE", `/api/teams/${teamId}/members/${userId}`),
+  searchUsers: (q: string) => req<{ id: number; username: string; displayName: string }[]>("GET", `/api/users/search?${qs({ q })}`),
 };

@@ -8,6 +8,7 @@ import { type Db, now } from "./db.js";
 import { HttpError, parse } from "./http.js";
 import { hashPassword } from "./passwords.js";
 import { createSession } from "./security.js";
+import { getSetting, timezone } from "./settings.js";
 
 // Inscription : limitée par IP (anti-création de masse), en plus de la limite globale.
 const registerLimit = { max: 5, timeWindow: "1 hour", keyGenerator: (req: { ip: string }) => `register:${req.ip}` };
@@ -26,7 +27,6 @@ export function makeUsername(db: Db, firstName: string, lastName: string): strin
 export const displayName = (u: { first_name: string; last_name: string; username: string }) =>
   `${u.first_name} ${u.last_name}`.trim() || u.username;
 
-const getSetting = (db: Db, key: string) => (db.prepare("SELECT value FROM settings WHERE key=?").get(key) as { value: string } | undefined)?.value;
 export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") !== "0";
 
 type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; locked_until: string | null; created_at: string };
@@ -86,12 +86,12 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return reply.code(201).header("Cache-Control", "no-store").send({ user: toAdminUser(u), password });
   });
 
-  app.get("/api/admin/settings", { config: { role: "admin" } }, async () => ({ registrationOpen: registrationOpen(db) }));
+  app.get("/api/admin/settings", { config: { role: "admin" } }, async () => ({ registrationOpen: registrationOpen(db), timezone: timezone(db) }));
 
   app.put("/api/admin/settings", { config: { role: "admin" } }, async (req) => {
     const b = parse(z.object({ registrationOpen: z.boolean() }).strict(), req.body);
     db.prepare("INSERT INTO settings(key,value) VALUES('inscription_ouverte',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(b.registrationOpen ? "1" : "0");
     audit(db, req, "admin.parametres", `inscription ${b.registrationOpen ? "ouverte" : "fermée"}`);
-    return { registrationOpen: registrationOpen(db) };
+    return { registrationOpen: registrationOpen(db), timezone: timezone(db) };
   });
 }

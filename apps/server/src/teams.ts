@@ -1,0 +1,134 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { MemberInput, type MyTeam, type TeamDetail, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms } from "@vaeom/shared";
+import { z } from "zod";
+import { audit } from "./audit.js";
+import { type Db, now } from "./db.js";
+import { HttpError, IdParam, noContent, parse } from "./http.js";
+import { displayName } from "./users.js";
+
+type MemberRow = { user_id: number; role: "responsable" | "membre"; perms: number };
+
+/** Droits d'un utilisateur dans une équipe (0 s'il n'en est pas membre). */
+export const memberOf = (db: Db, teamId: number, userId: number) =>
+  db.prepare("SELECT user_id, role, perms FROM team_members WHERE team_id=? AND user_id=?").get(teamId, userId) as MemberRow | undefined;
+
+/** Gérer les membres : admin d'instance, ou membre avec le droit « gérer » (les responsables l'ont). */
+function canManage(db: Db, req: FastifyRequest, teamId: number) {
+  if (req.user!.role === "admin") return true;
+  const m = memberOf(db, teamId, req.user!.id);
+  return !!m && hasPerm(m.perms, "gerer");
+}
+
+function teamOr404(db: Db, id: number) {
+  const t = db.prepare("SELECT id, name, description FROM teams WHERE id=?").get(id) as { id: number; name: string; description: string } | undefined;
+  if (!t) throw new HttpError(404, "Introuvable");
+  return t;
+}
+
+function detail(db: Db, id: number): TeamDetail {
+  const t = teamOr404(db, id);
+  const rows = db
+    .prepare(
+      `SELECT m.user_id, m.role, m.perms, u.username, u.first_name, u.last_name FROM team_members m JOIN users u ON u.id=m.user_id
+       WHERE m.team_id=? ORDER BY m.role DESC, u.last_name, u.first_name, u.username`,
+    )
+    .all(id) as (MemberRow & { username: string; first_name: string; last_name: string })[];
+  const list = rows.map((r) => ({ userId: r.user_id, username: r.username, displayName: displayName(r), role: r.role, perms: r.perms }));
+  return { ...t, members: list.length, managers: list.filter((m) => m.role === "responsable").map((m) => m.displayName), list };
+}
+
+export async function teamRoutes(app: FastifyInstance, db: Db) {
+  // ── Administration : créer, renommer, supprimer des équipes ──
+  app.get("/api/admin/teams", { config: { role: "admin" } }, async (): Promise<TeamSummary[]> => {
+    const teams = db.prepare("SELECT id FROM teams ORDER BY name").all() as { id: number }[];
+    return teams.map(({ id }) => {
+      const { list: _list, ...s } = detail(db, id);
+      return s;
+    });
+  });
+
+  app.post("/api/admin/teams", { config: { role: "admin" } }, async (req, reply) => {
+    const b = parse(TeamInput, req.body);
+    if (db.prepare("SELECT 1 FROM teams WHERE name=?").get(b.name)) throw new HttpError(409, "Une équipe porte déjà ce nom");
+    const id = Number(db.prepare("INSERT INTO teams(name,description,created_at) VALUES(?,?,?)").run(b.name, b.description, now()).lastInsertRowid);
+    audit(db, req, "equipe.creee", b.name);
+    return reply.code(201).send(detail(db, id));
+  });
+
+  app.patch("/api/admin/teams/:id", { config: { role: "admin" } }, async (req) => {
+    const id = IdParam(req.params);
+    const t = teamOr404(db, id);
+    const b = parse(TeamPatch, req.body);
+    if (b.name && db.prepare("SELECT 1 FROM teams WHERE name=? AND id<>?").get(b.name, id)) throw new HttpError(409, "Une équipe porte déjà ce nom");
+    db.prepare("UPDATE teams SET name=?, description=? WHERE id=?").run(b.name ?? t.name, b.description ?? t.description, id);
+    audit(db, req, "equipe.modifiee", b.name ?? t.name);
+    return detail(db, id);
+  });
+
+  app.delete("/api/admin/teams/:id", { config: { role: "admin" } }, async (req, reply) => {
+    const id = IdParam(req.params);
+    const t = teamOr404(db, id);
+    // Les tâches du calendrier d'équipe reviennent à leurs auteurs (team_id → NULL, ON DELETE SET NULL).
+    db.prepare("DELETE FROM teams WHERE id=?").run(id);
+    audit(db, req, "equipe.supprimee", t.name);
+    return noContent(reply);
+  });
+
+  // ── Membres et droits : admin ou responsable de l'équipe ──
+  app.get("/api/teams/mine", async (req): Promise<MyTeam[]> =>
+    db.prepare("SELECT t.id, t.name, m.role, m.perms FROM team_members m JOIN teams t ON t.id=m.team_id WHERE m.user_id=? ORDER BY t.name").all(req.user!.id) as MyTeam[],
+  );
+
+  app.get("/api/teams/:id", async (req) => {
+    const id = IdParam(req.params);
+    if (req.user!.role !== "admin" && !memberOf(db, id, req.user!.id)) throw new HttpError(404, "Introuvable");
+    return detail(db, id);
+  });
+
+  app.put("/api/teams/:id/members/:userId", async (req) => {
+    const id = IdParam(req.params);
+    const userId = IdParam({ id: (req.params as { userId: string }).userId });
+    teamOr404(db, id);
+    if (!canManage(db, req, id)) throw new HttpError(req.user!.role === "admin" || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+    const b = parse(MemberInput, req.body);
+    const u = db.prepare("SELECT username FROM users WHERE id=?").get(userId) as { username: string } | undefined;
+    if (!u) throw new HttpError(404, "Utilisateur introuvable");
+    // Un responsable non admin ne peut ni se retirer « gérer » ni nommer d'autres responsables : seul l'admin le fait.
+    if (req.user!.role !== "admin" && b.role === "responsable") throw new HttpError(403, "Seul un administrateur nomme les responsables");
+    const prev = memberOf(db, id, userId);
+    if (req.user!.role !== "admin" && prev?.role === "responsable") throw new HttpError(403, "Seul un administrateur modifie un responsable");
+    const perms = normalizePerms(b.perms, b.role);
+    db.prepare(
+      "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
+    ).run(id, userId, b.role, perms, now());
+    audit(db, req, prev ? "equipe.droits" : "equipe.membre_ajoute", `${teamOr404(db, id).name} : ${u.username} (${b.role}, ${perms})`);
+    return detail(db, id);
+  });
+
+  app.delete("/api/teams/:id/members/:userId", async (req) => {
+    const id = IdParam(req.params);
+    const userId = IdParam({ id: (req.params as { userId: string }).userId });
+    const t = teamOr404(db, id);
+    if (!canManage(db, req, id)) throw new HttpError(req.user!.role === "admin" || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+    const prev = memberOf(db, id, userId);
+    if (!prev) throw new HttpError(404, "Introuvable");
+    if (req.user!.role !== "admin" && prev.role === "responsable") throw new HttpError(403, "Seul un administrateur retire un responsable");
+    db.prepare("DELETE FROM team_members WHERE team_id=? AND user_id=?").run(id, userId);
+    audit(db, req, "equipe.membre_retire", `${t.name} : utilisateur ${userId}`);
+    return detail(db, id);
+  });
+
+  // Annuaire minimal pour ajouter des membres (nom + identifiant, jamais l'e-mail).
+  app.get("/api/users/search", async (req) => {
+    const q = parse(z.object({ q: z.string().trim().min(1).max(100) }), req.query);
+    const like = `%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = db
+      .prepare(
+        `SELECT id, username, first_name, last_name FROM users
+         WHERE username LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\'
+         ORDER BY last_name, first_name LIMIT 20`,
+      )
+      .all(like, like, like) as { id: number; username: string; first_name: string; last_name: string }[];
+    return rows.map((r) => ({ id: r.id, username: r.username, displayName: displayName(r) }));
+  });
+}
