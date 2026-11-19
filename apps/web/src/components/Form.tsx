@@ -1,26 +1,66 @@
-import type { InputHTMLAttributes } from "react";
+import { CircleAlert } from "lucide-react";
+import { type InputHTMLAttributes, type ReactNode, useId } from "react";
+import { Brand, Halftone } from "./Halftone";
 
-export function Field({ label, ...p }: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+export function Field({ label, hint, ...p }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
+  const id = useId();
   return (
-    <label className="block">
-      <span className="label">{label}</span>
-      <input className="input" {...p} />
-    </label>
+    <div>
+      <label htmlFor={id} className="label">
+        {label} {hint && <span className="font-normal text-ink-3">{hint}</span>}
+      </label>
+      <input id={id} className="input" {...p} />
+    </div>
   );
 }
 
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
-  return <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error instanceof Error ? error.message : "Erreur"}</p>;
+  return (
+    <p role="alert" className="flex items-start gap-2 text-sm text-danger">
+      <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />
+      {error instanceof Error ? error.message : "Erreur"}
+    </p>
+  );
 }
 
-export function AuthCard({ title, children }: { title: string; children: React.ReactNode }) {
+/** Écrans hors session : panneau tramé à gauche (≥ md), formulaire à droite. */
+export function AuthShell({ title, intro, children, footer }: { title: string; intro?: string; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <div className="card w-full max-w-sm space-y-4 p-6">
-        <h1 className="text-lg font-semibold">{title}</h1>
-        {children}
-      </div>
+    <div className="grid min-h-screen md:grid-cols-[minmax(320px,38%)_minmax(0,1fr)] xl:grid-cols-[560px_minmax(0,1fr)]">
+      <aside className="relative hidden overflow-hidden border-r hairline bg-surface md:block">
+        <Halftone shape="vague" cols={52} rows={72} className="absolute inset-0 h-full w-full text-dot" />
+        <div className="relative flex h-full flex-col justify-between p-10">
+          <Brand />
+          <p className="max-w-xs font-display text-[1.6rem] leading-snug text-ink">
+            Vos tâches et votre agenda, <span className="bg-accent-soft px-1">hébergés chez vous</span>.
+          </p>
+        </div>
+      </aside>
+      <main className="flex items-center justify-center px-6 py-12">
+        <div className="enter w-full max-w-[380px] space-y-6">
+          <Brand className="md:hidden" />
+          <div className="space-y-1.5">
+            <h1>{title}</h1>
+            {intro && <p className="text-ink-2">{intro}</p>}
+          </div>
+          {children}
+          {footer && <div className="border-t hairline pt-5 text-sm text-ink-2">{footer}</div>}
+        </div>
+      </main>
     </div>
+  );
+}
+
+/** En-tête de page : titre + description courte + actions à droite. */
+export function PageHeader({ title, intro, actions }: { title: string; intro?: string; actions?: ReactNode }) {
+  return (
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="space-y-1">
+        <h1>{title}</h1>
+        {intro && <p className="max-w-2xl text-ink-2">{intro}</p>}
+      </div>
+      {actions}
+    </header>
   );
 }

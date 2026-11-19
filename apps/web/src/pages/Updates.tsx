@@ -1,16 +1,12 @@
 import type { UpdateStatus } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
-import { ErrorText } from "../components/Form";
+import { ErrorText, PageHeader } from "../components/Form";
 
 const BUSY = new Set(["checking", "pulling", "verifying", "applying", "healthcheck"]);
-const TONE: Record<string, string> = {
-  done: "text-green-700 dark:text-green-400",
-  available: "text-blue-700 dark:text-blue-400",
-  rolled_back: "text-amber-700 dark:text-amber-400",
-  error: "text-red-700 dark:text-red-400",
-};
+const TONE: Record<string, string> = { done: "text-ok", available: "text-accent", rolled_back: "text-ink-2", error: "text-danger" };
 
 export function Updates() {
   const qc = useQueryClient();
@@ -27,46 +23,65 @@ export function Updates() {
   const apply = useMutation({ mutationFn: api.updateApply, onSuccess: (s) => { setConfirm(false); set(s); } });
   const s = q.data;
   const busy = !!s && BUSY.has(s.phase);
+  const row = (k: string, v: React.ReactNode) => (
+    <div className="flex justify-between gap-6 border-b hairline py-2.5 last:border-0">
+      <dt className="text-ink-2">{k}</dt>
+      <dd className="text-right tabular-nums">{v}</dd>
+    </div>
+  );
 
   return (
-    <div className="max-w-2xl space-y-4">
-      <h1 className="text-lg font-semibold">Mises à jour</h1>
-      <div className="card space-y-3">
-        <dl className="grid grid-cols-2 gap-2 text-sm">
-          <dt className="text-zinc-500">Version installée</dt><dd className="font-mono">{s?.current ?? "…"}</dd>
-          <dt className="text-zinc-500">Dernière version publiée</dt><dd className="font-mono">{s?.latest ?? (s ? "à jour" : "…")}</dd>
-          <dt className="text-zinc-500">Mise à jour automatique</dt><dd>{s ? (s.autoUpdate ? "activée (au démarrage et périodiquement)" : "désactivée") : "…"}</dd>
-          <dt className="text-zinc-500">Dernière vérification</dt><dd>{s?.checkedAt ? new Date(s.checkedAt).toLocaleString("fr-FR") : "—"}</dd>
-        </dl>
-        {s?.message && <p role="status" className={`text-sm ${TONE[s.phase] ?? "text-zinc-600 dark:text-zinc-400"}`}>{busy && "⏳ "}{s.message}</p>}
-        <ErrorText error={q.error ?? check.error ?? apply.error} />
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-ghost" disabled={busy || check.isPending} onClick={() => check.mutate()}>Vérifier maintenant</button>
-          {s?.available && !confirm && <button className="btn-primary" disabled={busy} onClick={() => setConfirm(true)}>Mettre à jour vers {s.latest}</button>}
+    <>
+      <PageHeader title="Mises à jour" intro="L'outil passe directement à la dernière version ; chaque image est vérifiée (signature Sigstore) avant installation." />
+      <div className="grid max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="card space-y-4">
+          <dl>
+            {row("Version installée", s?.current ?? "…")}
+            {row("Dernière version publiée", s?.latest ?? (s ? "à jour" : "…"))}
+            {row("Mise à jour automatique", s ? (s.autoUpdate ? "activée" : "désactivée") : "…")}
+            {row("Dernière vérification", s?.checkedAt ? new Date(s.checkedAt).toLocaleString("fr-FR") : "jamais")}
+          </dl>
+          {s?.message && (
+            <p role="status" className={`flex items-center gap-2 text-sm ${TONE[s.phase] ?? "text-ink-2"}`}>
+              {busy && <LoaderCircle aria-hidden className="size-4 animate-spin [animation-duration:2s]" strokeWidth={1.5} />}{s.message}
+            </p>
+          )}
+          <ErrorText error={q.error ?? check.error ?? apply.error} />
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="btn-secondary" disabled={busy || check.isPending} onClick={() => check.mutate()}><RefreshCw aria-hidden />Vérifier maintenant</button>
+            {s?.available && !confirm && (
+              <button className="btn-primary" disabled={busy} onClick={() => setConfirm(true)}><Download aria-hidden />Mettre à jour vers {s.latest}</button>
+            )}
+          </div>
           {confirm && (
-            <span className="flex flex-wrap items-center gap-2 text-sm">
-              Service indisponible environ une minute ; retour automatique en cas d'échec.
-              <button className="btn-primary" disabled={apply.isPending} onClick={() => apply.mutate()}>Confirmer</button>
-              <button className="btn-ghost" onClick={() => setConfirm(false)}>Annuler</button>
-            </span>
+            <div className="space-y-3 rounded-lg bg-surface-2 p-4 text-sm">
+              <p>Le service sera indisponible environ une minute. En cas d'échec, l'ancienne version revient seule.</p>
+              <div className="flex gap-2">
+                <button className="btn-primary" disabled={apply.isPending} onClick={() => apply.mutate()}><Download aria-hidden />Confirmer</button>
+                <button className="btn-ghost" onClick={() => setConfirm(false)}><X aria-hidden />Annuler</button>
+              </div>
+            </div>
           )}
         </div>
-        <p className="text-xs text-zinc-500">Les versions intermédiaires sont sautées : la mise à jour va directement à la dernière version, les migrations de données manquantes s'appliquent dans l'ordre. Chaque image est vérifiée (signature Sigstore) avant installation.</p>
-      </div>
-      {!!s?.history.length && (
         <div className="card">
-          <h2 className="mb-2 text-sm font-semibold">Historique</h2>
-          <ul className="space-y-1 text-sm">
-            {[...s.history].reverse().map((h) => (
-              <li key={h.at} className="flex gap-3">
-                <span className="text-zinc-500">{new Date(h.at).toLocaleString("fr-FR")}</span>
-                <span className="font-mono">{h.from} → {h.to}</span>
-                <span className={TONE[h.result === "ok" ? "done" : h.result] ?? ""}>{h.result === "ok" ? "réussie" : h.result === "rolled_back" ? "annulée (retour arrière)" : "échec"}</span>
-              </li>
-            ))}
-          </ul>
+          <h2 className="mb-3">Historique</h2>
+          {!s?.history.length ? (
+            <p className="text-sm text-ink-3">Aucune mise à jour effectuée</p>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {[...s.history].reverse().map((h) => (
+                <li key={h.at} className="flex flex-wrap justify-between gap-x-3 border-b hairline pb-2 last:border-0">
+                  <span className="tabular-nums">{h.from} → {h.to}</span>
+                  <span className={TONE[h.result === "ok" ? "done" : h.result] ?? ""}>
+                    {h.result === "ok" ? "réussie" : h.result === "rolled_back" ? "annulée, retour arrière" : "échec"}
+                  </span>
+                  <span className="meta w-full">{new Date(h.at).toLocaleString("fr-FR")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      )}
-    </div>
+      </div>
+    </>
   );
 }

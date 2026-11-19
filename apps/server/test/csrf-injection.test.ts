@@ -43,10 +43,12 @@ describe("injection et validation", () => {
     }
   });
 
-  it("nom d'utilisateur avec balises : 400", async () => {
+  it("inscription : e-mail invalide ou balises dans l'e-mail : 400", async () => {
     const { app } = await makeApp();
-    const r = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN }, payload: { username: "<script>", password: "x" } });
-    expect(r.statusCode).toBe(400);
+    for (const email of ["<script>@x", "pas-un-email", "a@b".repeat(100)]) {
+      const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: { origin: ORIGIN }, payload: { firstName: "A", lastName: "B", email, password: "Solide-Motdepasse-1" } });
+      expect(r.statusCode).toBe(400);
+    }
   });
 
   it("corps trop volumineux : 413", async () => {

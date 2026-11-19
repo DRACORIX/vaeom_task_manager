@@ -7,7 +7,9 @@ import { Account } from "./pages/Account";
 import { Audit } from "./pages/Audit";
 import { Login } from "./pages/Login";
 import { Tasks } from "./pages/Tasks";
+import { Register } from "./pages/Register";
 import { Updates } from "./pages/Updates";
+import { Users } from "./pages/Users";
 
 export function App() {
   const qc = useQueryClient();
@@ -25,8 +27,14 @@ export function App() {
     qc.setQueryData(["me"], m);
   };
 
-  if (me.isLoading) return <p className="p-8 text-sm text-zinc-500">Chargement…</p>;
-  if (!me.data) return <Login onDone={onAuth} />;
+  if (me.isLoading) return <p className="p-8 text-sm text-ink-3">Chargement…</p>;
+  if (!me.data)
+    return (
+      <Routes>
+        <Route path="/inscription" element={<Register onDone={onAuth} />} />
+        <Route path="*" element={<Login onDone={onAuth} />} />
+      </Routes>
+    );
 
   const admin = me.data.role === "admin";
   return (
@@ -34,6 +42,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Tasks />} />
         <Route path="/compte" element={<Account />} />
+        {admin && <Route path="/admin/utilisateurs" element={<Users />} />}
         {admin && <Route path="/admin/mises-a-jour" element={<Updates />} />}
         {admin && <Route path="/admin/audit" element={<Audit />} />}
         <Route path="*" element={<Navigate to="/" replace />} />

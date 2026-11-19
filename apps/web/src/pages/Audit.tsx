@@ -1,31 +1,60 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import { ErrorText } from "../components/Form";
+import { ErrorText, PageHeader } from "../components/Form";
+
+// Libellés lisibles ; le code technique reste visible en second.
+const LABELS: Record<string, string> = {
+  "auth.connexion": "Connexion",
+  "auth.deconnexion": "Déconnexion",
+  "auth.echec": "Échec de connexion",
+  "auth.verrouillage": "Compte verrouillé",
+  "auth.mdp_change": "Mot de passe changé",
+  "compte.inscription": "Inscription",
+  "admin.compte_cree": "Compte créé par un admin",
+  "admin.parametres": "Paramètres modifiés",
+  "installation.admin_cree": "Administrateur créé",
+  "installation.admin_reinitialise": "Accès admin réinitialisé",
+  "installation.reset_refuse": "Réinitialisation refusée",
+  "installation.mdp_reinitialise": "Mot de passe réinitialisé (console)",
+};
+const ALERT = new Set(["auth.echec", "auth.verrouillage", "installation.reset_refuse"]);
 
 export function Audit() {
   const q = useQuery({ queryKey: ["audit"], queryFn: api.audit });
   return (
-    <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Journal d'audit</h1>
+    <>
+      <PageHeader title="Journal" intro="Les 200 derniers événements de sécurité. Conservation : 365 jours." />
       <ErrorText error={q.error} />
       <div className="card overflow-x-auto p-0">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
-            <tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Acteur</th><th className="px-3 py-2">Action</th><th className="px-3 py-2">IP</th><th className="px-3 py-2">Détail</th></tr>
+        <table className="w-full text-left text-[0.9375rem]">
+          <thead className="border-b hairline text-sm text-ink-2">
+            <tr>
+              <th scope="col" className="px-5 py-3 font-medium">Date</th>
+              <th scope="col" className="px-5 py-3 font-medium">Événement</th>
+              <th scope="col" className="px-5 py-3 font-medium">Compte</th>
+              <th scope="col" className="px-5 py-3 font-medium">Adresse</th>
+              <th scope="col" className="px-5 py-3 font-medium">Détail</th>
+            </tr>
           </thead>
           <tbody>
             {q.data?.map((a) => (
-              <tr key={a.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800/60">
-                <td className="whitespace-nowrap px-3 py-1.5 text-zinc-500">{new Date(a.at).toLocaleString("fr-FR")}</td>
-                <td className="px-3 py-1.5">{a.actor ?? "—"}</td>
-                <td className="px-3 py-1.5 font-mono text-xs">{a.action}</td>
-                <td className="px-3 py-1.5 text-zinc-500">{a.ip ?? ""}</td>
-                <td className="px-3 py-1.5">{a.detail}</td>
+              <tr key={a.id} className="border-b hairline transition-colors duration-200 last:border-0 hover:bg-surface-2/50">
+                <td className="px-5 py-2.5 whitespace-nowrap text-ink-2 tabular-nums">{new Date(a.at).toLocaleString("fr-FR")}</td>
+                <td className="px-5 py-2.5">
+                  <span className="flex items-center gap-2">
+                    <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ALERT.has(a.action) ? "bg-danger" : "bg-control"}`} />
+                    {LABELS[a.action] ?? a.action}
+                    {ALERT.has(a.action) && <span className="sr-only"> (alerte)</span>}
+                  </span>
+                </td>
+                <td className="px-5 py-2.5">{a.actor ?? "—"}</td>
+                <td className="px-5 py-2.5 text-ink-2 tabular-nums">{a.ip ?? ""}</td>
+                <td className="px-5 py-2.5 text-ink-2">{a.detail}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </div>
+    </>
   );
 }

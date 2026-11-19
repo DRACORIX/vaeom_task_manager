@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Db, now, tx } from "./db.js";
+import { isStrongPassword } from "@vaeom/shared";
 import { hashPassword, verifyPassword } from "./passwords.js";
 
 // Alphabets sans caractères ambigus (i, l, o, 0, 1, I, O).
@@ -13,7 +14,13 @@ const pick = (alphabet: string, n: number) => Array.from({ length: n }, () => al
 const groups = (s: string) => s.match(/.{1,5}/g)!.join("-");
 
 export const generateUsername = () => pick(ID_ALPHABET, 20);
-export const generatePassword = () => groups(pick(PWD_ALPHABET, 20)); // ~115 bits
+// ~115 bits ; tiré jusqu'à respecter la politique (minuscule, majuscule, chiffre ; les tirets font le symbole).
+export function generatePassword(): string {
+  for (;;) {
+    const p = groups(pick(PWD_ALPHABET, 20));
+    if (isStrongPassword(p)) return p;
+  }
+}
 export const generateRecoveryKey = () => groups(pick(KEY_ALPHABET, 30)); // ~148 bits
 const normalizeKey = (k: string) => k.toUpperCase().replace(/[^A-Z0-9]/g, "");
 

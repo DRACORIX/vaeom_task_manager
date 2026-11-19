@@ -53,6 +53,15 @@ export const migrations: { id: number; name: string; sql: string }[] = [
     name: "parametres",
     sql: `CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
   },
+  {
+    id: 3,
+    name: "profil",
+    sql: `
+      ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN email TEXT;
+      CREATE UNIQUE INDEX users_email ON users(email COLLATE NOCASE) WHERE email IS NOT NULL;`,
+  },
 ];
 
 export class DowngradeError extends Error {}

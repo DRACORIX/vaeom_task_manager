@@ -10,7 +10,7 @@ import { HttpError } from "./http.js";
 export const COOKIE = "__Host-vaeom_sid";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export type SessionUser = { id: number; username: string; role: Role; csrfToken: string; sid: string };
+export type SessionUser = { id: number; username: string; displayName: string; role: Role; csrfToken: string; sid: string };
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -51,7 +51,7 @@ export function destroySession(db: Db, reply: FastifyReply, sid: string) {
 function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
   const row = db
     .prepare(
-      `SELECT s.user_id id, u.username, u.role, s.csrf_token csrfToken, s.last_seen_at lastSeen, s.expires_at expires
+      `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, u.role, s.csrf_token csrfToken, s.last_seen_at lastSeen, s.expires_at expires
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?`,
     )
     .get(sha256(sid)) as (Omit<SessionUser, "sid"> & { lastSeen: string; expires: string }) | undefined;
@@ -62,7 +62,7 @@ function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
     return null;
   }
   if (t - Date.parse(row.lastSeen) > 60e3) db.prepare("UPDATE sessions SET last_seen_at=? WHERE id_hash=?").run(now(), sha256(sid));
-  return { id: row.id, username: row.username, role: row.role, csrfToken: row.csrfToken, sid };
+  return { id: row.id, username: row.username, displayName: row.displayName || row.username, role: row.role, csrfToken: row.csrfToken, sid };
 }
 
 export async function security(app: FastifyInstance, db: Db, cfg: Config) {

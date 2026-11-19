@@ -1,29 +1,32 @@
 import { useMutation } from "@tanstack/react-query";
+import { Check, Save } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
-import { ErrorText, Field } from "../components/Form";
+import { ErrorText, Field, PageHeader } from "../components/Form";
+import { PasswordFields, passwordReady } from "../components/PasswordFields";
 
 export function Account() {
-  const [f, setF] = useState({ current: "", next: "", confirm: "" });
-  const [local, setLocal] = useState<Error | null>(null);
-  const m = useMutation({ mutationFn: api.changePassword, onSuccess: () => setF({ current: "", next: "", confirm: "" }) });
+  const empty = { current: "", next: "", confirm: "" };
+  const [f, setF] = useState(empty);
+  const m = useMutation({ mutationFn: api.changePassword, onSuccess: () => setF(empty) });
+  const ready = f.current.length > 0 && passwordReady(f.next, f.confirm);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (f.next !== f.confirm) return setLocal(new Error("Les mots de passe diffèrent."));
-    setLocal(null);
-    m.mutate({ current: f.current, next: f.next });
+    if (ready) m.mutate({ current: f.current, next: f.next });
   };
   return (
-    <div className="max-w-sm space-y-4">
-      <h1 className="text-lg font-semibold">Changer de mot de passe</h1>
-      <form className="card space-y-3" onSubmit={submit}>
+    <>
+      <PageHeader title="Compte" intro="Changer de mot de passe ferme vos autres sessions ouvertes." />
+      <form className="card max-w-md space-y-4" onSubmit={submit} noValidate>
+        <h2>Mot de passe</h2>
         <Field label="Mot de passe actuel" type="password" autoComplete="current-password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} />
-        <Field label="Nouveau (12 caractères minimum)" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} />
-        <Field label="Confirmation" type="password" autoComplete="new-password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} />
-        <ErrorText error={local ?? m.error} />
-        {m.isSuccess && <p role="status" className="text-sm text-green-700 dark:text-green-400">Mot de passe changé, autres sessions fermées.</p>}
-        <button className="btn-primary" disabled={m.isPending}>Enregistrer</button>
+        <PasswordFields label="Nouveau mot de passe" value={f.next} confirm={f.confirm} onChange={(next) => setF({ ...f, next })} onConfirm={(confirm) => setF({ ...f, confirm })} />
+        <ErrorText error={m.error} />
+        {m.isSuccess && (
+          <p role="status" className="flex items-center gap-2 text-sm text-ok"><Check aria-hidden className="size-4" strokeWidth={2} />Mot de passe changé, autres sessions fermées</p>
+        )}
+        <button className="btn-primary" disabled={!ready || m.isPending}><Save aria-hidden />Enregistrer</button>
       </form>
-    </div>
+    </>
   );
 }

@@ -7,17 +7,18 @@ import { type Db, tx } from "./db.js";
 import { HttpError, noContent, parse } from "./http.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./passwords.js";
 import { COOKIE, createSession, destroySession, sha256 } from "./security.js";
+import { displayName } from "./users.js";
 
 const MAX_FAILS = 10;
 const LOCK_MINUTES = 15;
 const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip: string }) => `login:${req.ip}` };
 
-type UserRow = { id: number; username: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null };
+type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null };
 
 export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/auth/login", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
     const body = parse(LoginBody, req.body);
-    const u = db.prepare("SELECT * FROM users WHERE username=?").get(body.username) as UserRow | undefined;
+    const u = db.prepare("SELECT * FROM users WHERE username=? OR email=? COLLATE NOCASE").get(body.username, body.username) as UserRow | undefined;
     const ok = await verifyPassword(body.password, u?.password_hash ?? DUMMY_HASH);
     const locked = !!u?.locked_until && Date.parse(u.locked_until) > Date.now();
     if (!u || !ok || locked) {
@@ -38,7 +39,7 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (old) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
     const csrfToken = createSession(db, cfg, req, reply, u.id);
     audit(db, req, "auth.connexion", "", u.username);
-    return { id: u.id, username: u.username, role: u.role, csrfToken };
+    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken };
   });
 
   app.post("/api/auth/logout", async (req, reply) => {

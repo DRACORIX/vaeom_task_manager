@@ -1,24 +1,142 @@
 @import "tailwindcss";
-@custom-variant dark (@media (prefers-color-scheme: dark));
+@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+@import "@fontsource-variable/newsreader/opsz.css";
+
+/*
+  Thème « Sable » (clair, papier + trame).
+  Règles : docs/design/REGLES.md. Contrastes vérifiés par apps/web/test/contrast.test.ts.
+  Proportions : ~70 % papier/surface, ~25 % encre, ~5 % orange (actions et marques).
+*/
+@theme {
+  --font-sans: "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Newsreader Variable", "Newsreader", Georgia, "Times New Roman", serif;
+
+  --color-paper: #f3ecdf; /* fond de page */
+  --color-surface: #fbf8f2; /* cartes, panneaux */
+  --color-surface-2: #eae0cf; /* survol, élément actif */
+  --color-field: #fffdf9; /* champs de saisie */
+  --color-ink: #1f1a15; /* texte principal */
+  --color-ink-2: #584e44; /* texte secondaire */
+  --color-ink-3: #665b50; /* texte discret */
+  --color-control: #8a7d6e; /* bord des champs (≥ 3:1) */
+  --color-accent: #a8410e; /* actions principales, marques */
+  --color-accent-hover: #8c360b;
+  --color-accent-soft: #f6d3b3; /* surlignage, décor */
+  --color-dot: #e0773a; /* trame décorative uniquement, jamais du texte */
+  --color-danger: #a3261d;
+  --color-ok: #2e6538;
+
+  --ease-paper: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+:root {
+  color-scheme: light;
+  --line: rgb(64 44 24 / 0.12);
+}
+
+body {
+  @apply bg-paper font-sans text-[0.9375rem] leading-relaxed text-ink antialiased;
+  font-optical-sizing: auto;
+}
+/* Fibre de papier : bruit très léger, fixe, sans interaction. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .25  0 0 0 0 .17  0 0 0 0 .09  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+#root {
+  position: relative;
+  z-index: 1;
+}
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+h1,
+.h1 {
+  @apply font-display text-[1.75rem] leading-tight font-medium text-ink;
+}
+h2,
+.h2 {
+  @apply font-display text-xl leading-snug font-medium text-ink;
+}
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[0.9375rem] font-medium whitespace-nowrap select-none disabled:cursor-not-allowed disabled:opacity-55;
+  transition: background-color 240ms var(--ease-paper), color 240ms var(--ease-paper), border-color 240ms var(--ease-paper), transform 120ms var(--ease-paper);
+  &:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  & svg {
+    @apply size-[18px] shrink-0;
+    stroke-width: 1.5;
+  }
 }
 @utility btn-primary {
-  @apply btn bg-blue-600 text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600;
+  @apply btn bg-accent text-white hover:bg-accent-hover;
+}
+@utility btn-secondary {
+  @apply btn border border-control bg-surface text-ink hover:bg-surface-2;
 }
 @utility btn-ghost {
-  @apply btn text-zinc-700 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-800;
+  @apply btn text-ink-2 hover:bg-surface-2 hover:text-ink;
 }
 @utility btn-danger {
-  @apply btn text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950;
+  @apply btn text-danger hover:bg-[#f5e1dc];
+}
+@utility btn-icon {
+  @apply btn h-8 w-8 px-0 text-ink-2 hover:bg-surface-2 hover:text-ink;
+  & svg {
+    @apply size-4;
+  }
 }
 @utility input {
-  @apply w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-700 dark:bg-zinc-900;
+  @apply h-10 w-full rounded-lg border border-control bg-field px-3 text-[0.9375rem] text-ink placeholder:text-ink-3;
+  transition: border-color 240ms var(--ease-paper), box-shadow 240ms var(--ease-paper);
+  &:focus {
+    @apply border-accent outline-none;
+    box-shadow: 0 0 0 3px rgb(168 65 14 / 0.18);
+  }
 }
 @utility card {
-  @apply rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900;
+  @apply rounded-xl bg-surface p-5;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgb(64 44 24 / 0.05), 0 10px 24px -18px rgb(64 44 24 / 0.35);
 }
 @utility label {
-  @apply mb-1 block text-sm font-medium text-zinc-700 dark:text-zinc-300;
+  @apply mb-1.5 block text-sm font-medium text-ink-2;
+}
+@utility meta {
+  @apply text-sm text-ink-3 tabular-nums;
+}
+@utility hairline {
+  border-color: var(--line);
+}
+
+/* Une seule entrée animée par écran : fondu + légère montée, lente. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.enter {
+  animation: rise 520ms var(--ease-paper) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
 }

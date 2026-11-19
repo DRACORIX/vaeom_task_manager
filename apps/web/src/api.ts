@@ -1,4 +1,4 @@
-import type { AuditEntry, Me, Task, TaskInput, UpdateStatus } from "@vaeom/shared";
+import type { AdminUserPage, AuditEntry, CreatedUser, CreateUserBody, InstanceSettings, Me, RegisterBody, Task, TaskInput, UpdateStatus } from "@vaeom/shared";
 
 // Le jeton CSRF reste en mémoire (jamais en localStorage) ; le cookie de session est HttpOnly.
 let csrf = "";
@@ -25,6 +25,8 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 export const api = {
   login: (b: { username: string; password: string }) => req<Me>("POST", "/api/auth/login", b),
+  register: (b: RegisterBody) => req<Me>("POST", "/api/auth/register", b),
+  registration: () => req<{ open: boolean }>("GET", "/api/auth/registration"),
   logout: () => req<void>("POST", "/api/auth/logout"),
   me: () => req<Me>("GET", "/api/auth/me"),
   changePassword: (b: { current: string; next: string }) => req<void>("POST", "/api/auth/password", b),
@@ -37,4 +39,9 @@ export const api = {
   updateCheck: () => req<UpdateStatus>("POST", "/api/admin/update/check"),
   updateApply: () => req<UpdateStatus>("POST", "/api/admin/update/apply"),
   audit: () => req<AuditEntry[]>("GET", "/api/admin/audit?limit=200"),
+  users: (q: string, offset: number, limit: number) =>
+    req<AdminUserPage>("GET", `/api/admin/users?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),
+  createUser: (b: CreateUserBody) => req<CreatedUser>("POST", "/api/admin/users", b),
+  settings: () => req<InstanceSettings>("GET", "/api/admin/settings"),
+  saveSettings: (b: InstanceSettings) => req<InstanceSettings>("PUT", "/api/admin/settings", b),
 };

@@ -1,15 +1,54 @@
 import { z } from "zod";
 
 export const Username = z.string().trim().min(3).max(64).regex(/^[a-zA-Z0-9._-]+$/);
-// ASVS V2.1 : 12 caractères minimum, 128 maximum, pas de règle de composition.
-export const Password = z.string().min(12).max(128);
+// Politique de mot de passe (décision produit 2026-11-19, écart ASVS documenté dans docs/securite/EXCEPTIONS.md) :
+// 12 à 128 caractères, au moins une minuscule, une majuscule, un chiffre et un symbole.
+// Une seule source : le formulaire (indicateur en direct) et le serveur appliquent les mêmes règles.
+export const PASSWORD_RULES = [
+  { id: "longueur", label: "12 caractères minimum", test: (p: string) => [...p].length >= 12 },
+  { id: "minuscule", label: "une minuscule", test: (p: string) => /\p{Ll}/u.test(p) },
+  { id: "majuscule", label: "une majuscule", test: (p: string) => /\p{Lu}/u.test(p) },
+  { id: "chiffre", label: "un chiffre", test: (p: string) => /\p{Nd}/u.test(p) },
+  { id: "symbole", label: "un symbole", test: (p: string) => /[^\p{L}\p{Nd}\s]/u.test(p) },
+] as const;
+export const passwordChecks = (p: string) => PASSWORD_RULES.map((r) => ({ id: r.id, label: r.label, ok: r.test(p) }));
+export const isStrongPassword = (p: string) => PASSWORD_RULES.every((r) => r.test(p));
+export const Password = z
+  .string()
+  .max(128)
+  .refine(isStrongPassword, "Mot de passe trop faible : 12 caractères, minuscule, majuscule, chiffre et symbole");
 
-export const LoginBody = z.object({ username: Username, password: z.string().min(1).max(128) }).strict();
+// Connexion par identifiant ou par adresse e-mail.
+export const LoginBody = z.object({ username: z.string().trim().min(1).max(254), password: z.string().min(1).max(128) }).strict();
+
+const Name = z.string().trim().min(1).max(60);
+const Email = z
+  .union([z.literal(""), z.email().max(254)])
+  .optional()
+  .transform((e) => (e ? e.toLowerCase() : null));
+export const RegisterBody = z.object({ firstName: Name, lastName: Name, email: Email, password: Password }).strict();
+export type RegisterBody = z.input<typeof RegisterBody>;
+export const CreateUserBody = z.object({ firstName: Name, lastName: Name, email: Email }).strict();
+export type CreateUserBody = z.input<typeof CreateUserBody>;
+
+export const AdminUser = z.object({
+  id: z.number().int(),
+  username: z.string(),
+  displayName: z.string(),
+  email: z.string().nullable(),
+  role: z.enum(["admin", "user"]),
+  locked: z.boolean(),
+  createdAt: z.string(),
+});
+export type AdminUser = z.infer<typeof AdminUser>;
+export type AdminUserPage = { items: AdminUser[]; total: number };
+export type CreatedUser = { user: AdminUser; password: string };
+export type InstanceSettings = { registrationOpen: boolean };
 
 export const Role = z.enum(["admin", "user"]);
 export type Role = z.infer<typeof Role>;
 
-export const Me = z.object({ id: z.number().int(), username: z.string(), role: Role, csrfToken: z.string() });
+export const Me = z.object({ id: z.number().int(), username: z.string(), displayName: z.string(), role: Role, csrfToken: z.string() });
 export type Me = z.infer<typeof Me>;
 
 export const TaskStatus = z.enum(["a_faire", "en_cours", "fait"]);

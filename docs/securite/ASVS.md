@@ -8,7 +8,7 @@
 | V2 Validation | Validation positive côté serveur (Zod strict) | ✅ | `packages/shared`, tests 400 |
 | V3 Sécurité web frontale | CSP, HSTS, cookies, anti-clickjacking | ✅ | `headers.test.ts` |
 | V4 API | Contrôle d'accès par route, méthodes explicites | ✅ | `access.test.ts` |
-| V6 Authentification | Longueur ≥ 12, pas de règle de composition, verrouillage, limitation | ✅ | `auth.test.ts` |
+| V6 Authentification | Longueur ≥ 12, verrouillage, limitation ; règles de composition par décision produit (voir `EXCEPTIONS.md`) | ✅ | `auth.test.ts`, `users.test.ts` |
 | V6 Authentification | MFA (TOTP / WebAuthn) | ⬜ | Lot 2 |
 | V6 Authentification | Contrôle contre mots de passe compromis | ⬜ | Lot 2 (liste locale, pas d'appel externe) |
 | V7 Sessions | Jeton aléatoire, rotation, expiration absolue et d'inactivité, révocation | ✅ | `auth.test.ts` |

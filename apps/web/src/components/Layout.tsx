@@ -1,35 +1,54 @@
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ListTodo, LogOut, RefreshCw, ScrollText, UserRound, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { api } from "../api";
+import { Brand } from "./Halftone";
 
 const link = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-3 py-1.5 text-sm ${isActive ? "bg-zinc-200 font-medium dark:bg-zinc-800" : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"}`;
+  `relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-[0.9375rem] transition-colors duration-200 [&_svg]:size-[18px] [&_svg]:stroke-[1.5] ${
+    isActive
+      ? "bg-surface-2 text-ink before:absolute before:top-2 before:bottom-2 before:-left-3 before:w-0.5 before:rounded-full before:bg-accent"
+      : "text-ink-2 hover:bg-surface-2/60 hover:text-ink"
+  }`;
 
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const qc = useQueryClient();
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
+  const admin = me.role === "admin";
   const logout = async () => {
     await api.logout().catch(() => {});
     qc.setQueryData(["me"], null);
   };
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-3">
-          <span className="mr-4 font-semibold">Vaeom Task Manager</span>
-          <nav className="flex flex-wrap gap-1">
-            <NavLink to="/" end className={link}>Tâches</NavLink>
-            {me.role === "admin" && <NavLink to="/admin/mises-a-jour" className={link}>Mises à jour</NavLink>}
-            {me.role === "admin" && <NavLink to="/admin/audit" className={link}>Journal</NavLink>}
-            <NavLink to="/compte" className={link}>Compte</NavLink>
-          </nav>
-          <span className="ml-auto text-xs text-zinc-500">{me.username} · v{version.data?.version ?? "…"}</span>
-          <button className="btn-ghost" onClick={logout}>Déconnexion</button>
+    <div className="min-h-screen md:grid md:grid-cols-[248px_minmax(0,1fr)]">
+      <aside className="flex flex-col gap-6 border-b hairline bg-surface/70 px-6 py-5 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
+        <Brand />
+        <nav aria-label="Navigation principale" className="flex flex-wrap gap-1 md:flex-col">
+          <NavLink to="/" end className={link}><ListTodo aria-hidden />Tâches</NavLink>
+          {admin && (
+            <>
+              <p className="mt-5 mb-1 hidden px-3 text-sm text-ink-3 md:block">Administration</p>
+              <NavLink to="/admin/utilisateurs" className={link}><Users aria-hidden />Utilisateurs</NavLink>
+              <NavLink to="/admin/audit" className={link}><ScrollText aria-hidden />Journal</NavLink>
+              <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>
+            </>
+          )}
+        </nav>
+        <div className="mt-auto space-y-3 border-t hairline pt-4">
+          <NavLink to="/compte" className={link}>
+            <UserRound aria-hidden />
+            <span className="min-w-0">
+              <span className="block truncate">{me.displayName}</span>
+              {me.displayName !== me.username && <span className="block truncate text-sm text-ink-3">{me.username}</span>}
+            </span>
+          </NavLink>
+          <button className="btn-ghost h-9 w-full justify-start px-3 text-[0.9375rem]" onClick={logout}><LogOut aria-hidden />Déconnexion</button>
+          <p className="meta px-3">Version {version.data?.version ?? "…"}</p>
         </div>
-      </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      </aside>
+      <main className="enter w-full max-w-[1440px] px-6 py-8 md:px-10">{children}</main>
     </div>
   );
 }

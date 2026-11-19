@@ -67,7 +67,7 @@ describe("authentification", () => {
     await setupAdmin(app);
     const a1 = await createUser(app, db, "alice");
     const a2 = await login(app, "alice", "motdepasse-solide-2");
-    const r = await app.inject({ method: "POST", url: "/api/auth/password", headers: auth(a1), payload: { current: "motdepasse-solide-2", next: "nouveau-mot-de-passe-3" } });
+    const r = await app.inject({ method: "POST", url: "/api/auth/password", headers: auth(a1), payload: { current: "motdepasse-solide-2", next: "Nouveau-mot-de-passe-3" } });
     expect(r.statusCode).toBe(204);
     expect((await app.inject({ url: "/api/auth/me", headers: { cookie: cookieOf(a2) } })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/auth/me", headers: { cookie: a1.cookie } })).statusCode).toBe(200);

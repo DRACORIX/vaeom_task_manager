@@ -114,7 +114,7 @@ vaeom reset-mdp <identifiant>
 - Résultat : un **mot de passe temporaire** s'affiche, le compte est déverrouillé et ses sessions sont fermées.
 - Transmettez le mot de passe par un canal sûr : en main propre ou par téléphone, **jamais par e-mail ou messagerie**. La personne le change ensuite dans **Compte**.
 - Refusé pour l'admin local, qui passe par `reset-admin` et sa clé.
-- La réinitialisation depuis l'interface par un sous-admin arrive au palier 1 (v0.2). Cette commande reste le recours si plus aucun administrateur ne peut se connecter.
+- Un administrateur peut aussi créer un compte depuis l'interface (Administration → Utilisateurs), voir [`comptes-utilisateurs.md`](comptes-utilisateurs.md). La réinitialisation depuis l'interface arrive au palier 1 (v0.2) ; cette commande reste le recours si plus aucun administrateur ne peut se connecter.
 
 ### 3.3 Clé de récupération perdue **et** mot de passe admin perdu
 Il n'y a aucune porte dérobée, par conception. Deux solutions :
