@@ -16,6 +16,14 @@ const LABELS: Record<string, string> = {
   "installation.admin_reinitialise": "Accès admin réinitialisé",
   "installation.reset_refuse": "Réinitialisation refusée",
   "installation.mdp_reinitialise": "Mot de passe réinitialisé (console)",
+  "equipe.creee": "Équipe créée",
+  "equipe.modifiee": "Équipe renommée",
+  "equipe.supprimee": "Équipe supprimée",
+  "equipe.membre_ajoute": "Membre ajouté à une équipe",
+  "equipe.membre_retire": "Membre retiré d'une équipe",
+  "equipe.droits": "Droits d'équipe modifiés",
+  "admin.jours_feries": "Jours fériés modifiés",
+  "admin.fuseau": "Fuseau horaire modifié",
 };
 const ALERT = new Set(["auth.echec", "auth.verrouillage", "installation.reset_refuse"]);
 

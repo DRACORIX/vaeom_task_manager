@@ -5,6 +5,7 @@ import { api, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
 import { Account } from "./pages/Account";
 import { Agenda } from "./pages/Agenda";
+import { Help } from "./pages/Help";
 import { Settings } from "./pages/Settings";
 import { Teams } from "./pages/Teams";
 import { Audit } from "./pages/Audit";
@@ -45,6 +46,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Agenda me={me.data} />} />
         <Route path="/taches" element={<Tasks />} />
+        <Route path="/aide/:page?" element={<Help me={me.data} />} />
         <Route path="/equipes" element={<Teams me={me.data} />} />
         <Route path="/compte" element={<Account />} />
         {admin && <Route path="/admin/utilisateurs" element={<Users />} />}

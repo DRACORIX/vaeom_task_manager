@@ -1,0 +1,39 @@
+<!-- titre: Premiers pas | public: tous | ordre: 1 -->
+# Premiers pas
+
+## Créer son compte
+1. Sur la page de connexion, cliquer sur **Créer un compte**.
+2. Saisir **prénom**, **nom**, **e-mail** (facultatif) et un **mot de passe** deux fois.
+3. Pendant la saisie :
+   - chaque règle se coche quand elle est respectée ;
+   - « Mot de passe sécurisé » s'affiche quand elles le sont toutes ;
+   - la confirmation est dite « Identique » ou « Différente ».
+4. **Créer mon compte** : votre **identifiant** s'affiche, par exemple `julie.martin`. Notez-le.
+
+Règles du mot de passe : **12 caractères** au minimum, avec une **minuscule**, une **majuscule**, un **chiffre** et un **symbole**. Une courte phrase marche très bien : `Café-du-matin-7h`.
+
+Si « Créer un compte » n'apparaît pas, demandez un compte à un administrateur : il vous donnera un identifiant et un mot de passe temporaire.
+
+## Se connecter
+Saisir votre **identifiant** (ou votre **e-mail** si vous l'avez renseigné) et votre mot de passe.
+
+> Après 10 erreurs de suite, le compte est bloqué 15 minutes. C'est une protection : attendez, ou demandez à un administrateur.
+
+## Se repérer
+| Zone | Contenu |
+|---|---|
+| Menu de gauche | Agenda, Tâches, Aide ; Administration si vous êtes administrateur ; Mes équipes si vous gérez une équipe |
+| En bas du menu | Votre nom (accès à **Compte**), Déconnexion |
+| Page principale | L'agenda du mois en cours |
+
+## Raccourcis clavier
+Des touches simples, actives en dehors des champs de saisie :
+
+| Touche | Action |
+|---|---|
+| `1` `2` `3` | Vue Mois, Semaine, Jour |
+| `t` | Revenir à aujourd'hui |
+| `←` `→` | Période précédente, suivante |
+| `n` | Nouvelle tâche |
+| `?` | Ouvrir l'aide |
+| `Échap` | Fermer une fenêtre sans enregistrer |

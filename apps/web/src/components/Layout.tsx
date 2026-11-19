@@ -1,9 +1,9 @@
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasPerm } from "@vaeom/shared";
-import { CalendarDays, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, UserRound, Users } from "lucide-react";
-import type { ReactNode } from "react";
-import { NavLink } from "react-router";
+import { CalendarDays, CircleHelp, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, UserRound, Users } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
+import { NavLink, useNavigate } from "react-router";
 import { api } from "../api";
 import { Brand } from "./Halftone";
 
@@ -20,6 +20,18 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const admin = me.role === "admin";
   const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
+  const navigate = useNavigate();
+  // « ? » ouvre l'aide depuis n'importe quelle page (hors champ de saisie et hors fenêtre ouverte).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      navigate("/aide");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
   const logout = async () => {
     await api.logout().catch(() => {});
     qc.setQueryData(["me"], null);
@@ -32,6 +44,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <NavLink to="/" end className={link}><CalendarDays aria-hidden />Agenda</NavLink>
           <NavLink to="/taches" className={link}><ListTodo aria-hidden />Tâches</NavLink>
           {!admin && manages && <NavLink to="/equipes" className={link}><Network aria-hidden />Mes équipes</NavLink>}
+          <NavLink to="/aide" className={link}><CircleHelp aria-hidden />Aide</NavLink>
           {admin && (
             <>
               <p className="mt-5 mb-1 hidden px-3 text-sm text-ink-3 md:block">Administration</p>
