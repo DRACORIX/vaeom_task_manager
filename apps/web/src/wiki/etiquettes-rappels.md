@@ -4,13 +4,26 @@
 ## Les étiquettes
 Elles classent vos tâches à votre façon (« Client », « Administratif », « À relire »…). Elles sont **personnelles** : les autres ne peuvent pas les utiliser.
 
-**Tâches → Étiquettes → Nouvelle étiquette** :
-1. **Nom** : 40 caractères au plus, unique pour vous.
-2. **Couleur** : une teinte proposée ou **Autre** pour la choisir librement.
-3. **Icône** : une parmi 20.
-4. **Motif** : Plein, Hachures, Points, Quadrillage, Rayures ou Contour.
+**Tâches → Étiquettes → Nouvelle étiquette**. Une étiquette se compose de couches que vous réglez séparément :
 
-L'aperçu montre le résultat. Dans l'agenda, une tâche prend le **motif de sa première étiquette** comme fond. Le texte reste toujours à l'encre noire, donc lisible quelle que soit la couleur.
+| Réglage | Choix |
+|---|---|
+| **Nom** | 40 caractères au plus, unique pour vous |
+| **Icône** | une parmi 50, ou **un emoji** (un seul, sans texte) |
+| **Fond plein** | activé ou non, avec sa couleur |
+| **Contour** | activé ou non, avec sa couleur |
+| **Forme** | Aucun, Hachures, Points, Quadrillage, Rayures ou Croisillons, avec sa couleur. Le motif est volontairement léger |
+| **Texte** | Noir, Blanc, ou **Auto** (le plus lisible sur le fond) |
+
+Il faut au moins un fond, un contour ou une forme.
+
+**Les couleurs** : des pastilles claires et soutenues, une couleur **Libre**, et **Mémoriser** pour garder une couleur dans « Mes couleurs » (24 au plus, enregistrées dans votre compte, sur tous vos postes). Survoler une couleur mémorisée puis la croix pour l'oublier.
+
+**Lisibilité** : sous le choix du texte, le contraste est calculé. En rouge « peu lisible » : prenez l'autre couleur de texte.
+
+**L'aperçu**, à droite, montre l'étiquette en petit et en grand, un bloc d'agenda, une **tâche en grand format** (horaires, titre, description, auteur) et une carte de la liste des tâches.
+
+Dans l'agenda, une tâche prend l'apparence de sa **première étiquette**. Dans la liste des tâches et le tableau de bord, la carte reçoit un léger dégradé de sa couleur.
 
 Pour poser une étiquette : ouvrir la tâche, puis cliquer sur l'étiquette (elle s'encadre). Supprimer une étiquette la retire des tâches, **sans supprimer les tâches**.
 

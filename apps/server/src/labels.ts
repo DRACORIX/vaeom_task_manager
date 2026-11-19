@@ -4,17 +4,31 @@ import { z } from "zod";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 
-/** Étiquettes personnelles (nom, couleur, icône, motif) et rappels de l'utilisateur courant. */
-export async function labelRoutes(app: FastifyInstance, db: Db) {
-  const mine = (id: number, uid: number) => db.prepare("SELECT id, name, color, icon, pattern FROM labels WHERE id=? AND owner_id=?").get(id, uid) as Label | undefined;
+type LabelRow = { id: number; name: string; icon: Label["icon"]; emoji: string | null; fill: string | null; outline: string | null; pattern: Label["pattern"]; pattern_color: string | null; text_color: Label["text"]; color: string };
+export const LABEL_COLS = "l.id, l.name, l.icon, l.emoji, l.fill, l.outline, l.pattern, l.pattern_color, l.text_color, l.color";
+export const toLabel = (r: LabelRow): Label => ({
+  id: r.id, name: r.name, icon: r.icon, emoji: r.emoji, fill: r.fill, outline: r.outline,
+  pattern: r.pattern, patternColor: r.pattern_color ?? r.color, text: r.text_color, color: r.color,
+});
 
-  app.get("/api/labels", async (req) => db.prepare("SELECT id, name, color, icon, pattern FROM labels WHERE owner_id=? ORDER BY name").all(req.user!.id));
+/** Étiquettes personnelles (fond, contour, forme, texte, icône ou emoji) et rappels de l'utilisateur courant. Tout est revalidé ici. */
+export async function labelRoutes(app: FastifyInstance, db: Db) {
+  const mine = (id: number, uid: number) => {
+    const r = db.prepare(`SELECT ${LABEL_COLS} FROM labels l WHERE l.id=? AND l.owner_id=?`).get(id, uid) as LabelRow | undefined;
+    return r && toLabel(r);
+  };
+  const values = (b: z.output<typeof LabelInput>) => [b.name, b.fill ?? b.outline ?? b.patternColor, b.icon, b.emoji, b.fill, b.outline, b.pattern, b.patternColor, b.text] as const;
+
+  app.get("/api/labels", async (req) => (db.prepare(`SELECT ${LABEL_COLS} FROM labels l WHERE l.owner_id=? ORDER BY l.name`).all(req.user!.id) as LabelRow[]).map(toLabel));
 
   app.post("/api/labels", async (req, reply) => {
     const b = parse(LabelInput, req.body);
     if (db.prepare("SELECT 1 FROM labels WHERE owner_id=? AND name=?").get(req.user!.id, b.name)) throw new HttpError(409, "Vous avez déjà une étiquette de ce nom");
     if ((db.prepare("SELECT count(*) n FROM labels WHERE owner_id=?").get(req.user!.id) as { n: number }).n >= 100) throw new HttpError(400, "100 étiquettes au maximum");
-    const id = Number(db.prepare("INSERT INTO labels(owner_id,name,color,icon,pattern,created_at) VALUES(?,?,?,?,?,?)").run(req.user!.id, b.name, b.color.toUpperCase(), b.icon, b.pattern, now()).lastInsertRowid);
+    const id = Number(
+      db.prepare("INSERT INTO labels(owner_id,name,color,icon,emoji,fill,outline,pattern,pattern_color,text_color,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .run(req.user!.id, ...values(b), now()).lastInsertRowid,
+    );
     return reply.code(201).send(mine(id, req.user!.id));
   });
 
@@ -23,7 +37,7 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
     if (!mine(id, req.user!.id)) throw new HttpError(404, "Introuvable");
     const b = parse(LabelInput, req.body);
     if (db.prepare("SELECT 1 FROM labels WHERE owner_id=? AND name=? AND id<>?").get(req.user!.id, b.name, id)) throw new HttpError(409, "Vous avez déjà une étiquette de ce nom");
-    db.prepare("UPDATE labels SET name=?, color=?, icon=?, pattern=? WHERE id=?").run(b.name, b.color.toUpperCase(), b.icon, b.pattern, id);
+    db.prepare("UPDATE labels SET name=?, color=?, icon=?, emoji=?, fill=?, outline=?, pattern=?, pattern_color=?, text_color=? WHERE id=?").run(...values(b), id);
     return mine(id, req.user!.id);
   });
 
@@ -37,7 +51,7 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
   // ── Rappels : ceux qui sont échus (à afficher) et ceux à venir ──
   const SEL = `SELECT r.id, r.task_id taskId, t.title, r.urgency, r.fire_at fireAt, r.anchor, r.offset_minutes offsetMinutes
                FROM reminders r JOIN tasks t ON t.id = r.task_id
-               WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait'`;
+               WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL`;
   const URGENCY = "CASE r.urgency WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
 
   app.get("/api/reminders/due", async (req): Promise<DueReminder[]> =>

@@ -1,5 +1,5 @@
 import type {
-  AdminUserPage, AuditEntry, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  Absence, AbsenceInput, AdminUserPage, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -65,8 +65,14 @@ export const api = {
     req<TeamDetail>("PUT", `/api/teams/${teamId}/members/${userId}`, { role: b.role, perms: b.perms }),
   removeMember: (teamId: number, userId: number) => req<TeamDetail>("DELETE", `/api/teams/${teamId}/members/${userId}`),
   labels: () => req<Label[]>("GET", "/api/labels"),
-  createLabel: (b: Omit<Label, "id">) => req<Label>("POST", "/api/labels", b),
-  updateLabel: (id: number, b: Omit<Label, "id">) => req<Label>("PUT", `/api/labels/${id}`, b),
+  createLabel: (b: LabelInput) => req<Label>("POST", "/api/labels", b),
+  updateLabel: (id: number, b: LabelInput) => req<Label>("PUT", `/api/labels/${id}`, b),
+  prefs: () => req<Preferences>("GET", "/api/auth/preferences"),
+  savePrefs: (b: PreferencesPatch) => req<Preferences>("PATCH", "/api/auth/preferences", b),
+  absences: (from: string, to: string, team?: number) => req<Absence[]>("GET", `/api/absences?${qs({ from, to, team })}`),
+  createAbsence: (b: AbsenceInput) => req<Absence>("POST", "/api/absences", b),
+  updateAbsence: (id: number, b: AbsenceInput) => req<Absence>("PUT", `/api/absences/${id}`, b),
+  deleteAbsence: (id: number) => req<void>("DELETE", `/api/absences/${id}`),
   deleteLabel: (id: number) => req<void>("DELETE", `/api/labels/${id}`),
   dueReminders: () => req<DueReminder[]>("GET", "/api/reminders/due"),
   upcomingReminders: (days = 30) => req<DueReminder[]>("GET", `/api/reminders/upcoming?${qs({ days })}`),

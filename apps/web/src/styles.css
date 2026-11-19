@@ -163,3 +163,46 @@ h2,
 .past > :not(:first-child) {
   opacity: 0.82;
 }
+
+/*
+  Curseur : main sur tout ce qui est cliquable, « interdit » sur ce qui est désactivé
+  (le title de l'élément dit pourquoi et quand il le deviendra). Tailwind 4 remet les boutons en curseur par défaut.
+*/
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="radio"]:not([aria-disabled="true"]),
+  [role="tab"],
+  a[href],
+  summary,
+  select:not(:disabled),
+  label:has(> input:not(:disabled)),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="color"]:not(:disabled),
+  input[type="date"]:not(:disabled),
+  input[type="time"]:not(:disabled) {
+    cursor: pointer;
+  }
+  [draggable="true"] {
+    cursor: grab;
+  }
+  [draggable="true"]:active {
+    cursor: grabbing;
+  }
+  :disabled,
+  [aria-disabled="true"],
+  label:has(> input:disabled) {
+    cursor: not-allowed;
+  }
+}
+/* Passé (jours et heures écoulés) : voile papier et fines hachures, le texte reste lisible. */
+.past-hatch {
+  background-color: rgb(243 236 223 / 0.5);
+  background-image: repeating-linear-gradient(135deg, rgb(64 44 24 / 0.07) 0 1px, transparent 1px 9px);
+}
+/* Absence ou temps bloqué : hachures grises plus marquées, distinctes du passé. */
+.absence-hatch {
+  background-color: rgb(234 224 207 / 0.7);
+  background-image: repeating-linear-gradient(45deg, rgb(88 78 68 / 0.14) 0 2px, transparent 2px 8px);
+}

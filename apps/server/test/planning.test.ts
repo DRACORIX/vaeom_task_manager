@@ -5,7 +5,7 @@ type App = Awaited<ReturnType<typeof makeApp>>["app"];
 type S = Awaited<ReturnType<typeof setupAdmin>>;
 const call = (app: App, s: S, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: Record<string, unknown>) =>
   app.inject(payload === undefined ? { method, url, headers: auth(s) } : { method, url, headers: auth(s), payload });
-const LABEL = { name: "Client", color: "#2E6538", icon: "briefcase", pattern: "hachures" };
+const LABEL = { name: "Client", icon: "briefcase", fill: null, outline: "#2E6538", pattern: "hachures", patternColor: "#2E6538", text: "auto" };
 
 describe("étiquettes", () => {
   it("création, unicité par personne, rattachement, isolation entre utilisateurs", async () => {
@@ -13,7 +13,7 @@ describe("étiquettes", () => {
     const a = await setupAdmin(app);
     const b = await createUser(app, db, "bob");
     const l = (await call(app, a, "POST", "/api/labels", LABEL)).json();
-    expect(l).toMatchObject({ name: "Client", color: "#2E6538", icon: "briefcase", pattern: "hachures" });
+    expect(l).toMatchObject({ name: "Client", color: "#2E6538", icon: "briefcase", pattern: "hachures", outline: "#2E6538" });
     expect((await call(app, a, "POST", "/api/labels", { ...LABEL, name: "client" })).statusCode).toBe(409);
     expect((await call(app, b, "POST", "/api/labels", LABEL)).statusCode).toBe(201); // même nom, autre personne
     const t = (await call(app, a, "POST", "/api/tasks", { title: "Dossier", labelIds: [l.id] })).json();
@@ -27,7 +27,7 @@ describe("étiquettes", () => {
   it("valeurs hors liste refusées (icône, motif, couleur)", async () => {
     const { app } = await makeApp();
     const a = await setupAdmin(app);
-    for (const bad of [{ icon: "skull" }, { pattern: "paillettes" }, { color: "red" }, { color: "#12345" }]) {
+    for (const bad of [{ icon: "skull" }, { pattern: "paillettes" }, { fill: "red" }, { patternColor: "#12345" }, { color: "#123456" }, { emoji: "abc" }, { emoji: "😀😀" }, { emoji: "<b>" }, { fill: null, outline: null, pattern: "aucun" }]) {
       expect((await call(app, a, "POST", "/api/labels", { ...LABEL, ...bad })).statusCode).toBe(400);
     }
   });

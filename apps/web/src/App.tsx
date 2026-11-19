@@ -51,7 +51,7 @@ export function App() {
         <Route path="/agenda" element={<Agenda me={me.data} />} />
         <Route path="/etiquettes" element={<Labels />} />
         <Route path="/support" element={<Support me={me.data} />} />
-        <Route path="/taches" element={<Tasks />} />
+        <Route path="/taches" element={<Tasks me={me.data} />} />
         <Route path="/aide/:page?" element={<Help me={me.data} />} />
         <Route path="/equipes" element={<Teams me={me.data} />} />
         <Route path="/compte" element={<Account />} />

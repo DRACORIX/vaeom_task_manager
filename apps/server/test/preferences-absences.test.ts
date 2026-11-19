@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { auth, createUser, makeApp, setupAdmin } from "./helpers.js";
+
+type App = Awaited<ReturnType<typeof makeApp>>["app"];
+type S = Awaited<ReturnType<typeof setupAdmin>>;
+const call = (app: App, s: S, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: Record<string, unknown>) =>
+  app.inject(payload === undefined ? { method, url, headers: auth(s) } : { method, url, headers: auth(s), payload });
+
+describe("étiquettes v2", () => {
+  it("fond, contour, forme et texte séparés ; emoji ; couleur principale calculée par le serveur", async () => {
+    const { app } = await makeApp();
+    const a = await setupAdmin(app);
+    const r = await call(app, a, "POST", "/api/labels", { name: "Urgent", icon: "flame", emoji: "🚨", fill: "#a3261d", outline: "#1f1a15", pattern: "points", patternColor: "#ffffff", text: "blanc" });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ emoji: "🚨", fill: "#A3261D", outline: "#1F1A15", patternColor: "#FFFFFF", text: "blanc", color: "#A3261D" });
+    // Le client ne fixe pas la couleur principale.
+    expect((await call(app, a, "POST", "/api/labels", { name: "X", icon: "tag", fill: "#123456", outline: null, pattern: "aucun", patternColor: "#123456", text: "auto", color: "#000000" })).statusCode).toBe(400);
+  });
+});
+
+describe("préférences", () => {
+  it("défauts, modification partielle, cohérence vérifiée côté serveur, isolées par personne", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const b = await createUser(app, db, "bob");
+    expect((await call(app, a, "GET", "/api/auth/preferences")).json()).toMatchObject({ weekends: true, dayStart: "08:00", dayEnd: "18:00", onboarded: false });
+    const p = (await call(app, a, "PATCH", "/api/auth/preferences", { weekends: false, dayStart: "07:00", savedColors: ["#aa0000", "#AA0000"] })).json();
+    expect(p).toMatchObject({ weekends: false, dayStart: "07:00", savedColors: ["#AA0000"] });
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { dayEnd: "06:00" })).statusCode).toBe(400);
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { theme: "noir" })).statusCode).toBe(400);
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { savedColors: Array(25).fill("#000000") })).statusCode).toBe(400);
+    expect((await call(app, b, "GET", "/api/auth/preferences")).json().weekends).toBe(true);
+  });
+});
+
+describe("absences", () => {
+  it("création, règles de période, motif masqué aux collègues, aucune action sur celle d'un autre", async () => {
+    const { app, db } = await makeApp();
+    const adm = await setupAdmin(app);
+    const a = await createUser(app, db, "alice");
+    const b = await createUser(app, db, "bob");
+    const c = await createUser(app, db, "chloe");
+    const team = (await call(app, adm, "POST", "/api/admin/teams", { name: "Juridique" })).json();
+    const ids = Object.fromEntries((db.prepare("SELECT id, username FROM users").all() as { id: number; username: string }[]).map((u) => [u.username, u.id]));
+    await call(app, adm, "PUT", `/api/teams/${team.id}/members/${ids.alice}`, { role: "membre", perms: 1 });
+    await call(app, adm, "PUT", `/api/teams/${team.id}/members/${ids.bob}`, { role: "membre", perms: 1 });
+
+    const ab = (await call(app, a, "POST", "/api/absences", { type: "maladie", startDate: "2027-03-01", endDate: "2027-03-03", period: "journee", note: "privé" })).json();
+    expect(ab).toMatchObject({ mine: true, type: "maladie", note: "privé" });
+    expect((await call(app, a, "POST", "/api/absences", { type: "conge", startDate: "2027-03-05", endDate: "2027-03-04", period: "journee" })).statusCode).toBe(400);
+    expect((await call(app, a, "POST", "/api/absences", { type: "conge", startDate: "2027-03-05", endDate: "2027-03-06", period: "matin" })).statusCode).toBe(400);
+    expect((await call(app, a, "POST", "/api/absences", { type: "vacances", startDate: "2027-03-05", endDate: "2027-03-05", period: "matin" })).statusCode).toBe(400);
+    expect((await call(app, a, "POST", "/api/absences", { type: "rtt", startDate: "2027-03-05", endDate: "2027-03-05", period: "apres_midi" })).statusCode).toBe(201);
+
+    const q = "from=2027-03-01&to=2027-03-31";
+    // Bob, membre avec « voir » : voit l'absence d'Alice sans motif ni note.
+    const seen = (await call(app, b, "GET", `/api/absences?${q}&team=${team.id}`)).json();
+    expect(seen.find((x: { id: number }) => x.id === ab.id)).toMatchObject({ mine: false, type: null, note: "" });
+    // Sans équipe : seulement les siennes. Hors équipe : 404.
+    expect((await call(app, b, "GET", `/api/absences?${q}`)).json()).toEqual([]);
+    expect((await call(app, c, "GET", `/api/absences?${q}&team=${team.id}`)).statusCode).toBe(404);
+    // Personne d'autre ne modifie ni ne supprime.
+    expect((await call(app, b, "PUT", `/api/absences/${ab.id}`, { type: "conge", startDate: "2027-03-01", endDate: "2027-03-01", period: "journee" })).statusCode).toBe(404);
+    expect((await call(app, b, "DELETE", `/api/absences/${ab.id}`)).statusCode).toBe(404);
+    expect((await call(app, a, "DELETE", `/api/absences/${ab.id}`)).statusCode).toBe(204);
+  });
+});
+
+describe("tâches : annulation et date de fin", () => {
+  it("doneAt et annulation horodatés par le serveur ; annuler demande le droit « modifier »", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const b = await createUser(app, db, "bob");
+    const t = (await call(app, a, "POST", "/api/tasks", { title: "Dossier" })).json();
+    expect(t).toMatchObject({ cancelled: false, doneAt: null });
+    const done = (await call(app, a, "PATCH", `/api/tasks/${t.id}`, { status: "fait" })).json();
+    expect(done.doneAt).toEqual(expect.any(String));
+    expect((await call(app, a, "PATCH", `/api/tasks/${t.id}`, { doneAt: "2000-01-01" })).statusCode).toBe(400);
+    expect((await call(app, a, "PATCH", `/api/tasks/${t.id}`, { status: "en_cours" })).json().doneAt).toBeNull();
+    expect((await call(app, a, "PATCH", `/api/tasks/${t.id}`, { cancelled: true })).json().cancelled).toBe(true);
+    expect((await call(app, b, "PATCH", `/api/tasks/${t.id}`, { cancelled: false })).statusCode).toBe(404);
+  });
+});

@@ -5,14 +5,19 @@ import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
 import { PasswordFields, passwordReady } from "../components/PasswordFields";
+import { PreferencesForm } from "../components/PreferencesForm";
 
 export function Account() {
   return (
     <>
-      <PageHeader title="Compte" intro="Vos informations et votre mot de passe." />
+      <PageHeader title="Compte" intro="Vos informations, votre mot de passe et vos réglages d'affichage." />
       <div className="grid max-w-5xl items-start gap-5 lg:grid-cols-2">
         <ProfileCard />
         <PasswordCard />
+        <section className="card space-y-3 lg:col-span-2" aria-labelledby="h-affichage">
+          <h2 id="h-affichage">Affichage</h2>
+          <PreferencesForm />
+        </section>
         <section className="card space-y-2 lg:col-span-2" aria-labelledby="h-theme">
           <h2 id="h-theme" className="flex items-center gap-2"><Palette aria-hidden className="size-5 text-ink-2" strokeWidth={1.5} />Thème</h2>
           <p className="text-sm text-ink-2">Thème actuel : <strong className="font-medium text-ink">Sable</strong>. Le choix du thème (Pastel, Océan, Marine sombre…) arrive dans une prochaine version.</p>

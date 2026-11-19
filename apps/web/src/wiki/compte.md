@@ -6,6 +6,15 @@ Cliquer sur votre nom en bas du menu.
 ## Profil
 Modifier **prénom**, **nom** et **e-mail** (facultatif, il permet aussi de se connecter), puis **Enregistrer**. L'identifiant de connexion ne change pas.
 
+## Affichage
+Les réglages proposés après l'inscription, modifiables ici à tout moment :
+- **Votre journée habituelle** (début et fin) : repère du « temps prévu » et des heures de l'agenda ;
+- **Afficher les week-ends** ;
+- **Agenda : seulement mes heures habituelles** ;
+- **Demander confirmation avant de déplacer une tâche**.
+
+Ils sont enregistrés dans votre compte, donc identiques sur tous vos postes.
+
 ## Thème
 Thème actuel : Sable. Le choix du thème arrive dans une prochaine version.
 

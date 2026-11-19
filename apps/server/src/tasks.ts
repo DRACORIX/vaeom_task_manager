@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, CivilDate, type Label, type Reminder, type ReminderInput, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, CivilDate, type Reminder, type ReminderInput, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -9,11 +9,12 @@ import { timezone } from "./settings.js";
 import { memberOf } from "./teams.js";
 import { toInstant, toLocal } from "./time.js";
 import { displayName } from "./users.js";
+import { LABEL_COLS, toLabel } from "./labels.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
-  estimate_minutes: number | null; created_at: string; updated_at: string;
+  estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; created_at: string; updated_at: string;
   username: string; first_name: string; last_name: string; perms: number | null;
 };
 
@@ -107,8 +108,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const ids = rows.map((r) => r.id);
     const marks = ids.map(() => "?").join(",");
     const labels = db
-      .prepare(`SELECT tl.task_id, l.id, l.name, l.color, l.icon, l.pattern FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id IN (${marks}) ORDER BY l.name`)
-      .all(...ids) as (Label & { task_id: number })[];
+      .prepare(`SELECT tl.task_id, ${LABEL_COLS} FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id IN (${marks}) ORDER BY l.name`)
+      .all(...ids) as (Parameters<typeof toLabel>[0] & { task_id: number })[];
     const rems = db
       .prepare(`SELECT id, task_id, anchor, offset_minutes, urgency, fire_at, dismissed_at FROM reminders WHERE user_id=? AND task_id IN (${marks}) ORDER BY offset_minutes DESC`)
       .all(uid, ...ids) as { id: number; task_id: number; anchor: "debut" | "echeance"; offset_minutes: number; urgency: Reminder["urgency"]; fire_at: string | null; dismissed_at: string | null }[];
@@ -121,10 +122,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         date: start?.date ?? r.due_date, startTime: start?.time ?? null, endTime: r.end_at ? toLocal(r.end_at, tz).time : null,
         deadlineDate: dl?.date ?? r.deadline_date, deadlineTime: dl?.time ?? null, estimateMinutes: r.estimate_minutes,
         teamId: r.team_id, ownerId: r.owner_id, ownerName: displayName(r),
-        labels: labels.filter((l) => l.task_id === r.id).map(({ task_id: _t, ...l }) => l),
+        labels: labels.filter((l) => l.task_id === r.id).map(toLabel),
         reminders: rems.filter((x) => x.task_id === r.id).map((x) => ({ id: x.id, anchor: x.anchor, offsetMinutes: x.offset_minutes, urgency: x.urgency, fireAt: x.fire_at, dismissed: !!x.dismissed_at })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
-        createdAt: r.created_at, updatedAt: r.updated_at,
+        cancelled: !!r.cancelled_at, doneAt: r.done_at, createdAt: r.created_at, updatedAt: r.updated_at,
       };
     });
   }
@@ -159,9 +160,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const id = tx(db, () => {
       const id = Number(
         db.prepare(
-          `INSERT INTO tasks(owner_id,team_id,title,description,status,important,due_date,start_at,end_at,deadline_date,deadline_at,estimate_minutes,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, ts, ts).lastInsertRowid,
+          `INSERT INTO tasks(owner_id,team_id,title,description,status,important,due_date,start_at,end_at,deadline_date,deadline_at,estimate_minutes,done_at,cancelled_at,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, b.status === "fait" ? ts : null, b.cancelled ? ts : null, ts, ts).lastInsertRowid,
       );
       setLabels(id, uid, b.labelIds);
       setReminders(id, uid, b.reminders, c, tz);
@@ -178,7 +179,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!r) throw new HttpError(404, "Introuvable");
     const tz = timezone(db);
     const cur = present([r], uid, tz)[0]!;
-    if (["title", "description", "status", "important", "labelIds"].some((k) => k in p)) need(r, uid, "modifier");
+    if (["title", "description", "status", "important", "labelIds", "cancelled"].some((k) => k in p)) need(r, uid, "modifier");
     const timingKeys = ["date", "startTime", "endTime", "deadlineDate", "deadlineTime", "estimateMinutes"];
     const timingChanged = timingKeys.some((k) => k in p);
     if (timingChanged) need(r, uid, "replanifier");
@@ -202,13 +203,19 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (p.labelIds) ownLabels(uid, p.labelIds);
     const c = columns(next, tz);
     if (p.reminders) checkReminders(c, p.reminders);
+    const status = p.status ?? r.status;
+    const ts = now();
     tx(db, () => {
       db.prepare(
         `UPDATE tasks SET title=?, description=?, status=?, important=?, team_id=?, due_date=?, start_at=?, end_at=?, deadline_date=?, deadline_at=?,
-         estimate_minutes=?, updated_at=? WHERE id=?`,
+         estimate_minutes=?, done_at=?, cancelled_at=?, updated_at=? WHERE id=?`,
       ).run(
-        p.title ?? r.title, p.description ?? r.description, p.status ?? r.status, (p.important ?? !!r.important) ? 1 : 0,
-        p.teamId !== undefined ? p.teamId : r.team_id, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, next.estimateMinutes, now(), id,
+        p.title ?? r.title, p.description ?? r.description, status, (p.important ?? !!r.important) ? 1 : 0,
+        p.teamId !== undefined ? p.teamId : r.team_id, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, next.estimateMinutes,
+        // Horodatage décidé par le serveur, jamais fourni par le client.
+        status === "fait" ? (r.done_at ?? ts) : null,
+        p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
+        ts, id,
       );
       if (p.labelIds) setLabels(id, uid, p.labelIds);
       if (timingChanged) recompute(id, c, tz);

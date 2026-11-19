@@ -151,6 +151,40 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       );
       CREATE INDEX ticket_messages_ticket ON ticket_messages(ticket_id);`,
   },
+  {
+    // Étiquettes v2 (fond, contour, forme et texte séparés, emoji), préférences par personne, absences, annulation et date de fin des tâches.
+    id: 7,
+    name: "preferences-absences-etiquettes-v2",
+    sql: `
+      ALTER TABLE labels ADD COLUMN fill TEXT;
+      ALTER TABLE labels ADD COLUMN outline TEXT;
+      ALTER TABLE labels ADD COLUMN pattern_color TEXT;
+      ALTER TABLE labels ADD COLUMN text_color TEXT NOT NULL DEFAULT 'auto';
+      ALTER TABLE labels ADD COLUMN emoji TEXT;
+      UPDATE labels SET fill = color, pattern = 'aucun', pattern_color = color WHERE pattern = 'plein';
+      UPDATE labels SET outline = color, pattern = 'aucun', pattern_color = color WHERE pattern = 'contour';
+      UPDATE labels SET pattern_color = color WHERE pattern_color IS NULL;
+      CREATE TABLE user_prefs(
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        data TEXT NOT NULL,                                         -- JSON validé par Zod (Preferences)
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE absences(
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        start_date TEXT NOT NULL,                                   -- date civile
+        end_date TEXT NOT NULL,                                     -- date civile (incluse)
+        period TEXT NOT NULL CHECK(period IN ('journee','matin','apres_midi')),
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        CHECK(end_date >= start_date)
+      );
+      CREATE INDEX absences_user_dates ON absences(user_id, start_date, end_date);
+      ALTER TABLE tasks ADD COLUMN done_at TEXT;                    -- instant
+      ALTER TABLE tasks ADD COLUMN cancelled_at TEXT;               -- instant
+      UPDATE tasks SET done_at = updated_at WHERE status = 'fait';`,
+  },
 ];
 
 export class DowngradeError extends Error {}

@@ -1,67 +1,80 @@
 import type { Me, MyTeam, Task } from "@vaeom/shared";
 import { formatDuration } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, CalendarClock, Check, Circle, Flag, Flame, Hourglass, Plus, Users } from "lucide-react";
-import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { Bell, CalendarClock, CalendarOff, Check, Circle, Flag, Flame, History, Hourglass, Plus, Users } from "lucide-react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
+import { absenceText } from "../components/AbsenceDialog";
 import { ErrorText } from "../components/Form";
 import { Halftone } from "../components/Halftone";
-import { LabelBadge } from "../components/LabelBadge";
+import { LabelBadge, cardGradient } from "../components/LabelBadge";
 import { URGENCY } from "../components/Reminders";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
-import { dayName, dayNum, longDate, minutes, nowTime, periodLabel, range, startOfWeek } from "../lib/dates";
+import { useToast } from "../components/Toast";
+import { addDays, addMonths, dayName, dayNum, isWeekend, longDate, minutes, nowTime, periodLabel, range, startOfMonth, startOfWeek } from "../lib/dates";
+import { usePrefs } from "../lib/prefs";
 
 const durationOf = (t: Task) => (t.startTime && t.endTime ? minutes(t.endTime) - minutes(t.startTime) : (t.estimateMinutes ?? 0));
-const open = (t: Task) => t.status !== "fait";
-const DAY_CAPACITY = 7 * 60; // repère neutre pour la jauge de charge (7 h)
+const live = (t: Task) => !t.cancelled;
+const open = (t: Task) => t.status !== "fait" && !t.cancelled;
+const shortDate = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export function Dashboard({ me }: { me: Me }) {
   const qc = useQueryClient();
+  const toast = useToast();
+  const { prefs } = usePrefs();
   const ctx = useQuery({ queryKey: ["calendar-context"], queryFn: api.calendarContext, staleTime: 60_000 });
   const today = ctx.data?.today ?? new Date().toISOString().slice(0, 10);
   const tz = ctx.data?.timezone ?? "Europe/Paris";
   const week = range(startOfWeek(today), 7);
+  const shownDays = week.filter((d) => prefs.weekends || !isWeekend(d));
   const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: ctx.isSuccess });
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const upcoming = useQuery({ queryKey: ["reminders-upcoming"], queryFn: () => api.upcomingReminders(14) });
   const due = useQuery({ queryKey: ["reminders-due"], queryFn: api.dueReminders });
+  const absences = useQuery({ queryKey: ["absences", week[0], week[6], undefined], queryFn: () => api.absences(week[0]!, week[6]!), enabled: ctx.isSuccess });
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
+  const [span, setSpan] = useState<"semaine" | "mois">("semaine");
   const toggle = useMutation({
     mutationFn: (t: Task) => api.patchTask(t.id, { status: t.status === "fait" ? "a_faire" : "fait" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
+    onSuccess: (_r, t) => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      toast({ message: t.status === "fait" ? "Tâche rouverte" : "Tâche marquée faite", undo: () => api.patchTask(t.id, { status: t.status }).then(() => qc.invalidateQueries({ queryKey: ["tasks"] })) });
+    },
   });
+  // Durée de la journée de travail (préférence) : sert de référence au « temps prévu ».
+  const dayLength = Math.max(60, minutes(prefs.dayEnd) - minutes(prefs.dayStart));
 
-  const d = useMemo(() => {
-    const list = all.data ?? [];
-    const inWeek = (x: string | null) => !!x && x >= week[0]! && x <= week[6]!;
-    const weekTasks = list.filter((t) => inWeek(t.date));
+  const d = (() => {
+    const list = (all.data ?? []).filter(live);
+    const inRange = (x: string | null, a: string, b: string) => !!x && x >= a && x <= b;
+    const weekTasks = list.filter((t) => inRange(t.date, week[0]!, week[6]!));
     const todayTasks = list.filter((t) => t.date === today || t.deadlineDate === today).sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""));
     const overdue = list.filter((t) => open(t) && t.deadlineDate && t.deadlineDate < today);
-    const deadlines = list.filter((t) => open(t) && inWeek(t.deadlineDate));
+    const deadlines = list.filter((t) => open(t) && inRange(t.deadlineDate, week[0]!, week[6]!));
     const unplanned = list.filter((t) => open(t) && !t.date);
-    const later = list.filter((t) => open(t) && t.date && t.date > today && inWeek(t.date)).sort((a, b) => `${a.date}${a.startTime ?? ""}`.localeCompare(`${b.date}${b.startTime ?? ""}`));
-    const load = week.map((day) => ({ day, minutes: list.filter((t) => t.date === day && open(t)).reduce((n, t) => n + durationOf(t), 0), count: list.filter((t) => t.date === day).length }));
+    const end = span === "semaine" ? week[6]! : addDays(addMonths(startOfMonth(today), 1), -1);
+    const todo = list.filter((t) => open(t) && inRange(t.date, today, end)).sort((a, b) => `${a.date}${a.startTime ?? ""}`.localeCompare(`${b.date}${b.startTime ?? ""}`));
+    const history = list.filter((t) => t.status === "fait" && t.doneAt).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!)).slice(0, 8);
+    const load = new Map(week.map((day) => [day, list.filter((t) => t.date === day && open(t)).reduce((n, t) => n + durationOf(t), 0)]));
     return {
-      weekTasks, todayTasks, overdue, deadlines, unplanned, later, load,
+      weekTasks, todayTasks, overdue, deadlines, unplanned, todo, history, load,
       doneWeek: weekTasks.filter((t) => t.status === "fait").length,
       importantWeek: weekTasks.filter((t) => open(t) && t.important).length,
-      plannedWeek: weekTasks.reduce((n, t) => n + durationOf(t), 0),
+      plannedToday: load.get(today) ?? 0,
+      plannedWeek: [...load.values()].reduce((a, b) => a + b, 0),
     };
-  }, [all.data, today, week]);
-
-  // Phrase de charge neutre (CDC §5) : aucun rouge, aucun reproche.
-  const workdays = d.load.slice(0, 5);
-  const fullest = [...workdays].sort((a, b) => b.minutes - a.minutes)[0];
-  const freest = workdays.filter((x) => x.day >= today).sort((a, b) => a.minutes - b.minutes)[0];
-  const loadSentence = fullest && fullest.minutes > 0
-    ? `${dayName(fullest.day, "long")} est le jour le plus rempli (${formatDuration(fullest.minutes)})${freest && freest.day !== fullest.day ? ` ; ${dayName(freest.day, "long").toLowerCase()} a le plus de place.` : "."}`
-    : "Semaine encore libre : un bon moment pour planifier.";
+  })();
   const pct = d.weekTasks.length ? Math.round((d.doneWeek / d.weekTasks.length) * 100) : 0;
+  const workdays = week.filter((x) => !isWeekend(x)).length;
+  const todayPct = Math.min(100, Math.round((d.plannedToday / dayLength) * 100));
+  const openTask = (t: Task) => setDialog({ task: t });
+  const teamOf = (t: Task) => teams.data?.find((x) => x.id === t.teamId)?.name;
 
   return (
     <>
-      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-ink-2">{longDate(today)}</p>
           <h1>{periodLabel("semaine", today)}</h1>
@@ -70,41 +83,83 @@ export function Dashboard({ me }: { me: Me }) {
       </header>
       <ErrorText error={ctx.error ?? all.error} />
 
-      {/* L'essentiel de la semaine, en grand */}
-      <section aria-label="La semaine en chiffres" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="À faire cette semaine" value={d.weekTasks.length - d.doneWeek} sub={d.importantWeek ? `dont ${d.importantWeek} importante${d.importantWeek > 1 ? "s" : ""}` : "aucune importante"} />
-        <Stat label="Faites" value={`${d.doneWeek}`} sub={d.weekTasks.length ? `sur ${d.weekTasks.length} · ${pct} %` : "rien de prévu"}>
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-ok transition-[width] duration-700" style={{ width: `${pct}%` }} /></div>
-        </Stat>
-        <Stat label="Temps prévu" value={d.plannedWeek ? formatDuration(d.plannedWeek) : "0 h"} sub="créneaux et durées estimées" />
-        <Stat label="Échéances cette semaine" value={d.deadlines.length} sub={d.overdue.length ? `${d.overdue.length} dépassée${d.overdue.length > 1 ? "s" : ""}` : "aucune dépassée"} />
-      </section>
+      {/* 1. L'essentiel : quatre chiffres compacts et la journée */}
+      <div className="mb-5 grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <section aria-label="La semaine en chiffres" className="grid grid-cols-2 gap-3">
+          <Stat label="À faire cette semaine" value={d.weekTasks.length - d.doneWeek} sub={d.importantWeek ? `dont ${d.importantWeek} importante${d.importantWeek > 1 ? "s" : ""}` : "aucune importante"} />
+          <Stat label="Faites" value={d.doneWeek} sub={d.weekTasks.length ? `sur ${d.weekTasks.length} · ${pct} %` : "rien de prévu"}>
+            <Bar pct={pct} className="bg-ok" />
+          </Stat>
+          <Stat label="Temps prévu aujourd'hui" value={<>{formatDuration(d.plannedToday || 0).replace("0 min", "0 h")}<span className="text-lg text-ink-3"> / {formatDuration(dayLength)}</span></>}
+            sub={`semaine : ${d.plannedWeek ? formatDuration(d.plannedWeek) : "0 h"} sur ${formatDuration(dayLength * workdays)}`}>
+            <Bar pct={todayPct} className={todayPct >= 100 ? "bg-accent" : "bg-ink-3/60"} />
+          </Stat>
+          <Stat label="Échéances cette semaine" value={d.deadlines.length} sub={d.overdue.length ? `${d.overdue.length} dépassée${d.overdue.length > 1 ? "s" : ""}` : "aucune dépassée"} />
+        </section>
+        <Today tasks={d.todayTasks} today={today} tz={tz} absent={(absences.data ?? []).filter((a) => a.startDate <= today && a.endDate >= today).map(absenceText)}
+          onOpen={openTask} onToggle={(t) => toggle.mutate(t)} onAdd={() => setDialog({ draft: { date: today } })} />
+      </div>
 
-      {/* Charge de la semaine */}
-      <section aria-label="Charge de la semaine" className="card mb-6">
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2>Charge</h2>
-          <p className="text-sm text-ink-2">{loadSentence}</p>
+      {/* 2. La semaine, jour par jour (week-ends selon la préférence de l'agenda) */}
+      <section aria-label="La semaine" className="card mb-5 p-4">
+        <div className="mb-3 flex items-baseline justify-between px-1">
+          <h2>La semaine</h2>
+          <Link to="/agenda" className="text-sm text-accent underline-offset-4 hover:underline">Ouvrir l'agenda</Link>
         </div>
-        <ol className="grid grid-cols-7 gap-2">
-          {d.load.map((x) => (
-            <li key={x.day} className={`rounded-lg p-2 ${x.day === today ? "bg-accent-soft/40" : ""}`}>
-              <Link to="/agenda" className="block">
-                <span className="flex items-baseline justify-between text-sm"><span className="text-ink-2">{dayName(x.day)}</span><span className="tabular-nums text-ink-3">{dayNum(x.day)}</span></span>
-                <span className="mt-2 flex h-16 flex-col justify-end overflow-hidden rounded-md bg-surface-2/60">
-                  <span className="block w-full rounded-md bg-ink-3/45 transition-[height] duration-700" style={{ height: `${Math.min(100, (x.minutes / DAY_CAPACITY) * 100)}%` }} />
-                </span>
-                <span className="mt-1.5 block text-xs text-ink-2 tabular-nums">{x.minutes ? formatDuration(x.minutes) : "libre"}</span>
-              </Link>
-            </li>
-          ))}
+        <ol className="grid gap-2" style={{ gridTemplateColumns: `repeat(${shownDays.length}, minmax(0,1fr))` }}>
+          {shownDays.map((x) => {
+            const items = (all.data ?? []).filter((t) => live(t) && t.date === x).sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""));
+            const load = d.load.get(x) ?? 0;
+            const abs = (absences.data ?? []).filter((a) => a.startDate <= x && a.endDate >= x);
+            return (
+              <li key={x} className={`min-w-0 rounded-lg p-2 ${x === today ? "bg-accent-soft/40 shadow-[inset_0_0_0_1.5px_rgb(168_65_14/0.35)]" : x < today ? "past-hatch" : "bg-surface-2/30"}`}>
+                <p className="flex items-baseline justify-between text-sm">
+                  <span className={x === today ? "font-medium text-accent" : "text-ink-2"}>{x === today ? "Aujourd'hui" : dayName(x)}</span>
+                  <span className="tabular-nums text-ink-3">{dayNum(x)}</span>
+                </p>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-2" title={`${formatDuration(load || 0)} prévues sur ${formatDuration(dayLength)}`}>
+                  <div className="h-full rounded-full bg-ink-3/55" style={{ width: `${Math.min(100, (load / dayLength) * 100)}%` }} />
+                </div>
+                <ul className="mt-2 space-y-1">
+                  {abs.map((a) => <li key={a.id} className="absence-hatch flex items-center gap-1 truncate rounded px-1.5 py-0.5 text-xs text-ink-2"><CalendarOff aria-hidden className="size-3 shrink-0" strokeWidth={1.5} />{absenceText(a)}</li>)}
+                  {items.slice(0, 4).map((t) => (
+                    <li key={t.id}>
+                      <button onClick={() => openTask(t)} style={cardGradient(t.labels)}
+                        className={`block w-full truncate rounded border hairline bg-field px-1.5 py-0.5 text-left text-xs ${t.status === "fait" ? "text-ink-3 line-through" : "text-ink"}`}>
+                        {t.startTime && <span className="tabular-nums text-ink-2">{t.startTime} </span>}{t.title}
+                      </button>
+                    </li>
+                  ))}
+                  {items.length > 4 && <li className="px-1.5 text-xs text-ink-3">+ {items.length - 4}</li>}
+                  {items.length === 0 && abs.length === 0 && <li className="px-1.5 text-xs text-ink-3">{x < today ? "—" : "libre"}</li>}
+                </ul>
+              </li>
+            );
+          })}
         </ol>
       </section>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Today tasks={d.todayTasks} today={today} tz={tz} onOpen={(t) => setDialog({ task: t })} onToggle={(t) => toggle.mutate(t)} onAdd={() => setDialog({ draft: { date: today } })} />
-
+      {/* 3. Listes : à faire (semaine ou mois), rappels, à planifier, historique */}
+      <div className="grid items-start gap-5 lg:grid-cols-2">
         <div className="space-y-5">
+          <Panel title="À faire" icon={<CalendarClock aria-hidden />}
+            action={
+              <div role="radiogroup" aria-label="Période" className="flex rounded-lg border hairline bg-surface p-0.5">
+                {(["semaine", "mois"] as const).map((s) => (
+                  <button key={s} role="radio" aria-checked={span === s} onClick={() => setSpan(s)}
+                    className={`h-7 rounded-md px-2.5 text-sm transition-colors duration-200 ${span === s ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>{s === "semaine" ? "Semaine" : "Mois"}</button>
+                ))}
+              </div>
+            }>
+            {d.todo.length === 0 && <Empty>Rien d'autre {span === "semaine" ? "cette semaine" : "ce mois-ci"}</Empty>}
+            {d.todo.slice(0, 12).map((t) => <Row key={t.id} t={t} team={teamOf(t)} onOpen={() => openTask(t)} onToggle={() => toggle.mutate(t)} meta={`${t.date === today ? "Auj." : `${dayName(t.date!)} ${dayNum(t.date!)}`}${t.startTime ? ` · ${t.startTime}` : ""}`} />)}
+            {d.todo.length > 12 && <Link to="/taches" className="block px-2 pt-1 text-sm text-accent">Voir les {d.todo.length} tâches</Link>}
+          </Panel>
+          {d.overdue.length > 0 && (
+            <Panel title="Échéance dépassée" icon={<Flag aria-hidden />} hint="à replanifier ou à terminer">
+              {d.overdue.map((t) => <Row key={t.id} t={t} team={teamOf(t)} onOpen={() => openTask(t)} onToggle={() => toggle.mutate(t)} meta={`prévue le ${shortDate(t.deadlineDate!)}`} />)}
+            </Panel>
+          )}
           {(due.data?.length ?? 0) + (upcoming.data?.length ?? 0) > 0 && (
             <Panel title="Rappels" icon={<Bell aria-hidden />}>
               {[...(due.data ?? []), ...(upcoming.data ?? [])].slice(0, 6).map((r) => (
@@ -117,19 +172,16 @@ export function Dashboard({ me }: { me: Me }) {
               ))}
             </Panel>
           )}
-          {d.overdue.length > 0 && (
-            <Panel title="Échéance dépassée" icon={<Flag aria-hidden />} hint="à replanifier ou à terminer">
-              {d.overdue.map((t) => <Row key={t.id} t={t} teams={teams.data} onOpen={() => setDialog({ task: t })} onToggle={() => toggle.mutate(t)} meta={`prévue le ${new Date(`${t.deadlineDate}T12:00:00Z`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" })}`} />)}
-            </Panel>
-          )}
-          <Panel title="Plus tard cette semaine" icon={<CalendarClock aria-hidden />}>
-            {d.later.length === 0 && <Empty>Rien d'autre cette semaine</Empty>}
-            {d.later.map((t) => <Row key={t.id} t={t} teams={teams.data} onOpen={() => setDialog({ task: t })} onToggle={() => toggle.mutate(t)} meta={`${dayName(t.date!)} ${dayNum(t.date!)}${t.startTime ? ` · ${t.startTime}` : ""}`} />)}
-          </Panel>
+        </div>
+        <div className="space-y-5">
           <Panel title="À planifier" icon={<Hourglass aria-hidden />} hint="sans date">
             {d.unplanned.length === 0 && <Empty>Tout est planifié</Empty>}
-            {d.unplanned.slice(0, 8).map((t) => <Row key={t.id} t={t} teams={teams.data} onOpen={() => setDialog({ task: t })} onToggle={() => toggle.mutate(t)} meta={t.estimateMinutes ? `≈ ${formatDuration(t.estimateMinutes)}` : t.deadlineDate ? `avant le ${new Date(`${t.deadlineDate}T12:00:00Z`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" })}` : ""} />)}
+            {d.unplanned.slice(0, 8).map((t) => <Row key={t.id} t={t} team={teamOf(t)} onOpen={() => openTask(t)} onToggle={() => toggle.mutate(t)} meta={t.estimateMinutes ? `≈ ${formatDuration(t.estimateMinutes)}` : t.deadlineDate ? `avant le ${shortDate(t.deadlineDate)}` : ""} />)}
             {d.unplanned.length > 8 && <Link to="/taches" className="block px-2 pt-1 text-sm text-accent">Voir les {d.unplanned.length} tâches à planifier</Link>}
+          </Panel>
+          <Panel title="Historique" icon={<History aria-hidden />} hint="dernières tâches faites">
+            {d.history.length === 0 && <Empty>Aucune tâche terminée pour l'instant</Empty>}
+            {d.history.map((t) => <Row key={t.id} t={t} team={teamOf(t)} onOpen={() => openTask(t)} onToggle={() => toggle.mutate(t)} meta={`faite le ${new Date(t.doneAt!).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: tz })}`} />)}
           </Panel>
         </div>
       </div>
@@ -139,21 +191,28 @@ export function Dashboard({ me }: { me: Me }) {
   );
 }
 
+const Bar = ({ pct, className }: { pct: number; className: string }) => (
+  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2"><div className={`h-full rounded-full transition-[width] duration-700 ${className}`} style={{ width: `${pct}%` }} /></div>
+);
+
 function Stat({ label, value, sub, children }: { label: string; value: ReactNode; sub: string; children?: ReactNode }) {
   return (
-    <div className="card relative overflow-hidden">
+    <div className="card p-4">
       <p className="text-sm text-ink-2">{label}</p>
-      <p className="mt-1 font-display text-[2.5rem] leading-none text-ink tabular-nums">{value}</p>
-      <p className="mt-2 text-sm text-ink-3">{sub}</p>
+      <p className="mt-0.5 font-display text-[2rem] leading-tight text-ink tabular-nums">{value}</p>
+      <p className="text-sm text-ink-3">{sub}</p>
       {children}
     </div>
   );
 }
 
-function Panel({ title, icon, hint, children }: { title: string; icon: ReactNode; hint?: string; children: ReactNode }) {
+function Panel({ title, icon, hint, action, children }: { title: string; icon: ReactNode; hint?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="card p-4" aria-label={title}>
-      <h2 className="mb-2 flex items-center gap-2 px-2 text-lg [&_svg]:size-[18px] [&_svg]:stroke-[1.5] [&_svg]:text-ink-2">{icon}{title}{hint && <span className="font-sans text-sm text-ink-3">· {hint}</span>}</h2>
+      <div className="mb-2 flex items-center justify-between gap-2 px-2">
+        <h2 className="flex items-center gap-2 text-lg [&_svg]:size-[18px] [&_svg]:stroke-[1.5] [&_svg]:text-ink-2">{icon}{title}{hint && <span className="font-sans text-sm text-ink-3">· {hint}</span>}</h2>
+        {action}
+      </div>
       <div className="space-y-0.5">{children}</div>
     </section>
   );
@@ -161,11 +220,11 @@ function Panel({ title, icon, hint, children }: { title: string; icon: ReactNode
 
 const Empty = ({ children }: { children: ReactNode }) => <p className="px-2 py-2 text-sm text-ink-3">{children}</p>;
 
-function Row({ t, meta, teams, onOpen, onToggle }: { t: Task; meta: string; teams?: MyTeam[]; onOpen: () => void; onToggle: () => void }) {
-  const team = teams?.find((x) => x.id === t.teamId)?.name;
+function Row({ t, meta, team, onOpen, onToggle }: { t: Task; meta: string; team?: string; onOpen: () => void; onToggle: () => void }) {
   return (
     <div className="group flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors duration-200 hover:bg-surface-2/60">
-      <button className="btn-icon h-7 w-7 shrink-0" aria-label={t.status === "fait" ? `Rouvrir ${t.title}` : `Marquer ${t.title} comme faite`} title={t.status === "fait" ? "Rouvrir" : "Faite"} onClick={onToggle} disabled={!t.canEdit}>
+      <button className="btn-icon h-7 w-7 shrink-0" aria-label={t.status === "fait" ? `Rouvrir ${t.title}` : `Marquer ${t.title} comme faite`}
+        title={!t.canEdit ? "Droit « Modifier » requis sur ce calendrier" : t.status === "fait" ? "Rouvrir" : "Faite"} onClick={onToggle} disabled={!t.canEdit}>
         {t.status === "fait" ? <Check aria-hidden className="text-ok" /> : <Circle aria-hidden />}
       </button>
       <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={onOpen}>
@@ -179,7 +238,7 @@ function Row({ t, meta, teams, onOpen, onToggle }: { t: Task; meta: string; team
   );
 }
 
-function Today({ tasks, today, tz, onOpen, onToggle, onAdd }: { tasks: Task[]; today: string; tz: string; onOpen: (t: Task) => void; onToggle: (t: Task) => void; onAdd: () => void }) {
+function Today({ tasks, today, tz, absent, onOpen, onToggle, onAdd }: { tasks: Task[]; today: string; tz: string; absent: string[]; onOpen: (t: Task) => void; onToggle: (t: Task) => void; onAdd: () => void }) {
   const now = nowTime(tz);
   const allDay = tasks.filter((t) => !t.startTime || (t.deadlineDate === today && t.date !== today));
   const timed = tasks.filter((t) => t.startTime && t.date === today);
@@ -192,10 +251,11 @@ function Today({ tasks, today, tz, onOpen, onToggle, onAdd }: { tasks: Task[]; t
     if (title.trim()) add.mutate();
   };
   return (
-    <section aria-label="Aujourd'hui" className="card relative overflow-hidden">
+    <section aria-label="Aujourd'hui" className="card relative overflow-hidden p-4">
       <Halftone shape="coin" cols={26} rows={18} className="pointer-events-none absolute -top-2 right-0 h-36 w-52 text-dot opacity-25" />
       <h2 className="relative">Aujourd'hui</h2>
-      <p className="relative mb-4 text-sm text-ink-2">{tasks.length ? `${tasks.filter(open).length} à faire · il est ${now}` : `Rien de prévu · il est ${now}`}</p>
+      <p className="relative mb-3 text-sm text-ink-2">{tasks.length ? `${tasks.filter(open).length} à faire · il est ${now}` : `Rien de prévu · il est ${now}`}</p>
+      {absent.map((a) => <p key={a} className="absence-hatch relative mb-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-ink-2"><CalendarOff aria-hidden className="size-4" strokeWidth={1.5} />{a}</p>)}
       {allDay.length > 0 && (
         <ul className="mb-3 space-y-1.5">
           {allDay.map((t) => (
@@ -203,7 +263,7 @@ function Today({ tasks, today, tz, onOpen, onToggle, onAdd }: { tasks: Task[]; t
           ))}
         </ul>
       )}
-      <ol className="relative space-y-1.5 border-l-2 hairline pl-4">
+      <ol className="relative max-h-72 space-y-1.5 overflow-y-auto border-l-2 hairline pl-4">
         {timed.map((t, i) => (
           <li key={t.id} className="relative">
             {i === nowIndex && <NowMark now={now} />}
@@ -213,9 +273,9 @@ function Today({ tasks, today, tz, onOpen, onToggle, onAdd }: { tasks: Task[]; t
         ))}
         {(nowIndex === -1 || timed.length === 0) && <li className="relative"><NowMark now={now} /></li>}
       </ol>
-      <form onSubmit={submit} className="mt-4 flex gap-2">
+      <form onSubmit={submit} className="mt-3 flex gap-2">
         <input className="input" placeholder="Ajouter pour aujourd'hui" aria-label="Titre d'une tâche pour aujourd'hui" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
-        <button className="btn-secondary shrink-0" disabled={!title.trim() || add.isPending} aria-label="Ajouter"><Plus aria-hidden /></button>
+        <button className="btn-secondary shrink-0" disabled={!title.trim() || add.isPending} title={title.trim() ? "Ajouter" : "Saisissez d'abord un titre"} aria-label="Ajouter"><Plus aria-hidden /></button>
         <button type="button" className="btn-ghost shrink-0" onClick={onAdd}>Détails…</button>
       </form>
     </section>
@@ -230,8 +290,9 @@ const NowMark = ({ now }: { now: string }) => (
 
 function TodayItem({ t, when, onOpen, onToggle, past = false }: { t: Task; when: string; onOpen: (t: Task) => void; onToggle: (t: Task) => void; past?: boolean }) {
   return (
-    <div className={`flex items-center gap-2 rounded-lg border hairline bg-field px-2 py-1.5 ${t.important ? "important" : ""} ${past ? "opacity-75" : ""}`}>
-      <button className="btn-icon h-7 w-7 shrink-0" aria-label={t.status === "fait" ? `Rouvrir ${t.title}` : `Marquer ${t.title} comme faite`} onClick={() => onToggle(t)} disabled={!t.canEdit}>
+    <div className={`flex items-center gap-2 rounded-lg border hairline bg-field px-2 py-1.5 ${t.important ? "important" : ""} ${past ? "past-hatch opacity-80" : ""}`} style={t.important || past ? undefined : cardGradient(t.labels)}>
+      <button className="btn-icon h-7 w-7 shrink-0" aria-label={t.status === "fait" ? `Rouvrir ${t.title}` : `Marquer ${t.title} comme faite`}
+        title={!t.canEdit ? "Droit « Modifier » requis sur ce calendrier" : undefined} onClick={() => onToggle(t)} disabled={!t.canEdit}>
         {t.status === "fait" ? <Check aria-hidden className="text-ok" /> : <Circle aria-hidden />}
       </button>
       <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(t)}>
@@ -243,4 +304,3 @@ function TodayItem({ t, when, onOpen, onToggle, past = false }: { t: Task; when:
     </div>
   );
 }
-

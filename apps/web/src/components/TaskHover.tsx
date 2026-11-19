@@ -1,0 +1,135 @@
+import { type Task, formatDuration } from "@vaeom/shared";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Ban, Bell, CalendarDays, Check, Flag, Flame, Hourglass, MoveRight, RotateCcw, SquareArrowOutUpRight, UserRound, Users, X } from "lucide-react";
+import { type FocusEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { api } from "../api";
+import { longDate } from "../lib/dates";
+import { ErrorText } from "./Form";
+import { LabelBadge, labelStyle } from "./LabelBadge";
+import { useToast } from "./Toast";
+
+type Bind = { onMouseEnter: (e: MouseEvent<HTMLElement>) => void; onMouseLeave: () => void; onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: (e: FocusEvent<HTMLElement>) => void };
+
+/**
+ * Survol (ou focus clavier) d'une tâche : détail complet et actions rapides.
+ * Chaque action passe par l'API, qui revérifie les droits ; le bouton grisé dit pourquoi il l'est.
+ */
+export function useTaskHover({ task, team, meId, onOpen }: { task: Task; team?: string; meId: number; onOpen: () => void }): { bind: Bind; card: ReactNode } {
+  const card = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const show = (el: HTMLElement) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      const r = el.getBoundingClientRect();
+      const w = 320;
+      const left = r.right + 8 + w < window.innerWidth ? r.right + 8 : Math.max(8, r.left - w - 8);
+      setPos({ top: Math.max(8, Math.min(r.top, window.innerHeight - 340)), left });
+    }, 280);
+  };
+  const hide = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setPos(null), 160);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!pos) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setPos(null);
+    const scroll = () => setPos(null);
+    window.addEventListener("keydown", esc);
+    window.addEventListener("scroll", scroll, true);
+    return () => {
+      window.removeEventListener("keydown", esc);
+      window.removeEventListener("scroll", scroll, true);
+    };
+  }, [pos]);
+  const bind: Bind = {
+    onMouseEnter: (e) => show(e.currentTarget),
+    onMouseLeave: hide,
+    onFocus: (e) => show(e.currentTarget),
+    onBlur: (e) => {
+      if (!card.current?.contains(e.relatedTarget as Node)) hide();
+    },
+  };
+  return {
+    bind,
+    card: pos && createPortal(
+        <div ref={card} role="dialog" aria-label={`Détail : ${task.title}`} style={{ top: pos.top, left: pos.left }}
+          onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
+          className="enter fixed z-[80] w-[320px] max-w-[calc(100vw-16px)] rounded-xl border hairline bg-surface text-ink shadow-xl">
+          <Detail task={task} team={team} meId={meId} onOpen={() => { setPos(null); onOpen(); }} onDone={() => setPos(null)} />
+        </div>,
+        document.body,
+      ),
+  };
+}
+
+function Detail({ task: t, team, meId, onOpen, onDone }: { task: Task; team?: string; meId: number; onOpen: () => void; onDone: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [moving, setMoving] = useState(false);
+  const [to, setTo] = useState({ date: t.date ?? "", time: t.startTime ?? "" });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["tasks"] });
+  const patch = useMutation({ mutationFn: (b: Parameters<typeof api.patchTask>[1]) => api.patchTask(t.id, b), onSuccess: refresh });
+  const act = (b: Parameters<typeof api.patchTask>[1], undo: Parameters<typeof api.patchTask>[1], msg: string) =>
+    patch.mutate(b, { onSuccess: () => { onDone(); toast({ message: msg, undo: () => api.patchTask(t.id, undo).then(refresh) }); } });
+  const done = t.status === "fait";
+  const head = labelStyle(t.labels[0] ?? { fill: null, outline: null, pattern: "aucun", patternColor: "#000000", text: "auto" });
+  return (
+    <div>
+      <div className={`rounded-t-xl px-4 pt-3 pb-2.5 ${t.labels[0] ? "" : "bg-surface-2/50"}`} style={t.labels[0] ? head : undefined}>
+        <p className="flex items-center gap-1.5 text-xs opacity-85">
+          <CalendarDays aria-hidden className="size-3.5" strokeWidth={1.75} />
+          {t.date ? longDate(t.date) : "À planifier"}
+          {t.startTime && <span className="tabular-nums"> · {t.startTime}–{t.endTime}</span>}
+        </p>
+        <p className={`mt-1 font-display text-lg leading-snug ${done || t.cancelled ? "line-through opacity-70" : ""}`}>
+          {t.important && <Flame aria-label="Importante" className="mr-1 inline size-4 text-danger" strokeWidth={1.5} />}{t.title}
+        </p>
+      </div>
+      <div className="space-y-2 px-4 py-3 text-sm">
+        {t.cancelled && <p className="flex items-center gap-1.5 text-ink-2"><Ban aria-hidden className="size-4" strokeWidth={1.5} />Tâche annulée</p>}
+        {t.description && <p className="line-clamp-4 whitespace-pre-line text-ink-2">{t.description}</p>}
+        <ul className="space-y-1 text-ink-2 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
+          {t.deadlineDate && <li className="flex items-center gap-1.5"><Flag aria-hidden />Échéance : {longDate(t.deadlineDate)}{t.deadlineTime && ` à ${t.deadlineTime}`}</li>}
+          {t.estimateMinutes && <li className="flex items-center gap-1.5"><Hourglass aria-hidden />Durée estimée : {formatDuration(t.estimateMinutes)}</li>}
+          {t.reminders.length > 0 && <li className="flex items-center gap-1.5"><Bell aria-hidden />{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""}</li>}
+          {team && <li className="flex items-center gap-1.5"><Users aria-hidden />Équipe {team}</li>}
+          <li className="flex items-center gap-1.5"><UserRound aria-hidden />{t.ownerId === meId ? "Créée par vous" : `Créée par ${t.ownerName}`}</li>
+        </ul>
+        {t.labels.length > 0 && <div className="flex flex-wrap gap-1">{t.labels.map((l) => <LabelBadge key={l.id} label={l} />)}</div>}
+        {moving && (
+          <div className="space-y-2 rounded-lg border hairline bg-field p-2.5">
+            <div className="flex gap-2">
+              <input type="date" aria-label="Nouveau jour" className="input h-9" value={to.date} onChange={(e) => setTo({ ...to, date: e.target.value })} />
+              {t.startTime && <input type="time" step={300} aria-label="Nouvelle heure de début" className="input h-9 w-28" value={to.time} onChange={(e) => setTo({ ...to, time: e.target.value })} />}
+            </div>
+            <div className="flex gap-1.5">
+              <button className="btn-primary h-8 px-3 text-sm" disabled={!to.date || patch.isPending}
+                onClick={() => act({ date: to.date, ...(t.startTime && to.time ? { startTime: to.time } : {}) }, { date: t.date, startTime: t.startTime, endTime: t.endTime }, `Tâche déplacée au ${longDate(to.date).toLowerCase()}`)}>
+                <Check aria-hidden />Valider
+              </button>
+              <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setMoving(false)}><X aria-hidden />Annuler</button>
+            </div>
+            <p className="text-xs text-ink-3">La durée est conservée.</p>
+          </div>
+        )}
+        <ErrorText error={patch.error} />
+      </div>
+      <div className="flex flex-wrap gap-1 border-t hairline px-3 py-2.5">
+        <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canEdit} title={t.canEdit ? undefined : "Droit « Modifier » requis sur ce calendrier"}
+          onClick={() => act({ status: done ? "a_faire" : "fait" }, { status: t.status }, done ? "Tâche rouverte" : "Tâche marquée faite")}>
+          {done ? <><RotateCcw aria-hidden />Rouvrir</> : <><Check aria-hidden className="text-ok" />Faite</>}
+        </button>
+        <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canReschedule || moving} title={t.canReschedule ? "Changer le jour ou l'heure" : "Droit « Replanifier » requis sur ce calendrier"}
+          onClick={() => setMoving(true)}><MoveRight aria-hidden />Déplacer</button>
+        <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" disabled={!t.canEdit} title={t.canEdit ? (t.cancelled ? "Rétablir la tâche" : "La tâche reste visible, barrée") : "Droit « Modifier » requis sur ce calendrier"}
+          onClick={() => act({ cancelled: !t.cancelled }, { cancelled: t.cancelled }, t.cancelled ? "Tâche rétablie" : "Tâche annulée")}>
+          {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler la tâche</>}
+        </button>
+        <button className="btn-ghost ml-auto h-8 px-2 text-sm" onClick={onOpen}><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
+      </div>
+    </div>
+  );
+}

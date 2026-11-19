@@ -1,15 +1,17 @@
-import { LABEL_ICONS, LABEL_PATTERNS, type Label } from "@vaeom/shared";
+import { INK, LABEL_ICONS, LABEL_PATTERNS, LABEL_TEXT, type Label, type LabelInput, WHITE, contrastRatio, isSingleEmoji, labelTextColor } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { Bell, Clock, Pencil, Plus, Save, Trash2, TriangleAlert, UserRound, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { api } from "../api";
+import { ColorPicker } from "../components/ColorPicker";
 import { ErrorText, Field, PageHeader } from "../components/Form";
-import { ICONS, LabelBadge, patternStyle } from "../components/LabelBadge";
+import { ICONS, LabelBadge, LabelIcon, cardGradient, labelStyle, patternImage } from "../components/LabelBadge";
 
-// Teintes proposées (décor uniquement : le texte reste à l'encre, contraste garanti).
-const SWATCHES = ["#A8410E", "#E0773A", "#C99A2E", "#2E6538", "#3F8A7A", "#3368A0", "#5B5FA8", "#8A4D8F", "#B3261E", "#6B5B4B", "#1F1A15", "#8A7D6E"];
-type Draft = Omit<Label, "id">;
-const EMPTY: Draft = { name: "", color: "#3368A0", icon: "tag", pattern: "plein" };
+type Draft = { name: string; icon: Label["icon"]; emoji: string; fill: string | null; outline: string | null; pattern: Label["pattern"]; patternColor: string; text: Label["text"] };
+const EMPTY: Draft = { name: "", icon: "tag", emoji: "", fill: "#CADBEF", outline: null, pattern: "aucun", patternColor: "#3368A0", text: "auto" };
+const EMOJIS = ["🚨", "⭐", "📌", "💼", "📞", "⚖️", "🏛️", "🧾", "✈️", "🎓", "☕", "🔥", "✅", "🗂️", "💡", "🎯", "🏠", "💶"];
+const toInput = (d: Draft): LabelInput => ({ ...d, emoji: d.emoji || null });
+const fromLabel = (l: Label): Draft => ({ name: l.name, icon: l.icon, emoji: l.emoji ?? "", fill: l.fill, outline: l.outline, pattern: l.pattern, patternColor: l.patternColor, text: l.text });
 
 export function Labels() {
   const qc = useQueryClient();
@@ -20,7 +22,7 @@ export function Labels() {
     qc.invalidateQueries({ queryKey: ["tasks"] });
   };
   const save = useMutation({
-    mutationFn: () => (edit!.id ? api.updateLabel(edit!.id, edit!.d) : api.createLabel(edit!.d)),
+    mutationFn: () => (edit!.id ? api.updateLabel(edit!.id, toInput(edit!.d)) : api.createLabel(toInput(edit!.d))),
     onSuccess: () => {
       refresh();
       setEdit(null);
@@ -28,77 +30,90 @@ export function Labels() {
   });
   const del = useMutation({ mutationFn: api.deleteLabel, onSuccess: refresh });
   const [confirm, setConfirm] = useState<number | null>(null);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (edit?.d.name.trim()) save.mutate();
-  };
   const d = edit?.d;
   const set = (p: Partial<Draft>) => setEdit((x) => x && { ...x, d: { ...x.d, ...p } });
+  const emojiBad = !!d?.emoji && !isSingleEmoji(d.emoji);
+  const empty = !!d && !d.fill && !d.outline && d.pattern === "aucun";
+  const problem = !d ? null : !d.name.trim() ? "Donnez un nom" : emojiBad ? "Un seul emoji" : empty ? "Choisissez au moins un fond, un contour ou une forme" : null;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!problem) save.mutate();
+  };
 
   return (
     <>
-      <PageHeader title="Étiquettes" intro="Classez vos tâches à votre façon : nom, couleur, icône et motif. Elles sont personnelles."
+      <PageHeader title="Étiquettes" intro="Classez vos tâches à votre façon : fond, contour, forme, couleur du texte et icône. Elles sont personnelles."
         actions={!edit && <button className="btn-primary" onClick={() => setEdit({ id: null, d: EMPTY })}><Plus aria-hidden />Nouvelle étiquette</button>} />
 
       {edit && d && (
-        <form onSubmit={submit} className="card mb-6 grid max-w-4xl gap-6 md:grid-cols-[minmax(0,1fr)_220px]">
-          <div className="space-y-5">
+        <form onSubmit={submit} className="card mb-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>
+          <div className="space-y-6">
             <h2>{edit.id ? "Modifier l'étiquette" : "Nouvelle étiquette"}</h2>
             <Field label="Nom" required maxLength={40} autoFocus placeholder="Client, Urgent, Juridique…" value={d.name} onChange={(e) => set({ name: e.target.value })} />
-            <fieldset>
-              <legend className="label">Couleur</legend>
-              <div className="flex flex-wrap items-center gap-2">
-                {SWATCHES.map((c) => (
-                  <button key={c} type="button" aria-label={`Couleur ${c}`} aria-pressed={d.color.toUpperCase() === c} onClick={() => set({ color: c })}
-                    className={`size-8 rounded-full transition-shadow duration-200 ${d.color.toUpperCase() === c ? "shadow-[0_0_0_2px_var(--color-surface),0_0_0_4px_var(--color-ink)]" : ""}`}
-                    style={{ backgroundColor: c }} />
-                ))}
-                <label className="ml-2 flex items-center gap-2 text-sm text-ink-2">
-                  Autre
-                  <input type="color" className="h-8 w-10 cursor-pointer rounded border hairline bg-field" value={d.color} onChange={(e) => set({ color: e.target.value })} />
-                </label>
-              </div>
-            </fieldset>
-            <fieldset>
-              <legend className="label">Icône</legend>
-              <div className="grid grid-cols-10 gap-1.5">
+
+            <Part title="Icône" hint="une icône de la liste, ou un emoji">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(36px,1fr))] gap-1">
                 {LABEL_ICONS.map((i) => {
                   const Icon = ICONS[i];
+                  const on = !d.emoji && d.icon === i;
                   return (
-                    <button key={i} type="button" aria-label={`Icône ${i}`} aria-pressed={d.icon === i} onClick={() => set({ icon: i })}
-                      className={`grid size-9 place-items-center rounded-lg transition-colors duration-200 ${d.icon === i ? "bg-ink text-paper" : "text-ink-2 hover:bg-surface-2"}`}>
+                    <button key={i} type="button" aria-label={`Icône ${i}`} aria-pressed={on} title={i} onClick={() => set({ icon: i, emoji: "" })}
+                      className={`grid size-9 place-items-center rounded-lg transition-colors duration-200 ${on ? "bg-ink text-paper" : "text-ink-2 hover:bg-surface-2"}`}>
                       <Icon aria-hidden className="size-[18px]" strokeWidth={1.5} />
                     </button>
                   );
                 })}
               </div>
-            </fieldset>
-            <fieldset>
-              <legend className="label">Motif</legend>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1 text-sm text-ink-2">Emoji</span>
+                {EMOJIS.map((e) => (
+                  <button key={e} type="button" aria-label={`Emoji ${e}`} aria-pressed={d.emoji === e} onClick={() => set({ emoji: e })}
+                    className={`grid size-8 place-items-center rounded-lg text-base transition-colors duration-200 ${d.emoji === e ? "bg-surface-2 shadow-[0_0_0_2px_var(--color-ink)]" : "hover:bg-surface-2"}`}>{e}</button>
+                ))}
+                <input className="input ml-1 h-8 w-20 text-center" aria-label="Autre emoji" placeholder="autre" maxLength={16} value={EMOJIS.includes(d.emoji) ? "" : d.emoji}
+                  onChange={(e) => set({ emoji: e.target.value.trim() })} />
+                {d.emoji && <button type="button" className="btn-ghost h-8 px-2 text-sm" onClick={() => set({ emoji: "" })}><X aria-hidden />Retirer l'emoji</button>}
+              </div>
+              {emojiBad && <p className="text-sm text-danger">Un seul emoji, sans texte.</p>}
+            </Part>
+
+            <Layer title="Fond plein" on={d.fill !== null} onToggle={(on) => set({ fill: on ? "#CADBEF" : null })}>
+              <ColorPicker label="Fond" value={d.fill ?? "#CADBEF"} onChange={(c) => set({ fill: c })} />
+            </Layer>
+            <Layer title="Contour" on={d.outline !== null} onToggle={(on) => set({ outline: on ? "#3368A0" : null })}>
+              <ColorPicker label="Contour" value={d.outline ?? "#3368A0"} onChange={(c) => set({ outline: c })} />
+            </Layer>
+            <Part title="Forme" hint="motif léger posé sur le fond">
               <div className="flex flex-wrap gap-2">
                 {LABEL_PATTERNS.map((p) => (
                   <button key={p.id} type="button" aria-pressed={d.pattern === p.id} onClick={() => set({ pattern: p.id })}
-                    className={`flex flex-col items-center gap-1 rounded-lg p-1.5 text-xs transition-colors duration-200 ${d.pattern === p.id ? "bg-surface-2 text-ink" : "text-ink-2 hover:bg-surface-2/60"}`}>
-                    <span className="block h-8 w-14 rounded-md border hairline" style={patternStyle(d.color, p.id)} />
+                    className={`flex flex-col items-center gap-1 rounded-lg p-1.5 text-xs transition-colors duration-200 ${d.pattern === p.id ? "bg-surface-2 text-ink shadow-[0_0_0_1.5px_var(--color-ink)]" : "text-ink-2 hover:bg-surface-2/60"}`}>
+                    <span className="block h-8 w-14 rounded-md border hairline" style={{ backgroundColor: d.fill ?? "var(--color-field)", ...patternImage(p.id, d.patternColor) }} />
                     {p.label}
                   </button>
                 ))}
               </div>
-            </fieldset>
+              {d.pattern !== "aucun" && <ColorPicker label="Forme" value={d.patternColor} onChange={(c) => set({ patternColor: c })} />}
+            </Part>
+
+            <Part title="Texte" hint="noir ou blanc ; « Auto » choisit le plus lisible">
+              <div role="radiogroup" aria-label="Couleur du texte" className="flex w-fit rounded-lg border hairline bg-surface p-0.5">
+                {LABEL_TEXT.map((t) => (
+                  <button key={t.id} type="button" role="radio" aria-checked={d.text === t.id} onClick={() => set({ text: t.id })}
+                    className={`h-8 rounded-md px-3 text-sm transition-colors duration-200 ${d.text === t.id ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>{t.label}</button>
+                ))}
+              </div>
+              <Readability d={d} />
+            </Part>
+
+            {problem && d.name.trim() && <ErrorText error={new Error(problem)} />}
             <ErrorText error={save.error} />
             <div className="flex gap-2">
-              <button className="btn-primary" disabled={save.isPending || !d.name.trim()}><Save aria-hidden />Enregistrer</button>
+              <button className="btn-primary" disabled={save.isPending || !!problem} title={problem ?? undefined}><Save aria-hidden />Enregistrer</button>
               <button type="button" className="btn-ghost" onClick={() => setEdit(null)}><X aria-hidden />Annuler</button>
             </div>
           </div>
-          <div className="space-y-3">
-            <p className="label">Aperçu</p>
-            <LabelBadge label={{ ...d, name: d.name || "Nom" }} size="md" />
-            <div className="rounded-md border hairline px-2 py-1.5 text-[0.8125rem] text-ink" style={patternStyle(d.color, d.pattern, 0.8)}>
-              <span className="tabular-nums text-ink-2">10:00</span> Réunion client
-            </div>
-            <p className="text-sm text-ink-3">Le motif sert de fond aux tâches dans l'agenda. Le texte reste toujours lisible.</p>
-          </div>
+          <Preview d={d} />
         </form>
       )}
 
@@ -106,11 +121,11 @@ export function Labels() {
       {q.isSuccess && q.data.length === 0 && !edit && (
         <div className="card max-w-xl text-ink-2">Aucune étiquette. Exemples utiles : « Client », « Administratif », « À relire ».</div>
       )}
-      <ul className="grid max-w-4xl gap-2 sm:grid-cols-2">
+      <ul className="grid max-w-5xl gap-2 sm:grid-cols-2">
         {q.data?.map((l) => (
-          <li key={l.id} className="card flex items-center gap-3 p-3">
+          <li key={l.id} className="card flex items-center gap-3 p-3" style={cardGradient([l])}>
             <LabelBadge label={l} size="md" />
-            <span className="meta ml-auto">{LABEL_PATTERNS.find((p) => p.id === l.pattern)?.label}</span>
+            <span className="meta ml-auto">{[l.fill && "fond", l.outline && "contour", l.pattern !== "aucun" && LABEL_PATTERNS.find((p) => p.id === l.pattern)?.label.toLowerCase()].filter(Boolean).join(" · ")}</span>
             {confirm === l.id ? (
               <span className="flex items-center gap-1">
                 <button className="btn-danger h-8 px-2 text-sm" onClick={() => { del.mutate(l.id); setConfirm(null); }}><Trash2 aria-hidden />Supprimer</button>
@@ -118,7 +133,7 @@ export function Labels() {
               </span>
             ) : (
               <>
-                <button className="btn-icon" aria-label={`Modifier ${l.name}`} title="Modifier" onClick={() => setEdit({ id: l.id, d: { name: l.name, color: l.color, icon: l.icon, pattern: l.pattern } })}><Pencil aria-hidden /></button>
+                <button className="btn-icon" aria-label={`Modifier ${l.name}`} title="Modifier" onClick={() => setEdit({ id: l.id, d: fromLabel(l) })}><Pencil aria-hidden /></button>
                 <button className="btn-icon hover:text-danger" aria-label={`Supprimer ${l.name}`} title="Supprimer (les tâches sont conservées)" onClick={() => setConfirm(l.id)}><Trash2 aria-hidden /></button>
               </>
             )}
@@ -126,5 +141,78 @@ export function Labels() {
         ))}
       </ul>
     </>
+  );
+}
+
+function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <fieldset className="space-y-2.5">
+      <legend className="mb-1 text-sm font-medium text-ink-2">{title}{hint && <span className="ml-2 font-normal text-ink-3">{hint}</span>}</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+function Layer({ title, on, onToggle, children }: { title: string; on: boolean; onToggle: (on: boolean) => void; children: ReactNode }) {
+  return (
+    <fieldset className="space-y-2.5">
+      <legend className="mb-1">
+        <label className="flex items-center gap-2 text-sm font-medium text-ink-2">
+          <input type="checkbox" className="size-4 accent-accent" checked={on} onChange={(e) => onToggle(e.target.checked)} />{title}
+        </label>
+      </legend>
+      {on && children}
+    </fieldset>
+  );
+}
+
+/** Lisibilité du texte sur le fond choisi (seuil WCAG AA : 4,5:1). */
+function Readability({ d }: { d: Draft }) {
+  if (!d.fill) return <p className="text-sm text-ink-3">Sans fond, le texte suit celui de la page.</p>;
+  const text = labelTextColor(d);
+  const ratio = contrastRatio(d.fill, text);
+  const ok = ratio >= 4.5;
+  return (
+    <p className={`flex items-center gap-1.5 text-sm ${ok ? "text-ink-3" : "text-danger"}`}>
+      {!ok && <TriangleAlert aria-hidden className="size-4" strokeWidth={1.5} />}
+      Texte {text === WHITE ? "blanc" : text === INK ? "noir" : ""} · contraste {ratio.toFixed(1).replace(".", ",")}:1 {ok ? "· lisible" : "· peu lisible, essayez l'autre couleur de texte"}
+    </p>
+  );
+}
+
+/** Aperçu : pastilles, bloc d'agenda et grand format avec horaires et description. */
+function Preview({ d }: { d: Draft }) {
+  const look = { ...d, emoji: d.emoji && isSingleEmoji(d.emoji) ? d.emoji : null, name: d.name || "Nom" };
+  const style = labelStyle(look);
+  return (
+    <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+      <p className="label">Aperçu</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <LabelBadge label={look} />
+        <LabelBadge label={look} size="md" />
+      </div>
+      <div className="space-y-1">
+        <p className="text-xs text-ink-3">Dans l'agenda</p>
+        <div className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.8125rem]" style={style}>
+          <span className="tabular-nums opacity-80">10:00</span><span className="truncate">Réunion client</span>
+        </div>
+      </div>
+      <div className="space-y-1">
+        <p className="text-xs text-ink-3">Grand format</p>
+        <article className="rounded-xl p-4 shadow-sm" style={style}>
+          <p className="flex items-center gap-2 text-xs opacity-85"><Clock aria-hidden className="size-3.5" strokeWidth={1.75} /><span className="tabular-nums">Mardi 24 · 10:00 – 11:30</span><Bell aria-hidden className="ml-auto size-3.5" strokeWidth={1.75} /></p>
+          <p className="mt-1.5 flex items-center gap-2 font-display text-lg leading-snug"><LabelIcon label={look} className="size-5 text-lg" />Réunion client</p>
+          <p className="mt-1.5 text-sm opacity-90">Préparer le dossier, relire les pièces et confirmer la salle avec l'accueil.</p>
+          <p className="mt-3 flex items-center gap-1.5 text-xs opacity-80"><UserRound aria-hidden className="size-3.5" strokeWidth={1.75} />Créée par vous</p>
+        </article>
+      </div>
+      <div className="space-y-1">
+        <p className="text-xs text-ink-3">Carte de la liste des tâches</p>
+        <div className="card p-3" style={cardGradient([{ ...look, id: 0, color: look.fill ?? look.outline ?? look.patternColor }])}>
+          <p>Réunion client</p>
+          <p className="mt-1 text-xs text-ink-2">Mar. 24 nov. · 10:00</p>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,17 +1,19 @@
-import type { Holiday, Me, MyTeam, Task } from "@vaeom/shared";
-import { formatDuration } from "@vaeom/shared";
+import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, CalendarDays, ChevronLeft, ChevronRight, Flag, Flame, Plus, Users } from "lucide-react";
+import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Flag, Flame, Plus, Users } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
+import { AbsenceDialog, absenceText } from "../components/AbsenceDialog";
 import { ErrorText } from "../components/Form";
 import { LabelBadge, taskSurface } from "../components/LabelBadge";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
+import { useTaskHover } from "../components/TaskHover";
 import {
-  type View, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, nowTime, periodLabel, range, shift,
+  type View, addDays, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, nowTime, periodLabel, range, shift,
   startOfMonth, startOfWeek, visibleDays,
 } from "../lib/dates";
+import { usePrefs } from "../lib/prefs";
 
 const VIEWS: { id: View; label: string; key: string }[] = [
   { id: "trimestre", label: "3 mois", key: "1" },
@@ -20,7 +22,8 @@ const VIEWS: { id: View; label: string; key: string }[] = [
   { id: "jour", label: "Jour", key: "4" },
 ];
 const HOUR_PX = 48;
-const DAY_START = 7;
+/** « 08:00 » → « 8 h », « 17:30 » → « 17 h 30 ». */
+const hLabel = (t: string) => `${Number(t.slice(0, 2))} h${t.endsWith(":00") ? "" : ` ${t.slice(3)}`}`;
 
 function load<T>(k: string, d: T): T {
   try {
@@ -40,17 +43,19 @@ function save(k: string, v: unknown) {
 
 /** Une entrée d'un jour : la tâche prévue ce jour, ou son échéance (marqueur distinct). */
 type Entry = { task: Task; kind: "prevue" | "echeance" };
-type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void };
+type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string };
+type Days = { byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; absOf: Map<string, Absence[]> };
 
 export function Agenda({ me }: { me: Me }) {
   const ctx = useQuery({ queryKey: ["calendar-context"], queryFn: api.calendarContext, staleTime: 60_000 });
   const today = ctx.data?.today ?? new Date().toISOString().slice(0, 10);
   const tz = ctx.data?.timezone ?? "Europe/Paris";
+  const { prefs, save: savePrefs } = usePrefs();
   const [view, setView] = useState<View>(() => load("agenda.vue", "mois"));
-  const [weekends, setWeekends] = useState<boolean>(() => load("agenda.weekends", true));
   const [cursor, setCursor] = useState<string | null>(null);
   const [calendar, setCalendar] = useState<string>(() => load("agenda.calendrier", "tout"));
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
+  const [absence, setAbsence] = useState<{ absence?: Absence; date: string } | null>(null);
   const [params, setParams] = useSearchParams();
   // Ouverture directe d'une tâche (depuis un rappel ou le tableau de bord) : /agenda?tache=ID
   const wanted = Number(params.get("tache"));
@@ -58,7 +63,7 @@ export function Agenda({ me }: { me: Me }) {
   const linked = wanted ? all.data?.find((x) => x.id === wanted) : undefined;
   const day = cursor ?? linked?.date ?? linked?.deadlineDate ?? today;
   const current = dialog ?? (linked ? { task: linked } : null);
-  const isOpen = current !== null;
+  const isOpen = current !== null || absence !== null;
   const closeDialog = () => {
     if (linked) {
       setCursor(day);
@@ -67,37 +72,40 @@ export function Agenda({ me }: { me: Me }) {
     setDialog(null);
   };
   useEffect(() => save("agenda.vue", view), [view]);
-  useEffect(() => save("agenda.weekends", weekends), [weekends]);
   useEffect(() => save("agenda.calendrier", calendar), [calendar]);
 
   const days = visibleDays(view, day);
   const from = days[0]!;
   const to = days.at(-1)!;
+  const teamId = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const tasks = useQuery({ queryKey: ["tasks", from, to], queryFn: () => api.tasks({ from, to }), enabled: ctx.isSuccess });
   const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess });
-
+  const absences = useQuery({ queryKey: ["absences", from, to, teamId], queryFn: () => api.absences(from, to, teamId), enabled: ctx.isSuccess });
 
   const shown = useMemo(() => {
     const list = tasks.data ?? [];
     if (calendar === "moi") return list.filter((t) => t.teamId === null);
-    if (calendar.startsWith("equipe:")) return list.filter((t) => t.teamId === Number(calendar.slice(7)));
+    if (teamId) return list.filter((t) => t.teamId === teamId);
     return list;
-  }, [tasks.data, calendar]);
-  const byDay = useMemo(() => {
-    const m = new Map<string, Entry[]>();
-    const push = (d: string, e: Entry) => m.set(d, [...(m.get(d) ?? []), e]);
+  }, [tasks.data, calendar, teamId]);
+  const d: Days = useMemo(() => {
+    const byDay = new Map<string, Entry[]>();
+    const push = (k: string, e: Entry) => byDay.set(k, [...(byDay.get(k) ?? []), e]);
     for (const t of shown) {
       if (t.date) push(t.date, { task: t, kind: "prevue" });
       if (t.deadlineDate && t.deadlineDate !== t.date) push(t.deadlineDate, { task: t, kind: "echeance" });
     }
-    return m;
-  }, [shown]);
-  const holidayOf = useMemo(() => new Map((holidays.data ?? []).map((h) => [h.date, h])), [holidays.data]);
+    const absOf = new Map<string, Absence[]>();
+    for (const a of absences.data ?? []) {
+      for (let x = a.startDate < from ? from : a.startDate; x <= a.endDate && x <= to; x = addDays(x, 1)) absOf.set(x, [...(absOf.get(x) ?? []), a]);
+    }
+    return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])) };
+  }, [shown, absences.data, holidays.data, from, to]);
   const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name;
-  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }) };
+  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today };
 
-  // Raccourcis (CDC §6) : touches simples hors champ de saisie, jamais de conflit avec le navigateur.
+  // Raccourcis : touches simples hors champ de saisie, jamais de conflit avec le navigateur.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -106,6 +114,7 @@ export function Agenda({ me }: { me: Me }) {
       if (v) setView(v.id);
       else if (e.key === "t") setCursor(null);
       else if (e.key === "n") setDialog({ draft: { date: day } });
+      else if (e.key === "a") setAbsence({ date: day });
       else if (e.key === "ArrowLeft") setCursor(shift(view, day, -1));
       else if (e.key === "ArrowRight") setCursor(shift(view, day, 1));
       else return;
@@ -115,11 +124,13 @@ export function Agenda({ me }: { me: Me }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, day, isOpen]);
 
-  const create = (d: Draft) => setDialog({ draft: { ...d, teamId: calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : null } });
-  const openDay = (d: string) => {
-    setCursor(d);
+  const create = (x: Draft) => setDialog({ draft: { ...x, teamId: teamId ?? null } });
+  const openDay = (x: string) => {
+    setCursor(x);
     setView("jour");
   };
+  const grid = { today, weekends: prefs.weekends, d, c, onDay: openDay, onCreate: (x: string) => create({ date: x }) };
+  const timed = view === "semaine" || view === "jour";
 
   return (
     <>
@@ -138,61 +149,83 @@ export function Agenda({ me }: { me: Me }) {
             </button>
           ))}
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink-2">
-          <input type="checkbox" className="size-4 accent-accent" checked={weekends} onChange={(e) => setWeekends(e.target.checked)} />
+        <label className="flex items-center gap-2 text-sm text-ink-2" title="Mémorisé dans votre compte">
+          <input type="checkbox" className="size-4 accent-accent" checked={prefs.weekends} onChange={(e) => savePrefs({ weekends: e.target.checked })} />
           Voir les week-ends
+        </label>
+        <label className={`flex items-center gap-2 text-sm ${timed ? "text-ink-2" : "text-ink-3"}`}
+          title={timed ? "Masque les heures hors de votre journée habituelle (réglable dans Compte)" : "Disponible en vue Semaine et Jour"}>
+          <input type="checkbox" className="size-4 accent-accent" disabled={!timed} checked={prefs.workHoursOnly} onChange={(e) => savePrefs({ workHoursOnly: e.target.checked })} />
+          Heures habituelles ({hLabel(prefs.dayStart)}–{hLabel(prefs.dayEnd)})
         </label>
         <select aria-label="Calendrier affiché" className="input h-8 w-auto py-0 text-sm" value={calendar} onChange={(e) => setCalendar(e.target.value)}>
           <option value="tout">Tous mes calendriers</option>
           <option value="moi">Le mien</option>
           {teams.data?.map((t) => <option key={t.id} value={`equipe:${t.id}`}>Équipe {t.name}</option>)}
         </select>
-        <button className="btn-primary ml-auto" onClick={() => create({ date: day })} title="Nouvelle tâche (n)"><Plus aria-hidden />Nouvelle tâche</button>
+        <div className="ml-auto flex gap-2">
+          <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
+          <button className="btn-primary" onClick={() => create({ date: day })} title="Nouvelle tâche (n)"><Plus aria-hidden />Nouvelle tâche</button>
+        </div>
       </header>
-      <ErrorText error={ctx.error ?? tasks.error ?? holidays.error} />
+      <ErrorText error={ctx.error ?? tasks.error ?? holidays.error ?? absences.error} />
 
-      {view === "trimestre" && <Quarter day={day} today={today} weekends={weekends} byDay={byDay} holidayOf={holidayOf} c={c} onDay={openDay} onCreate={(d) => create({ date: d })} />}
-      {view === "mois" && <MonthView day={day} today={today} weekends={weekends} byDay={byDay} holidayOf={holidayOf} c={c} onDay={openDay} onCreate={(d) => create({ date: d })} />}
-      {(view === "semaine" || view === "jour") && (
-        <TimeGrid days={view === "jour" ? [day] : range(startOfWeek(day), 7).filter((d) => weekends || !isWeekend(d))}
-          today={today} tz={tz} byDay={byDay} holidayOf={holidayOf} c={c} onDay={openDay}
-          onCreate={(d, start) => create({ date: d, startTime: start, endTime: start ? hhmm(minutes(start) + 60) : null })} />
+      {view === "trimestre" && <Quarter day={day} {...grid} />}
+      {view === "mois" && <MonthView day={day} {...grid} />}
+      {timed && (
+        <TimeGrid days={view === "jour" ? [day] : range(startOfWeek(day), 7).filter((x) => prefs.weekends || !isWeekend(x))}
+          today={today} tz={tz} d={d} c={c} onDay={openDay} hours={prefs.workHoursOnly ? [prefs.dayStart, prefs.dayEnd] : null} work={[prefs.dayStart, prefs.dayEnd]}
+          onCreate={(x, start) => create({ date: x, startTime: start, endTime: start ? hhmm(minutes(start) + 60) : null })} />
       )}
 
       <p className="meta mt-4">
-        Raccourcis : <Kbd>1</Kbd>–<Kbd>4</Kbd> vues · <Kbd>t</Kbd> aujourd'hui · <Kbd>←</Kbd> <Kbd>→</Kbd> naviguer · <Kbd>n</Kbd> nouvelle tâche · fuseau {tz}
+        Raccourcis : <Kbd>1</Kbd>–<Kbd>4</Kbd> vues · <Kbd>t</Kbd> aujourd'hui · <Kbd>←</Kbd> <Kbd>→</Kbd> naviguer · <Kbd>n</Kbd> nouvelle tâche · <Kbd>a</Kbd> absence · fuseau {tz}
       </p>
 
       {current && <TaskDialog key={current.task?.id ?? "new"} {...current} teams={(teams.data ?? []) as MyTeam[]} meId={me.id} onClose={closeDialog} />}
+      {absence && <AbsenceDialog key={absence.absence?.id ?? "new"} {...absence} onClose={() => setAbsence(null)} />}
     </>
   );
 }
 
 const Kbd = ({ children }: { children: string }) => <kbd className="rounded border hairline bg-surface px-1.5 py-0.5 font-sans text-xs text-ink-2">{children}</kbd>;
 
-/** Bloc de tâche : fond = motif de la 1re étiquette (sinon neutre), aucune bordure colorée. */
+/** Bloc de tâche : apparence de la 1re étiquette (sinon neutre), détail et actions au survol. */
 function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }) {
   const t = e.task;
   const team = c.teamName(t.teamId);
   const dl = e.kind === "echeance";
-  const title = [
-    dl ? `Échéance${t.deadlineTime ? ` à ${t.deadlineTime}` : ""}` : t.startTime ? `${t.startTime}–${t.endTime}` : "Journée",
-    t.title, team && `équipe ${team}`, t.important && "importante", t.estimateMinutes && `≈ ${formatDuration(t.estimateMinutes)}`,
-  ].filter(Boolean).join(" · ");
+  const off = t.status === "fait" || t.cancelled;
+  const hover = useTaskHover({ task: t, team, meId: c.meId, onOpen: () => c.onOpen(t) });
   return (
-    <button onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }} title={title}
-      style={dl ? undefined : taskSurface(t.labels)}
-      className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter] duration-200 hover:brightness-95
-        ${dl ? "border border-dashed border-ink-3 bg-surface" : t.labels.length ? "" : "bg-surface-2/70"}
-        ${t.important && !dl ? "important" : ""} ${t.status === "fait" ? "text-ink-3 line-through decoration-ink-3/60" : "text-ink"}`}>
-      {dl && <Flag aria-label="Échéance" className="size-3.5 shrink-0 text-ink-2" strokeWidth={1.75} />}
-      {!dl && t.startTime && <span className="shrink-0 tabular-nums text-ink-2">{t.startTime}</span>}
-      {dl && t.deadlineTime && <span className="shrink-0 tabular-nums text-ink-2">{t.deadlineTime}</span>}
-      <span className="truncate">{t.title}</span>
-      {!compact && team && <Users aria-label={`Équipe ${team}`} className="ml-auto size-3.5 shrink-0 text-ink-3" strokeWidth={1.5} />}
-      {!compact && t.important && <Flame aria-label="Importante" className="size-3.5 shrink-0 text-danger" strokeWidth={1.5} />}
-      {!compact && t.reminders.length > 0 && <Bell aria-label="Rappel" className="size-3.5 shrink-0 text-ink-3" strokeWidth={1.5} />}
-    </button>
+    <>
+        <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }}
+          aria-label={`${dl ? "Échéance : " : ""}${t.title}`}
+          style={dl ? undefined : taskSurface(t.labels)}
+          className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
+            ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
+            ${t.important && !dl ? "important" : ""} ${off ? "line-through opacity-55" : ""}`}>
+          {dl && <Flag aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
+          {t.status === "fait" && <Check aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />}
+          {!dl && t.startTime && <span className="shrink-0 tabular-nums opacity-80">{t.startTime}</span>}
+          {dl && t.deadlineTime && <span className="shrink-0 tabular-nums opacity-80">{t.deadlineTime}</span>}
+          <span className="truncate">{t.title}</span>
+          {!compact && team && <Users aria-hidden className="ml-auto size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
+          {!compact && t.important && <Flame aria-hidden className="size-3.5 shrink-0 text-danger" strokeWidth={1.5} />}
+          {!compact && t.reminders.length > 0 && <Bell aria-hidden className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
+        </button>
+      {hover.card}
+    </>
+  );
+}
+
+function AbsenceChip({ a, c }: { a: Absence; c: Ctx }) {
+  const cls = "absence-hatch flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] text-ink-2";
+  const body = <><CalendarOff aria-hidden className="size-3.5 shrink-0" strokeWidth={1.5} /><span className="truncate">{absenceText(a)}</span></>;
+  return a.mine ? (
+    <button className={`${cls} hover:text-ink`} title="Modifier l'absence" onClick={(e) => { e.stopPropagation(); c.onAbsence(a); }}>{body}</button>
+  ) : (
+    <span className={cls} title="Absence d'un membre de l'équipe (motif privé)" onClick={(e) => e.stopPropagation()}>{body}</span>
   );
 }
 
@@ -200,11 +233,11 @@ function HolidayTag({ h }: { h: Holiday }) {
   return <span className="halftone-tag truncate rounded px-1.5 py-0.5 text-xs text-ink-2" title={h.custom ? `${h.label} (jour de l'entreprise)` : `${h.label} (férié)`}>{h.label}</span>;
 }
 
-type GridProps = { today: string; weekends: boolean; byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; c: Ctx; onDay: (d: string) => void; onCreate: (d: string) => void };
+type GridProps = { today: string; weekends: boolean; d: Days; c: Ctx; onDay: (x: string) => void; onCreate: (x: string) => void };
 
 /**
  * 3 mois en colonnes, hauteur adaptée au contenu : un jour vide tient sur une ligne fine,
- * plusieurs jours vides consécutifs se replient en une seule ligne (« 12 – 18 · libre »). Ce qui est à faire saute aux yeux.
+ * plusieurs jours vides consécutifs se replient en une seule ligne (« 12 – 18 · libre »).
  */
 function Quarter({ day, ...p }: GridProps & { day: string }) {
   const months = [0, 1, 2].map((i) => addMonths(startOfMonth(day), i));
@@ -215,17 +248,17 @@ function Quarter({ day, ...p }: GridProps & { day: string }) {
   );
 }
 
-function MonthColumn({ month, today, weekends, byDay, holidayOf, c, onDay, onCreate }: GridProps & { month: string }) {
-  const days = visibleDays("trimestre", month).filter((d) => d.slice(0, 7) === month.slice(0, 7) && (weekends || !isWeekend(d)));
+function MonthColumn({ month, today, weekends, d, c, onDay, onCreate }: GridProps & { month: string }) {
+  const days = visibleDays("trimestre", month).filter((x) => x.slice(0, 7) === month.slice(0, 7) && (weekends || !isWeekend(x)));
   const rows: ({ kind: "jour"; d: string } | { kind: "vide"; from: string; to: string; n: number })[] = [];
-  for (const d of days) {
-    const busy = (byDay.get(d)?.length ?? 0) > 0 || holidayOf.has(d) || d === today;
+  for (const x of days) {
+    const busy = (d.byDay.get(x)?.length ?? 0) > 0 || d.holidayOf.has(x) || d.absOf.has(x) || x === today;
     const last = rows.at(-1);
-    if (busy) rows.push({ kind: "jour", d });
-    else if (last?.kind === "vide") Object.assign(last, { to: d, n: last.n + 1 });
-    else rows.push({ kind: "vide", from: d, to: d, n: 1 });
+    if (busy) rows.push({ kind: "jour", d: x });
+    else if (last?.kind === "vide") Object.assign(last, { to: x, n: last.n + 1 });
+    else rows.push({ kind: "vide", from: x, to: x, n: 1 });
   }
-  const count = days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0);
+  const count = days.reduce((n, x) => n + (d.byDay.get(x)?.length ?? 0), 0);
   return (
     <section className="card overflow-hidden p-0" aria-label={monthTitle(month)}>
       <header className="flex items-baseline justify-between border-b hairline px-4 py-3">
@@ -237,21 +270,22 @@ function MonthColumn({ month, today, weekends, byDay, holidayOf, c, onDay, onCre
           r.kind === "vide" ? (
             <li key={r.from}>
               <button onClick={() => onCreate(r.from)} title="Ajouter une tâche"
-                className="flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40">
+                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : ""}`}>
                 <span className="tabular-nums">{r.n === 1 ? `${dayName(r.from)} ${dayNum(r.from)}` : `${dayNum(r.from)} – ${dayNum(r.to)}`}</span>
-                <span>· libre</span>
+                <span>· {r.to < today ? "passé" : "libre"}</span>
               </button>
             </li>
           ) : (
-            <li key={r.d} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/35" : isWeekend(r.d) || holidayOf.has(r.d) ? "bg-surface-2/30" : ""} ${r.d < today ? "past" : ""}`}>
+            <li key={r.d} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]" : r.d < today ? "past-hatch" : isWeekend(r.d) || d.holidayOf.has(r.d) ? "bg-surface-2/30" : ""}`}>
               <button onClick={() => onDay(r.d)} aria-label={`Voir le ${longDate(r.d)}`} className="w-12 shrink-0 text-left">
-                <span className="block text-xs text-ink-3">{dayName(r.d)}</span>
-                <span className={`grid size-7 place-items-center rounded-full tabular-nums ${r.d === today ? "bg-accent text-white" : "text-ink"}`}>{dayNum(r.d)}</span>
+                <span className={`block text-xs ${r.d === today ? "font-medium text-accent" : "text-ink-3"}`}>{r.d === today ? "Auj." : dayName(r.d)}</span>
+                <span className={`grid size-7 place-items-center rounded-full tabular-nums ${r.d === today ? "bg-accent text-white" : r.d < today ? "text-ink-3" : "text-ink"}`}>{dayNum(r.d)}</span>
               </button>
               <div className="min-w-0 flex-1 space-y-1 pt-0.5" onClick={() => onCreate(r.d)}>
-                {holidayOf.get(r.d) && <HolidayTag h={holidayOf.get(r.d)!} />}
-                {(byDay.get(r.d) ?? []).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} />)}
-                {r.d === today && !(byDay.get(r.d)?.length) && <p className="text-xs text-ink-3">Aujourd'hui · rien de prévu</p>}
+                {d.holidayOf.get(r.d) && <HolidayTag h={d.holidayOf.get(r.d)!} />}
+                {d.absOf.get(r.d)?.map((a) => <AbsenceChip key={a.id} a={a} c={c} />)}
+                {(d.byDay.get(r.d) ?? []).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} />)}
+                {r.d === today && !d.byDay.get(r.d)?.length && <p className="text-xs text-ink-3">Aujourd'hui · rien de prévu</p>}
               </div>
             </li>
           ),
@@ -261,37 +295,41 @@ function MonthColumn({ month, today, weekends, byDay, holidayOf, c, onDay, onCre
   );
 }
 
-function MonthView({ day, today, weekends, byDay, holidayOf, c, onDay, onCreate }: GridProps & { day: string }) {
-  const weeks = monthGrid(day).map((w) => w.filter((d) => weekends || !isWeekend(d)));
+function MonthView({ day, today, weekends, d, c, onDay, onCreate }: GridProps & { day: string }) {
+  const weeks = monthGrid(day).map((w) => w.filter((x) => weekends || !isWeekend(x)));
   const cols = weekends ? 7 : 5;
   const month = day.slice(0, 7);
   return (
     <div className="card overflow-hidden p-0">
       <div className="grid border-b hairline" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))` }}>
-        {weeks[0]!.map((d) => <div key={d} className="px-3 py-2 text-sm text-ink-2">{dayName(d, "long")}</div>)}
+        {weeks[0]!.map((x) => <div key={x} className="px-3 py-2 text-sm text-ink-2">{dayName(x, "long")}</div>)}
       </div>
       {weeks.map((w) => (
         <div key={w[0]} className="grid border-b hairline last:border-0" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))` }}>
-          {w.map((d) => {
-            const items = byDay.get(d) ?? [];
-            const h = holidayOf.get(d);
-            const off = d.slice(0, 7) !== month;
+          {w.map((x) => {
+            const items = d.byDay.get(x) ?? [];
+            const abs = d.absOf.get(x) ?? [];
+            const h = d.holidayOf.get(x);
+            const off = x.slice(0, 7) !== month;
+            const isToday = x === today;
             return (
-              <div key={d} onClick={() => onCreate(d)} title="Cliquer pour ajouter une tâche ce jour-là"
+              <div key={x} onClick={() => onCreate(x)} title="Cliquer pour ajouter une tâche ce jour-là"
                 className={`group flex min-h-28 cursor-pointer flex-col gap-1 border-r hairline p-1.5 transition-colors duration-200 last:border-r-0 hover:bg-surface-2/40
-                  ${isWeekend(d) || h ? "bg-surface-2/35" : ""} ${d < today ? "past" : ""}`}>
+                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_rgb(168_65_14/0.45)]" : x < today ? "past-hatch" : isWeekend(x) || h ? "bg-surface-2/35" : ""}`}>
                 <div className="flex items-center justify-between gap-1 px-1">
-                  <button onClick={(e) => { e.stopPropagation(); onDay(d); }} aria-label={`Voir le ${longDate(d)}`}
+                  <button onClick={(e) => { e.stopPropagation(); onDay(x); }} aria-label={`Voir le ${longDate(x)}`}
                     className={`grid size-7 place-items-center rounded-full text-sm tabular-nums transition-colors duration-200
-                      ${d === today ? "bg-accent text-white" : off ? "text-ink-3 hover:bg-surface-2" : "text-ink hover:bg-surface-2"}`}>
-                    {dayNum(d)}
+                      ${isToday ? "bg-accent text-white" : off || x < today ? "text-ink-3 hover:bg-surface-2" : "text-ink hover:bg-surface-2"}`}>
+                    {dayNum(x)}
                   </button>
+                  {isToday && <span className="text-xs font-medium text-accent">Aujourd'hui</span>}
                   <Plus aria-hidden className="size-4 text-ink-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100" strokeWidth={1.5} />
                 </div>
                 {h && <HolidayTag h={h} />}
+                {abs.slice(0, 2).map((a) => <AbsenceChip key={a.id} a={a} c={c} />)}
                 {items.slice(0, 3).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} compact />)}
                 {items.length > 3 && (
-                  <button className="px-1.5 text-left text-xs text-ink-2 hover:text-ink" onClick={(e) => { e.stopPropagation(); onDay(d); }}>
+                  <button className="px-1.5 text-left text-xs text-ink-2 hover:text-ink" onClick={(e) => { e.stopPropagation(); onDay(x); }}>
                     + {items.length - 3} autre{items.length > 4 ? "s" : ""}
                   </button>
                 )}
@@ -304,92 +342,103 @@ function MonthView({ day, today, weekends, byDay, holidayOf, c, onDay, onCreate 
   );
 }
 
-function TimeGrid({ days, today, tz, byDay, holidayOf, c, onCreate, onDay }: {
-  days: string[]; today: string; tz: string; byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; c: Ctx;
-  onCreate: (d: string, start: string | null) => void; onDay: (d: string) => void;
+/** Créneau d'une demi-journée d'absence, en minutes : matin jusqu'à midi, après-midi à partir de midi. */
+const halfSpan = (a: Absence, work: [string, string]): [number, number] =>
+  a.period === "matin" ? [minutes(work[0]), 12 * 60] : a.period === "apres_midi" ? [12 * 60, minutes(work[1])] : [minutes(work[0]), minutes(work[1])];
+
+function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
+  days: string[]; today: string; tz: string; d: Days; c: Ctx; hours: [string, string] | null; work: [string, string];
+  onCreate: (x: string, start: string | null) => void; onDay: (x: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => nowTime(tz));
-  // Avant peinture : la grille s'ouvre sur 7 h (ou 1 h avant maintenant si plus tard), sans saut visible.
+  const timedOf = (x: string) => (d.byDay.get(x) ?? []).filter((e) => e.kind === "prevue" && e.task.startTime && e.task.endTime);
+  // Heures habituelles : la grille se limite à la journée de travail, élargie si une tâche en déborde (rien n'est caché).
+  let h0 = 0;
+  let h1 = 24;
+  if (hours) {
+    const all = days.flatMap(timedOf).map((e) => [minutes(e.task.startTime!), minutes(e.task.endTime!)] as const);
+    h0 = Math.floor(Math.min(minutes(hours[0]), ...all.map((x) => x[0])) / 60);
+    h1 = Math.ceil(Math.max(minutes(hours[1]), ...all.map((x) => x[1])) / 60);
+  }
+  const n = h1 - h0;
+  const y = (m: number) => ((m - h0 * 60) / 60) * HOUR_PX;
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = Math.max(DAY_START, Math.floor(minutes(nowTime(tz)) / 60) - 1) * HOUR_PX;
-  }, [tz]);
+    if (el && !hours) el.scrollTop = Math.max(Math.floor(minutes(work[0]) / 60) - 1, 0) * HOUR_PX;
+  }, [hours, work]);
   useEffect(() => {
     const id = setInterval(() => setNow(nowTime(tz)), 60_000);
     return () => clearInterval(id);
   }, [tz]);
   const cols = `56px repeat(${days.length}, minmax(0,1fr))`;
   const nowMin = minutes(now);
+  const allDayOf = (x: string) => (d.byDay.get(x) ?? []).filter((e) => e.kind === "echeance" || !e.task.startTime);
+  const fullAbs = (x: string) => (d.absOf.get(x) ?? []).filter((a) => a.period === "journee");
+  // La ligne « Journée » n'apparaît que si elle a quelque chose à montrer.
+  const showAllDay = days.some((x) => d.holidayOf.has(x) || allDayOf(x).length > 0 || fullAbs(x).length > 0);
   return (
     <div className="card overflow-hidden p-0">
       <div className="grid overflow-hidden border-b hairline [scrollbar-gutter:stable]" style={{ gridTemplateColumns: cols }}>
         <div />
-        {days.map((d) => (
-          <button key={d} onClick={() => onDay(d)} className={`flex items-baseline gap-2 border-l hairline px-3 py-2 text-left ${isWeekend(d) ? "bg-surface-2/35" : ""}`}>
-            <span className="text-sm text-ink-2">{dayName(d)}</span>
-            <span className={`grid size-7 place-items-center rounded-full tabular-nums ${d === today ? "bg-accent text-white" : "text-ink"}`}>{dayNum(d)}</span>
+        {days.map((x) => (
+          <button key={x} onClick={() => onDay(x)}
+            className={`flex items-baseline gap-2 border-l hairline px-3 py-2 text-left ${x === today ? "bg-accent-soft/45" : x < today ? "past-hatch" : isWeekend(x) ? "bg-surface-2/35" : ""}`}>
+            <span className={`text-sm ${x === today ? "font-medium text-accent" : x < today ? "text-ink-3" : "text-ink-2"}`}>{dayName(x)}</span>
+            <span className={`grid size-7 place-items-center rounded-full tabular-nums ${x === today ? "bg-accent text-white" : x < today ? "text-ink-3" : "text-ink"}`}>{dayNum(x)}</span>
           </button>
         ))}
       </div>
-      {/* Journée entière : jours fériés, tâches sans heure, échéances */}
-      <div className="grid overflow-hidden border-b hairline [scrollbar-gutter:stable]" style={{ gridTemplateColumns: cols }}>
-        <div className="px-2 py-1.5 text-right text-xs text-ink-3">Journée</div>
-        {days.map((d) => {
-          const h = holidayOf.get(d);
-          const all = (byDay.get(d) ?? []).filter((e) => e.kind === "echeance" || !e.task.startTime);
-          return (
-            <div key={d} onClick={() => onCreate(d, null)} className={`flex min-h-9 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${isWeekend(d) ? "bg-surface-2/35" : ""}`}>
-              {h && <HolidayTag h={h} />}
-              {all.map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} />)}
-            </div>
-          );
-        })}
-      </div>
-      <div ref={scroller} className="relative max-h-[calc(100vh-300px)] min-h-96 overflow-y-auto [scrollbar-gutter:stable]">
-        <div className="grid" style={{ gridTemplateColumns: cols, height: 24 * HOUR_PX }}>
+      {showAllDay && (
+        <div className="grid overflow-hidden border-b hairline [scrollbar-gutter:stable]" style={{ gridTemplateColumns: cols }}>
+          <div className="px-2 py-1.5 text-right text-xs text-ink-3">Journée</div>
+          {days.map((x) => {
+            const h = d.holidayOf.get(x);
+            return (
+              <div key={x} onClick={() => onCreate(x, null)} className={`flex min-h-8 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${x === today ? "bg-accent-soft/20" : isWeekend(x) ? "bg-surface-2/35" : ""}`}>
+                {h && <HolidayTag h={h} />}
+                {fullAbs(x).map((a) => <AbsenceChip key={a.id} a={a} c={c} />)}
+                {allDayOf(x).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} />)}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div ref={scroller} className={`relative overflow-y-auto [scrollbar-gutter:stable] ${hours ? "" : "max-h-[calc(100vh-300px)] min-h-96"}`}>
+        <div className="grid" style={{ gridTemplateColumns: cols, height: n * HOUR_PX }}>
           <div className="relative">
-            {Array.from({ length: 24 }, (_, h) => (
-              <span key={h} className="absolute right-2 -translate-y-1/2 text-xs text-ink-3 tabular-nums" style={{ top: h * HOUR_PX }}>{h ? `${h}:00` : ""}</span>
+            {Array.from({ length: n }, (_, i) => (
+              <span key={i} className="absolute right-2 -translate-y-1/2 text-xs text-ink-3 tabular-nums" style={{ top: i ? i * HOUR_PX : 9 }}>{i + h0 ? `${i + h0}:00` : ""}</span>
             ))}
           </div>
-          {days.map((d) => {
-            const timed = lanes((byDay.get(d) ?? []).filter((e) => e.kind === "prevue" && e.task.startTime && e.task.endTime)
-              .map((e) => ({ e, start: minutes(e.task.startTime!), end: minutes(e.task.endTime!) })));
+          {days.map((x) => {
+            const timed = lanes(timedOf(x).map((e) => ({ e, start: minutes(e.task.startTime!), end: minutes(e.task.endTime!) })));
+            const isToday = x === today;
             return (
-              <div key={d} className={`relative border-l hairline ${isWeekend(d) || holidayOf.has(d) ? "bg-surface-2/35" : ""}`}>
-                {Array.from({ length: 24 }, (_, h) => (
-                  <div key={h} onClick={() => onCreate(d, `${String(h).padStart(2, "0")}:00`)} title={`Ajouter à ${h}:00`}
-                    className="h-12 cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50" />
-                ))}
-                {d < today && <div aria-hidden className="pointer-events-none absolute inset-0 bg-paper/45" />}
-                {d === today && <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 bg-paper/45" style={{ height: (nowMin / 60) * HOUR_PX }} />}
-                {timed.map(({ e, start, end, lane, lanes: n }) => {
-                  const t = e.task;
-                  const h = Math.max(22, ((end - start) / 60) * HOUR_PX - 2);
-                  const team = c.teamName(t.teamId);
+              <div key={x} className={`relative border-l hairline ${isToday ? "bg-accent-soft/[0.14]" : isWeekend(x) || d.holidayOf.has(x) ? "bg-surface-2/35" : ""}`}>
+                {Array.from({ length: n }, (_, i) => {
+                  const hr = i + h0;
+                  const offHours = !hours && (hr * 60 < minutes(work[0]) || hr * 60 >= minutes(work[1]));
                   return (
-                    <button key={t.id} onClick={() => c.onOpen(t)} title={`${t.startTime}–${t.endTime} · ${t.title}`}
-                      style={{ top: (start / 60) * HOUR_PX, height: h, left: `calc(${(lane / n) * 100}% + 2px)`, width: `calc(${100 / n}% - 4px)`, ...taskSurface(t.labels) }}
-                      className={`absolute overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
-                        ${t.labels.length ? "" : "bg-surface"} ${t.important ? "important" : ""} ${t.status === "fait" ? "text-ink-3 line-through" : "text-ink"}`}>
-                      {h < 40 ? (
-                        <span className="block truncate"><span className="tabular-nums text-ink-2">{t.startTime}</span> {t.title}</span>
-                      ) : (
-                        <>
-                          <span className="block tabular-nums text-ink-2">{t.startTime}–{t.endTime}</span>
-                          <span className="block truncate">{t.title}</span>
-                          {h > 64 && t.labels[0] && <span className="mt-0.5 block"><LabelBadge label={t.labels[0]} /></span>}
-                          {team && h > 52 && <span className="block truncate text-xs text-ink-2">Équipe {team}</span>}
-                        </>
-                      )}
-                      {t.important && <Flame aria-label="Importante" className="absolute top-1 right-1 size-3.5 text-danger" strokeWidth={1.5} />}
-                    </button>
+                    <div key={hr} onClick={() => onCreate(x, `${String(hr).padStart(2, "0")}:00`)} title={`Ajouter à ${hr}:00`}
+                      className={`h-12 cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50 ${offHours ? "bg-surface-2/25" : ""}`} />
                   );
                 })}
-                {d === today && (
-                  <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent" style={{ top: (nowMin / 60) * HOUR_PX }}>
+                {(d.absOf.get(x) ?? []).map((a) => {
+                  const [s, e] = halfSpan(a, work);
+                  return (
+                    <div key={a.id} className="absence-hatch pointer-events-none absolute inset-x-0 z-[2] border-y border-[rgb(64_44_24/0.12)]" style={{ top: y(s), height: Math.max(0, y(e) - y(s)) }}>
+                      <span className="pointer-events-auto m-1 block max-w-[calc(100%-8px)]"><AbsenceChip a={a} c={c} /></span>
+                    </div>
+                  );
+                })}
+                {x < today && <div aria-hidden className="past-hatch pointer-events-none absolute inset-0 z-[1]" />}
+                {isToday && nowMin > h0 * 60 && <div aria-hidden className="past-hatch pointer-events-none absolute inset-x-0 top-0 z-[1]" style={{ height: Math.min(y(nowMin), n * HOUR_PX) }} />}
+                {timed.map(({ e, start, end, lane, lanes: k }) => <Timed key={e.task.id} t={e.task} c={c} top={y(start)} minutes={end - start} lane={lane} lanes={k} />)}
+                {isToday && nowMin >= h0 * 60 && nowMin <= h1 * 60 && (
+                  <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent" style={{ top: y(nowMin) }}>
                     <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent" />
+                    <span className="absolute -top-2.5 right-1 rounded bg-accent px-1 text-[0.6875rem] text-white tabular-nums">{now}</span>
                   </div>
                 )}
               </div>
@@ -398,5 +447,33 @@ function TimeGrid({ days, today, tz, byDay, holidayOf, c, onCreate, onDay }: {
         </div>
       </div>
     </div>
+  );
+}
+
+function Timed({ t, c, top, minutes: dur, lane, lanes: k }: { t: Task; c: Ctx; top: number; minutes: number; lane: number; lanes: number }) {
+  const h = Math.max(22, (dur / 60) * HOUR_PX - 2);
+  const team = c.teamName(t.teamId);
+  const off = t.status === "fait" || t.cancelled;
+  const hover = useTaskHover({ task: t, team, meId: c.meId, onOpen: () => c.onOpen(t) });
+  return (
+    <>
+      <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}`}
+        style={{ top, height: h, left: `calc(${(lane / k) * 100}% + 2px)`, width: `calc(${100 / k}% - 4px)`, ...taskSurface(t.labels) }}
+        className={`absolute z-[3] overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
+          ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
+        {h < 40 ? (
+          <span className="block truncate"><span className="tabular-nums opacity-80">{t.startTime}</span> {t.title}</span>
+        ) : (
+          <>
+            <span className="flex items-center gap-1 tabular-nums opacity-80">{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
+            <span className="block truncate">{t.title}</span>
+            {h > 64 && t.labels[0] && <span className="mt-0.5 block"><LabelBadge label={t.labels[0]} /></span>}
+            {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}
+          </>
+        )}
+        {t.important && <Flame aria-hidden className="absolute top-1 right-1 size-3.5 text-danger" strokeWidth={1.5} />}
+      </button>
+      {hover.card}
+    </>
   );
 }

@@ -1,31 +1,31 @@
 <!-- titre: Le tableau de bord | public: tous | ordre: 2 -->
 # Le tableau de bord
 
-C'est la page d'accueil : **ce qu'il y a à faire**, d'un coup d'œil.
+C'est la page d'accueil : **ce qu'il y a à faire**, d'un coup d'œil. Sur un grand écran, tout l'essentiel tient en haut.
 
-## En haut : la semaine en chiffres
+## En haut : quatre chiffres et la journée
 | Chiffre | Signification |
 |---|---|
 | À faire cette semaine | Tâches prévues cette semaine et pas encore faites, dont les importantes |
 | Faites | Ce qui est terminé, avec une barre de progression |
-| Temps prévu | Somme des créneaux et des durées estimées |
+| Temps prévu aujourd'hui | Créneaux et durées estimées du jour **sur la durée de votre journée** (ex. « 4 h 30 / 10 h »), puis la semaine |
 | Échéances cette semaine | Dates limites qui tombent cette semaine, et celles déjà dépassées |
 
-## La charge
-Une colonne par jour, de lundi à dimanche. La hauteur indique le temps prévu, sur un repère de 7 h.
+La durée de la journée vient de **Compte → Affichage** (par défaut 8 h – 18 h).
 
-La phrase au-dessus résume la semaine sans jugement, par exemple : « Jeudi est le jour le plus rempli ; vendredi a le plus de place ».
-
-## À gauche : aujourd'hui
-- Les tâches de la journée, dans l'ordre des heures.
-- La **ligne orange** marque l'heure actuelle.
-- Le rond à gauche d'une tâche la marque **faite** en un clic.
+**Aujourd'hui**, à droite :
+- vos absences du jour, puis les tâches dans l'ordre des heures ;
+- la **ligne orange** marque l'heure actuelle ; ce qui est passé est hachuré ;
+- le rond à gauche d'une tâche la marque **faite** (notification avec **Annuler l'action**) ;
 - **Ajouter pour aujourd'hui** crée une tâche rapide. **Détails…** ouvre la fenêtre complète.
 
-## À droite : les tâches une par une
-- **Rappels** : ceux à voir maintenant et ceux des 14 prochains jours, avec leur urgence.
-- **Échéance dépassée** : à replanifier ou à terminer.
-- **Plus tard cette semaine**.
-- **À planifier** : les tâches sans date, avec leur durée estimée (« ≈ 45 min ») ou leur échéance.
+## Ensuite : la semaine
+Une colonne par jour, **sans les week-ends** si vous les avez masqués dans l'agenda. Pour chaque jour : une jauge de charge (sur la durée de votre journée), les absences et les premières tâches. Aujourd'hui est encadré, les jours passés sont hachurés.
 
-Cliquer sur une tâche l'ouvre pour la modifier.
+## En bas : les listes
+- **À faire** : les tâches à venir, sur la **semaine** ou le **mois** (bouton à droite du titre).
+- **Échéance dépassée** et **Rappels**, quand il y en a.
+- **À planifier** : les tâches sans date, avec leur durée estimée ou leur échéance.
+- **Historique** : les dernières tâches faites, avec leur date.
+
+Les tâches **annulées** ne comptent dans aucun chiffre. Cliquer sur une tâche l'ouvre pour la modifier.

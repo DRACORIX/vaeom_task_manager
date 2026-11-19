@@ -2,6 +2,7 @@ import type { DueReminder } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, BellRing, Check, Clock, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { api } from "../api";
 
@@ -24,6 +25,14 @@ export function Reminders() {
   const due = useQuery({ queryKey: ["reminders-due"], queryFn: api.dueReminders, refetchInterval: 60_000 });
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const toggle = () => {
+    const r = box.current?.getBoundingClientRect();
+    // Panneau posé au-dessus de tout (portail), aligné sous la cloche et gardé dans l'écran.
+    if (r) setPos({ top: r.bottom + 8, left: Math.max(8, Math.min(r.left, window.innerWidth - 348)) });
+    setOpen((o) => !o);
+  };
   const done = () => qc.invalidateQueries({ queryKey: ["reminders-due"] });
   const dismiss = useMutation({ mutationFn: api.dismissReminder, onSuccess: done });
   const snooze = useMutation({ mutationFn: (v: { id: number; minutes: number }) => api.snoozeReminder(v.id, v.minutes), onSuccess: done });
@@ -32,7 +41,7 @@ export function Reminders() {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node) && !panel.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", close);
@@ -45,7 +54,7 @@ export function Reminders() {
   return (
     <div ref={box} className="relative">
       <button className="btn-icon relative h-11 w-11 rounded-xl bg-surface-2" aria-expanded={open} aria-label={list.length ? `${list.length} rappel(s) à voir` : "Rappels : rien à voir"}
-        title="Rappels" onClick={() => setOpen(!open)}>
+        title="Rappels" onClick={toggle}>
         {list.length ? <BellRing aria-hidden /> : <Bell aria-hidden />}
         {list.length > 0 && (
           <span className={`absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[0.6875rem] text-white tabular-nums ${urgent ? "bg-danger" : "bg-accent"}`}>
@@ -53,8 +62,8 @@ export function Reminders() {
           </span>
         )}
       </button>
-      {open && (
-        <div role="dialog" aria-label="Rappels" className="absolute top-11 left-0 z-50 w-[340px] rounded-xl border hairline bg-surface p-3 shadow-xl md:left-auto md:-right-2">
+      {open && createPortal(
+        <div ref={panel} role="dialog" aria-label="Rappels" style={{ top: pos.top, left: pos.left }} className="enter fixed z-[90] w-[340px] max-w-[calc(100vw-16px)] rounded-xl border hairline bg-surface p-3 shadow-xl">
           <p className="mb-2 px-1 font-display text-lg">Rappels</p>
           {list.length === 0 && <p className="px-1 py-3 text-sm text-ink-3">Aucun rappel pour l'instant</p>}
           <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
@@ -78,7 +87,8 @@ export function Reminders() {
             ))}
           </ul>
           <button className="btn-icon absolute top-2 right-2" aria-label="Fermer" onClick={() => setOpen(false)}><X aria-hidden /></button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

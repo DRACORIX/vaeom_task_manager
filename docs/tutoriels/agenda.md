@@ -77,3 +77,10 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
   - instant de déclenchement calculé en UTC (9 h locale si pas d'heure) et recalculé quand la date change ;
   - affichés dans la cloche, à traiter par « Vu » ou « Plus tard ».
 - **Étiquettes** (`labels`, `task_labels`) : personnelles, couleur, icône (liste fermée), motif (liste fermée). Elles sont validées par le serveur.
+
+## Version 0.2.0 (2026-11-19) : affichage personnel, absences, survol
+- **Préférences** (table `user_prefs`, JSON validé par Zod à chaque écriture) : week-ends, journée habituelle (début, fin), agenda limité aux heures habituelles, confirmation avant glisser-déposer, couleurs mémorisées (24 au plus). `GET` et `PATCH /api/auth/preferences` ; un `PATCH` partiel est fusionné puis revalidé en entier (fin de journée après le début).
+- **Absences** (table `absences`) : motif dans une liste fermée, période journée, matin ou après-midi (demi-journée = un seul jour), un an au plus. `GET /api/absences?from&to[&team]` : sans `team`, les siennes ; avec `team`, aussi celles des membres si l'on a « voir », **motif et note masqués**. Écriture et suppression : l'auteur seul (sinon 404).
+- **Tâches** : `doneAt` (horodaté par le serveur au passage à « fait », effacé à la réouverture) et `cancelled` (annulation réversible, droit « Modifier »). Les rappels d'une tâche annulée ne sonnent plus.
+- **Étiquettes v2** : fond, contour, forme (motif) et couleur du texte séparés, emoji facultatif (un seul, vérifié par le serveur). Migration 7 : « Plein » devient un fond, « Contour » un contour.
+- **Vérifier** : `npm run verify` (tests `preferences-absences.test.ts`, `planning.test.ts`).

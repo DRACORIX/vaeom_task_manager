@@ -60,25 +60,122 @@ export const WallTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "heure HH:
 export const LABEL_ICONS = [
   "tag", "star", "flag", "briefcase", "phone", "mail", "users", "file-text", "scale", "landmark",
   "calculator", "code", "wrench", "truck", "heart", "graduation-cap", "plane", "coffee", "bookmark", "zap",
+  "house", "calendar", "clock", "triangle-alert", "circle-check", "shield", "lock", "book", "camera", "music",
+  "gift", "shopping-cart", "map-pin", "globe", "lightbulb", "target", "trophy", "rocket", "leaf", "sun",
+  "flame", "euro", "printer", "folder", "message-circle", "car", "stethoscope", "building-2", "handshake", "megaphone",
 ] as const;
+export type LabelIcon = (typeof LABEL_ICONS)[number];
+// Forme (motif) posée sur le fond ; « aucun » = fond uni.
 export const LABEL_PATTERNS = [
-  { id: "plein", label: "Plein" },
+  { id: "aucun", label: "Aucun" },
   { id: "hachures", label: "Hachures" },
   { id: "points", label: "Points" },
   { id: "quadrillage", label: "Quadrillage" },
   { id: "rayures", label: "Rayures" },
-  { id: "contour", label: "Contour" },
+  { id: "croisillons", label: "Croisillons" },
 ] as const;
-export const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "couleur #RRGGBB");
+export type LabelPattern = (typeof LABEL_PATTERNS)[number]["id"];
+export const LABEL_TEXT = [
+  { id: "auto", label: "Auto" },
+  { id: "noir", label: "Noir" },
+  { id: "blanc", label: "Blanc" },
+] as const;
+export const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "couleur #RRGGBB").transform((c) => c.toUpperCase());
+const segmenter = new Intl.Segmenter("fr", { granularity: "grapheme" });
+/** Icône personnalisée : exactement un emoji (pas de texte libre, pas d'image téléversée). */
+export const isSingleEmoji = (s: string) =>
+  s.length <= 16 && [...segmenter.segment(s)].length === 1 && /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Component}|\u200d|\ufe0f)+$/u.test(s) && /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(s);
 export const LabelInput = z
   .object({
     name: z.string().trim().min(1).max(40),
-    color: HexColor,
     icon: z.enum(LABEL_ICONS),
-    pattern: z.enum(LABEL_PATTERNS.map((p) => p.id) as [string, ...string[]]),
+    emoji: z.string().refine(isSingleEmoji, "un seul emoji").nullable().default(null),
+    fill: HexColor.nullable(), // fond plein (null = transparent)
+    outline: HexColor.nullable(), // contour (null = aucun)
+    pattern: z.enum(LABEL_PATTERNS.map((p) => p.id) as [LabelPattern, ...LabelPattern[]]),
+    patternColor: HexColor,
+    text: z.enum(["auto", "noir", "blanc"]),
   })
-  .strict();
-export type Label = { id: number; name: string; color: string; icon: (typeof LABEL_ICONS)[number]; pattern: (typeof LABEL_PATTERNS)[number]["id"] };
+  .strict()
+  .refine((l) => l.fill || l.outline || l.pattern !== "aucun", { message: "Choisissez au moins un fond, un contour ou une forme", path: ["fill"] });
+export type LabelInput = z.input<typeof LabelInput>;
+export type Label = {
+  id: number; name: string; icon: LabelIcon; emoji: string | null; fill: string | null; outline: string | null;
+  pattern: LabelPattern; patternColor: string; text: "auto" | "noir" | "blanc";
+  color: string; // couleur principale (fond, sinon contour, sinon forme), calculée par le serveur
+};
+/** Luminance relative WCAG d'une couleur #RRGGBB. */
+export function luminance(hex: string) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+}
+export const contrastRatio = (a: string, b: string) => {
+  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+  return (x! + 0.05) / (y! + 0.05);
+};
+export const INK = "#1F1A15";
+export const WHITE = "#FFFFFF";
+/** Couleur du texte d'une étiquette : choix explicite, sinon le plus lisible sur le fond. */
+export const labelTextColor = (l: Pick<Label, "fill" | "text">) =>
+  l.text === "noir" ? INK : l.text === "blanc" ? WHITE : l.fill && contrastRatio(l.fill, WHITE) > contrastRatio(l.fill, INK) ? WHITE : INK;
+
+// ── Préférences d'affichage (par personne, stockées côté serveur) ──
+const prefFields = {
+  weekends: z.boolean(),
+  workHoursOnly: z.boolean(), // agenda semaine/jour : n'afficher que les heures habituelles
+  dayStart: WallTime,
+  dayEnd: WallTime,
+  confirmMoves: z.boolean(), // confirmation avant un glisser-déposer
+  savedColors: z.array(HexColor).max(24),
+  onboarded: z.boolean(),
+};
+export const Preferences = z
+  .object(prefFields)
+  .strict()
+  .refine((p) => p.dayEnd > p.dayStart, { message: "La fin de journée doit être après le début", path: ["dayEnd"] });
+export type Preferences = z.output<typeof Preferences>;
+export const PreferencesPatch = z.object(prefFields).partial().strict();
+export type PreferencesPatch = z.input<typeof PreferencesPatch>;
+export const DEFAULT_PREFS: Preferences = {
+  weekends: true, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false,
+};
+
+// ── Absences (congés, arrêts, temps bloqué) ──
+export const ABSENCE_TYPES = [
+  { id: "conge", label: "Congé" },
+  { id: "rtt", label: "RTT" },
+  { id: "maladie", label: "Arrêt maladie" },
+  { id: "maternite", label: "Congé maternité" },
+  { id: "paternite", label: "Congé paternité" },
+  { id: "formation", label: "Formation" },
+  { id: "deplacement", label: "Déplacement" },
+  { id: "bloque", label: "Temps bloqué" },
+] as const;
+export type AbsenceType = (typeof ABSENCE_TYPES)[number]["id"];
+export const ABSENCE_PERIODS = [
+  { id: "journee", label: "Journée" },
+  { id: "matin", label: "Matin" },
+  { id: "apres_midi", label: "Après-midi" },
+] as const;
+export type AbsencePeriod = (typeof ABSENCE_PERIODS)[number]["id"];
+const daysBetween = (a: string, b: string) => (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5;
+export const AbsenceInput = z
+  .object({
+    type: z.enum(ABSENCE_TYPES.map((t) => t.id) as [AbsenceType, ...AbsenceType[]]),
+    startDate: CivilDate,
+    endDate: CivilDate,
+    period: z.enum(["journee", "matin", "apres_midi"]),
+    note: z.string().trim().max(200).default(""),
+  })
+  .strict()
+  .superRefine((a, ctx) => {
+    if (a.endDate < a.startDate) ctx.addIssue({ code: "custom", message: "La fin doit être après le début", path: ["endDate"] });
+    else if (daysBetween(a.startDate, a.endDate) > 366) ctx.addIssue({ code: "custom", message: "Un an au maximum", path: ["endDate"] });
+    if (a.period !== "journee" && a.endDate !== a.startDate) ctx.addIssue({ code: "custom", message: "Une demi-journée porte sur un seul jour", path: ["period"] });
+  });
+export type AbsenceInput = z.input<typeof AbsenceInput>;
+/** Pour un collègue, le motif est masqué (donnée personnelle, parfois de santé) : type null, note vide. */
+export type Absence = { id: number; userId: number; userName: string; mine: boolean; type: AbsenceType | null; startDate: string; endDate: string; period: AbsencePeriod; note: string };
 
 // ── Rappels ─────────────────────────────────────────────────────────
 export const Urgency = z.enum(["info", "normal", "urgent"]);
@@ -118,6 +215,7 @@ const taskFields = {
   teamId: z.number().int().positive().nullable(),
   labelIds: z.array(z.number().int().positive()).max(10),
   reminders: z.array(ReminderInput).max(5),
+  cancelled: z.boolean(), // tâche annulée : conservée, barrée, hors statistiques
 };
 type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };
 /**
@@ -153,6 +251,7 @@ export const TaskInput = z
     teamId: taskFields.teamId.default(null),
     labelIds: taskFields.labelIds.default([]),
     reminders: taskFields.reminders.default([]),
+    cancelled: taskFields.cancelled.default(false),
   })
   .strict()
   .superRefine(refineTiming);
@@ -177,6 +276,8 @@ export type Task = {
   canEdit: boolean;
   canReschedule: boolean;
   canDelete: boolean;
+  cancelled: boolean;
+  doneAt: string | null; // instant du passage à « fait » (horodaté par le serveur)
   createdAt: string;
   updatedAt: string;
 };

@@ -3,14 +3,16 @@ import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, UserPlus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
-import { api } from "../api";
+import { api, setCsrf } from "../api";
+import { PreferencesForm } from "../components/PreferencesForm";
 import { AuthShell, ErrorText, Field } from "../components/Form";
 import { PasswordFields, passwordReady } from "../components/PasswordFields";
 
 export function Register({ onDone }: { onDone: (m: Me) => void }) {
   const [f, setF] = useState({ firstName: "", lastName: "", email: "", password: "", confirm: "" });
   const [created, setCreated] = useState<Me | null>(null);
-  const m = useMutation({ mutationFn: api.register, onSuccess: setCreated });
+  // La session existe dès la création : le jeton CSRF sert à enregistrer le questionnaire.
+  const m = useMutation({ mutationFn: api.register, onSuccess: (me) => { setCsrf(me.csrfToken); setCreated(me); } });
   const ready = f.firstName.trim() && f.lastName.trim() && passwordReady(f.password, f.confirm);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -26,7 +28,14 @@ export function Register({ onDone }: { onDone: (m: Me) => void }) {
           <p className="font-display text-2xl text-ink">{created.username}</p>
           {f.email && <p className="text-sm text-ink-2">Vous pouvez aussi vous connecter avec {f.email.toLowerCase()}.</p>}
         </div>
-        <button className="btn-primary w-full" onClick={() => onDone(created)}>Continuer<ArrowRight aria-hidden /></button>
+        <section className="card space-y-3" aria-labelledby="h-perso">
+          <div>
+            <h2 id="h-perso">Personnaliser l'affichage</h2>
+            <p className="text-sm text-ink-2">Facultatif : trois réponses pour un agenda à votre image. Modifiable à tout moment dans Compte.</p>
+          </div>
+          <PreferencesForm submitLabel="Enregistrer et commencer" onSaved={() => onDone(created)}
+            extra={<button type="button" className="btn-ghost" onClick={() => onDone(created)}>Passer<ArrowRight aria-hidden /></button>} />
+        </section>
       </AuthShell>
     );
   }

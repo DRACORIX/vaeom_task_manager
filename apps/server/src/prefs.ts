@@ -1,0 +1,31 @@
+import type { FastifyInstance } from "fastify";
+import { DEFAULT_PREFS, Preferences, PreferencesPatch } from "@vaeom/shared";
+import { type Db, now } from "./db.js";
+import { HttpError, parse } from "./http.js";
+
+/** Préférences lues : valeur stockée validée, sinon valeurs par défaut (une donnée corrompue ne casse rien). */
+export function prefsOf(db: Db, userId: number): Preferences {
+  const row = db.prepare("SELECT data FROM user_prefs WHERE user_id=?").get(userId) as { data: string } | undefined;
+  if (!row) return DEFAULT_PREFS;
+  try {
+    const r = Preferences.safeParse({ ...DEFAULT_PREFS, ...JSON.parse(row.data) });
+    return r.success ? r.data : DEFAULT_PREFS;
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export async function prefsRoutes(app: FastifyInstance, db: Db) {
+  app.get("/api/auth/preferences", async (req) => prefsOf(db, req.user!.id));
+
+  // Modification partielle : fusion avec l'existant puis validation complète (cohérence début/fin de journée).
+  app.patch("/api/auth/preferences", async (req) => {
+    const patch = parse(PreferencesPatch, req.body);
+    const merged = Preferences.safeParse({ ...prefsOf(db, req.user!.id), ...patch });
+    if (!merged.success) throw new HttpError(400, merged.error.issues[0]?.message ?? "Préférences invalides");
+    const data = { ...merged.data, savedColors: [...new Set(merged.data.savedColors)] };
+    db.prepare("INSERT INTO user_prefs(user_id,data,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at")
+      .run(req.user!.id, JSON.stringify(data), now());
+    return data;
+  });
+}
