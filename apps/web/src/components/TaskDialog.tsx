@@ -1,49 +1,69 @@
-import type { MyTeam, Task } from "@vaeom/shared";
-import { hasPerm } from "@vaeom/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Flame, Save, Trash2, X } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import type { MyTeam, ReminderInput, Task } from "@vaeom/shared";
+import { REMINDER_PRESETS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell, Check, Flag, Flame, Plus, Save, Trash2, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { api } from "../api";
 import { ErrorText, Field } from "./Form";
+import { LabelBadge } from "./LabelBadge";
+import { URGENCY } from "./Reminders";
 
 export type Draft = { date: string | null; startTime?: string | null; endTime?: string | null; teamId?: number | null };
+
+const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 480, 960];
+
+function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <fieldset className="space-y-2.5">
+      <legend className="mb-1 text-sm font-medium text-ink-2">{title}{hint && <span className="ml-2 font-normal text-ink-3">{hint}</span>}</legend>
+      {children}
+    </fieldset>
+  );
+}
 
 /** Création (draft) ou modification (task) d'une tâche, dans une boîte de dialogue native (Échap = Annuler). */
 export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task; draft?: Draft; teams: MyTeam[]; meId: number; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const qc = useQueryClient();
-  const init = task ?? { title: "", description: "", important: false, status: "a_faire" as const, ...draft };
+  const labels = useQuery({ queryKey: ["labels"], queryFn: api.labels });
   const [f, setF] = useState({
-    title: init.title ?? "",
-    description: init.description ?? "",
-    important: !!init.important,
-    date: init.date ?? "",
-    startTime: init.startTime ?? "",
-    endTime: init.endTime ?? "",
-    teamId: init.teamId ?? null,
+    title: task?.title ?? "",
+    description: task?.description ?? "",
+    important: !!task?.important,
+    date: task?.date ?? draft?.date ?? "",
+    startTime: task?.startTime ?? draft?.startTime ?? "",
+    endTime: task?.endTime ?? draft?.endTime ?? "",
+    deadlineDate: task?.deadlineDate ?? "",
+    deadlineTime: task?.deadlineTime ?? "",
+    estimate: task?.estimateMinutes ?? null as number | null,
+    teamId: task?.teamId ?? draft?.teamId ?? null,
+    labelIds: task?.labels.map((l) => l.id) ?? [] as number[],
+    reminders: (task?.reminders.map(({ anchor, offsetMinutes, urgency }) => ({ anchor, offsetMinutes, urgency })) ?? []) as ReminderInput[],
     done: task?.status === "fait",
   });
   useEffect(() => {
     ref.current?.showModal();
   }, []);
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const done = () => {
     qc.invalidateQueries({ queryKey: ["tasks"] });
+    qc.invalidateQueries({ queryKey: ["reminders-due"] });
     onClose();
   };
-  const body = () => ({
-    title: f.title,
-    description: f.description,
-    important: f.important,
-    date: f.date || null,
-    startTime: f.date && f.startTime ? f.startTime : null,
-    endTime: f.date && f.endTime ? f.endTime : null,
-  });
+  const timing = { date: f.date || null, startTime: f.date && f.startTime ? f.startTime : null, endTime: f.date && f.endTime ? f.endTime : null, deadlineDate: f.deadlineDate || null, deadlineTime: f.deadlineDate && f.deadlineTime ? f.deadlineTime : null };
+  const problem = timingProblem(timing)
+    ?? (f.reminders.some((r) => r.anchor === "debut") && !f.date ? "Rappel avant le début : donnez d'abord une date" : null)
+    ?? (f.reminders.some((r) => r.anchor === "echeance") && !f.deadlineDate ? "Rappel avant l'échéance : indiquez d'abord une échéance" : null);
+
   const save = useMutation({
     mutationFn: () => {
-      if (!task) return api.createTask({ ...body(), teamId: f.teamId });
-      const p: Record<string, unknown> = {};
-      if (task.canEdit) Object.assign(p, { title: f.title, description: f.description, important: f.important, status: f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status });
-      if (task.canReschedule) Object.assign(p, { date: body().date, startTime: body().startTime, endTime: body().endTime });
+      const content = { title: f.title, description: f.description, important: f.important, labelIds: f.labelIds };
+      const when = { ...timing, estimateMinutes: f.estimate };
+      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, reminders: f.reminders });
+      const p: Record<string, unknown> = { reminders: f.reminders };
+      if (task.canEdit) Object.assign(p, content, { status: f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status });
+      if (task.canReschedule) Object.assign(p, when);
       if (task.ownerId === meId && f.teamId !== task.teamId) p.teamId = f.teamId;
       return api.patchTask(task.id, p);
     },
@@ -52,58 +72,123 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const del = useMutation({ mutationFn: () => api.deleteTask(task!.id), onSuccess: done });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (f.title.trim()) save.mutate();
+    if (f.title.trim() && !problem) save.mutate();
   };
   const readOnly = !!task && !task.canEdit;
   const lockedTime = !!task && !task.canReschedule;
   const addable = teams.filter((t) => hasPerm(t.perms, "ajouter"));
   const mine = !task || task.ownerId === meId;
+  const toggleLabel = (id: number) => set({ labelIds: f.labelIds.includes(id) ? f.labelIds.filter((x) => x !== id) : [...f.labelIds, id] });
+  const editReminder = (i: number, p: Partial<ReminderInput>) => set({ reminders: f.reminders.map((r, j) => (j === i ? { ...r, ...p } : r)) });
 
   return (
-    <dialog ref={ref} onClose={onClose} className="m-auto w-[min(560px,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25">
-      <form onSubmit={submit} className="space-y-4 p-6">
+    <dialog ref={ref} onClose={onClose} className="m-auto max-h-[92vh] w-[min(640px,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25">
+      <form onSubmit={submit} className="space-y-5 p-6" noValidate>
         <div className="flex items-start justify-between gap-4">
           <h2>{task ? (readOnly ? "Tâche" : "Modifier la tâche") : "Nouvelle tâche"}</h2>
           <button type="button" className="btn-icon" onClick={onClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
         </div>
-        {task && task.ownerName && <p className="-mt-2 text-sm text-ink-2">Par {task.ownerName}</p>}
-        <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => setF({ ...f, title: e.target.value })} />
-        <div>
-          <label className="label" htmlFor="desc">Notes <span className="font-normal text-ink-3">(facultatif)</span></label>
-          <textarea id="desc" className="input h-24 py-2" maxLength={10000} value={f.description} disabled={readOnly} onChange={(e) => setF({ ...f, description: e.target.value })} />
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Date" type="date" value={f.date} disabled={lockedTime} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <Field label="Début" type="time" step={900} value={f.startTime} disabled={lockedTime || !f.date} onChange={(e) => setF({ ...f, startTime: e.target.value })} />
-          <Field label="Fin" type="time" step={900} value={f.endTime} disabled={lockedTime || !f.date} onChange={(e) => setF({ ...f, endTime: e.target.value })} />
-        </div>
-        <p className="-mt-2 text-sm text-ink-3">Sans heure : la tâche occupe la journée. Sans date : elle reste « à planifier ».</p>
+        {task && <p className="-mt-3 text-sm text-ink-2">Par {task.ownerName}</p>}
+        <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => set({ title: e.target.value })} />
+
+        <Group title="Quand" hint="sans date : à planifier · sans heure : la journée">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Field label="Jour" type="date" value={f.date} disabled={lockedTime} onChange={(e) => set({ date: e.target.value })} />
+            <Field label="Début" type="time" step={300} value={f.startTime} disabled={lockedTime || !f.date} onChange={(e) => set({ startTime: e.target.value })} />
+            <Field label="Fin" hint="(facultatif)" type="time" step={300} value={f.endTime} disabled={lockedTime || !f.date || !f.startTime} onChange={(e) => set({ endTime: e.target.value })} />
+            <div>
+              <label className="label" htmlFor="est">Durée estimée</label>
+              <select id="est" className="input" value={f.estimate ?? ""} disabled={lockedTime} onChange={(e) => set({ estimate: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">Non précisée</option>
+                {ESTIMATES.map((m) => <option key={m} value={m}>{formatDuration(m)}</option>)}
+              </select>
+            </div>
+          </div>
+          {f.startTime && !f.endTime && <p className="text-sm text-ink-3">Fin calculée : début + {f.estimate ? formatDuration(f.estimate) : "30 min"}.</p>}
+        </Group>
+
+        <Group title="Échéance" hint="date limite, distincte du jour prévu">
+          <div className="grid grid-cols-2 gap-3 sm:w-1/2">
+            <Field label="Jour limite" type="date" value={f.deadlineDate} disabled={lockedTime} onChange={(e) => set({ deadlineDate: e.target.value })} />
+            <Field label="Heure" hint="(facultatif)" type="time" step={300} value={f.deadlineTime} disabled={lockedTime || !f.deadlineDate} onChange={(e) => set({ deadlineTime: e.target.value })} />
+          </div>
+        </Group>
+
+        <Group title="Étiquettes">
+          <div className="flex flex-wrap gap-2">
+            {labels.data?.map((l) => {
+              const on = f.labelIds.includes(l.id);
+              return (
+                <button key={l.id} type="button" disabled={readOnly} aria-pressed={on} onClick={() => toggleLabel(l.id)}
+                  className={`rounded-lg p-0.5 transition-[box-shadow,opacity] duration-200 ${on ? "shadow-[0_0_0_2px_var(--color-ink)]" : "opacity-60 hover:opacity-100"}`}>
+                  <LabelBadge label={l} size="md" />
+                </button>
+              );
+            })}
+            {labels.isSuccess && labels.data.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
+            <Link to="/etiquettes" className="btn-ghost h-8 px-2 text-sm" onClick={onClose}><Plus aria-hidden />Gérer</Link>
+          </div>
+        </Group>
+
+        <Group title="Rappels" hint="visibles de vous seul">
+          {f.reminders.map((r, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <Bell aria-hidden className="size-4 text-ink-3" strokeWidth={1.5} />
+              <select aria-label="Délai" className="input h-9 w-auto" value={r.offsetMinutes} onChange={(e) => editReminder(i, { offsetMinutes: Number(e.target.value) })}>
+                {REMINDER_PRESETS.map((p) => <option key={p.minutes} value={p.minutes}>{p.label}</option>)}
+                {!REMINDER_PRESETS.some((p) => p.minutes === r.offsetMinutes) && <option value={r.offsetMinutes}>{formatDuration(r.offsetMinutes)} avant</option>}
+              </select>
+              <select aria-label="Par rapport à" className="input h-9 w-auto" value={r.anchor} onChange={(e) => editReminder(i, { anchor: e.target.value as ReminderInput["anchor"] })}>
+                <option value="debut">le début</option>
+                <option value="echeance">l'échéance</option>
+              </select>
+              <select aria-label="Urgence" className={`input h-9 w-auto ${URGENCY[r.urgency].text}`} value={r.urgency} onChange={(e) => editReminder(i, { urgency: e.target.value as ReminderInput["urgency"] })}>
+                <option value="info">Pour info</option>
+                <option value="normal">Normal</option>
+                <option value="urgent">Urgent</option>
+              </select>
+              <button type="button" className="btn-icon hover:text-danger" aria-label="Retirer ce rappel" onClick={() => set({ reminders: f.reminders.filter((_, j) => j !== i) })}><Trash2 aria-hidden /></button>
+            </div>
+          ))}
+          {f.reminders.length < 5 && (
+            <button type="button" className="btn-ghost h-8 px-2 text-sm"
+              onClick={() => set({ reminders: [...f.reminders, { anchor: f.deadlineDate ? "echeance" : "debut", offsetMinutes: f.deadlineDate ? 10080 : 60, urgency: "normal" }] })}>
+              <Plus aria-hidden />Ajouter un rappel
+            </button>
+          )}
+          <p className="text-sm text-ink-3">Sans heure, le rappel se cale sur 9 h le jour concerné. Il apparaît dans la cloche en haut du menu.</p>
+        </Group>
+
         {mine && addable.length > 0 && (
           <div>
             <label className="label" htmlFor="cal">Calendrier</label>
-            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => setF({ ...f, teamId: e.target.value ? Number(e.target.value) : null })}>
+            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null })}>
               <option value="">Le mien (privé)</option>
               {addable.map((t) => <option key={t.id} value={t.id}>Équipe {t.name}</option>)}
             </select>
           </div>
         )}
+        <div>
+          <label className="label" htmlFor="desc">Notes <span className="font-normal text-ink-3">(facultatif)</span></label>
+          <textarea id="desc" className="input h-20 py-2" maxLength={10000} value={f.description} disabled={readOnly} onChange={(e) => set({ description: e.target.value })} />
+        </div>
         <div className="flex flex-wrap gap-x-6 gap-y-2">
           <label className="flex items-center gap-2">
-            <input type="checkbox" className="size-4 accent-danger" checked={f.important} disabled={readOnly} onChange={(e) => setF({ ...f, important: e.target.checked })} />
+            <input type="checkbox" className="size-4 accent-danger" checked={f.important} disabled={readOnly} onChange={(e) => set({ important: e.target.checked })} />
             <Flame aria-hidden className="size-4 text-danger" strokeWidth={1.5} />Importante
           </label>
           {task && (
             <label className="flex items-center gap-2">
-              <input type="checkbox" className="size-4 accent-ok" checked={f.done} disabled={readOnly} onChange={(e) => setF({ ...f, done: e.target.checked })} />
+              <input type="checkbox" className="size-4 accent-ok" checked={f.done} disabled={readOnly} onChange={(e) => set({ done: e.target.checked })} />
               <Check aria-hidden className="size-4 text-ok" strokeWidth={1.5} />Faite
             </label>
           )}
+          {f.deadlineDate && <span className="flex items-center gap-1.5 text-sm text-ink-2"><Flag aria-hidden className="size-4" strokeWidth={1.5} />Échéance le {new Date(`${f.deadlineDate}T12:00:00Z`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" })}</span>}
         </div>
+        {problem && <ErrorText error={new Error(problem)} />}
         <ErrorText error={save.error ?? del.error} />
-        <div className="flex flex-wrap items-center gap-2 border-t hairline pt-4">
-          {(!readOnly || !lockedTime || !task) && (
-            <button className="btn-primary" disabled={save.isPending || !f.title.trim()}><Save aria-hidden />{task ? "Enregistrer" : "Ajouter"}</button>
-          )}
+        <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap items-center gap-2 border-t hairline bg-surface px-6 py-4">
+          <button className="btn-primary" disabled={save.isPending || !f.title.trim() || !!problem}><Save aria-hidden />{task ? "Enregistrer" : "Ajouter"}</button>
           <button type="button" className="btn-ghost" onClick={onClose}><X aria-hidden />Annuler</button>
           {task?.canDelete && (
             <button type="button" className="btn-danger ml-auto" disabled={del.isPending} onClick={() => del.mutate()}><Trash2 aria-hidden />Supprimer</button>

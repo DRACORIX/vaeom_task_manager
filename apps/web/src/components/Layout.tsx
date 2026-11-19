@@ -1,11 +1,13 @@
-import type { Me } from "@vaeom/shared";
+import { type Me, hasPerm } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { hasPerm } from "@vaeom/shared";
-import { CalendarDays, CircleHelp, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, UserRound, Users } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import {
+  BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Tags, UserRound, Users, X,
+} from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { api } from "../api";
 import { Brand } from "./Halftone";
+import { Reminders } from "./Reminders";
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-[0.9375rem] transition-colors duration-200 [&_svg]:size-[18px] [&_svg]:stroke-[1.5] ${
@@ -14,13 +16,27 @@ const link = ({ isActive }: { isActive: boolean }) =>
       : "text-ink-2 hover:bg-surface-2/60 hover:text-ink"
   }`;
 
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <p className="mb-1 px-3 text-sm text-ink-3">{title}</p>
+      <div className="space-y-0.5">{children}</div>
+    </div>
+  );
+}
+
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const qc = useQueryClient();
-  const version = useQuery({ queryKey: ["version"], queryFn: api.version });
-  const admin = me.role === "admin";
-  const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
-  const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
   const navigate = useNavigate();
+  const version = useQuery({ queryKey: ["version"], queryFn: api.version });
+  const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
+  const admin = me.role === "admin";
+  const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const logout = async () => {
+    await api.logout().catch(() => {});
+    qc.setQueryData(["me"], null);
+  };
   // « ? » ouvre l'aide depuis n'importe quelle page (hors champ de saisie et hors fenêtre ouverte).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -32,31 +48,44 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
-  const logout = async () => {
-    await api.logout().catch(() => {});
-    qc.setQueryData(["me"], null);
-  };
+
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[248px_minmax(0,1fr)]">
-      <aside className="flex flex-col gap-6 border-b hairline bg-surface/70 px-6 py-5 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0">
+    <div className="min-h-screen md:grid md:grid-cols-[256px_minmax(0,1fr)]">
+      <Backdrop />
+      <aside className="relative z-10 flex flex-col gap-5 border-b hairline bg-surface/75 px-6 py-5 md:sticky md:top-0 md:h-screen md:overflow-x-hidden md:overflow-y-auto md:border-r md:border-b-0">
         <Brand />
-        <nav aria-label="Navigation principale" className="flex flex-wrap gap-1 md:flex-col">
-          <NavLink to="/" end className={link}><CalendarDays aria-hidden />Agenda</NavLink>
-          <NavLink to="/taches" className={link}><ListTodo aria-hidden />Tâches</NavLink>
-          {!admin && manages && <NavLink to="/equipes" className={link}><Network aria-hidden />Mes équipes</NavLink>}
-          <NavLink to="/aide" className={link}><CircleHelp aria-hidden />Aide</NavLink>
+        <div className="flex items-center gap-2">
+        <NavLink to="/" end
+          className={({ isActive }) => `flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-3 font-medium whitespace-nowrap transition-colors duration-200 [&_svg]:size-5 [&_svg]:stroke-[1.5] ${isActive ? "bg-ink text-paper" : "bg-surface-2 text-ink hover:bg-ink hover:text-paper"}`}>
+          <LayoutDashboard aria-hidden />Tableau de bord
+        </NavLink>
+        <Reminders />
+        </div>
+        <nav aria-label="Navigation principale" className="flex flex-col gap-5">
+          <Section title="Tâches">
+            <NavLink to="/agenda" className={link}><CalendarDays aria-hidden />Agenda</NavLink>
+            <NavLink to="/taches" className={link}><ListTodo aria-hidden />Liste des tâches</NavLink>
+            <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Étiquettes</NavLink>
+          </Section>
+          {(admin || manages || (myTeams.data?.length ?? 0) > 0) && (
+            <Section title="Équipe">
+              <NavLink to="/equipes" className={link}><Network aria-hidden />{admin ? "Équipes" : "Mes équipes"}</NavLink>
+            </Section>
+          )}
           {admin && (
-            <>
-              <p className="mt-5 mb-1 hidden px-3 text-sm text-ink-3 md:block">Administration</p>
+            <Section title="Administration">
               <NavLink to="/admin/utilisateurs" className={link}><Users aria-hidden />Utilisateurs</NavLink>
-              <NavLink to="/equipes" className={link}><Network aria-hidden />Équipes</NavLink>
               <NavLink to="/admin/parametres" className={link}><Settings2 aria-hidden />Paramètres</NavLink>
               <NavLink to="/admin/audit" className={link}><ScrollText aria-hidden />Journal</NavLink>
               <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>
-            </>
+            </Section>
           )}
+          <Section title="Aide">
+            <NavLink to="/aide" className={link}><BookOpen aria-hidden />Documentation</NavLink>
+            <NavLink to="/support" className={link}><LifeBuoy aria-hidden />Support</NavLink>
+          </Section>
         </nav>
-        <div className="mt-auto space-y-3 border-t hairline pt-4">
+        <div className="mt-auto space-y-2 border-t hairline pt-4">
           <NavLink to="/compte" className={link}>
             <UserRound aria-hidden />
             <span className="min-w-0">
@@ -64,11 +93,36 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
               {me.displayName !== me.username && <span className="block truncate text-sm text-ink-3">{me.username}</span>}
             </span>
           </NavLink>
-          <button className="btn-ghost h-9 w-full justify-start px-3 text-[0.9375rem]" onClick={logout}><LogOut aria-hidden />Déconnexion</button>
+          {confirmLogout ? (
+            <div role="group" aria-label="Confirmer la déconnexion" className="space-y-2 rounded-lg bg-[#f5e1dc] p-2.5">
+              <p className="px-1 text-sm text-ink">Se déconnecter ?</p>
+              <div className="flex gap-1.5">
+                <button className="btn h-8 flex-1 bg-danger px-2 text-sm text-white hover:bg-[#861f18]" onClick={logout}><Check aria-hidden />Oui</button>
+                <button className="btn-ghost h-8 flex-1 px-2 text-sm" autoFocus onClick={() => setConfirmLogout(false)}><X aria-hidden />Annuler</button>
+              </div>
+            </div>
+          ) : (
+            <button className="btn h-9 w-full justify-start px-3 text-[0.9375rem] text-danger hover:bg-[#f5e1dc]" onClick={() => setConfirmLogout(true)}>
+              <LogOut aria-hidden />Déconnexion
+            </button>
+          )}
+          <hr className="border-0 border-t-2 hairline" />
           <p className="meta px-3">Version {version.data?.version ?? "…"}</p>
         </div>
       </aside>
-      <main className="enter mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
+      <main className="enter relative z-10 mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
+    </div>
+  );
+}
+
+/** Décor discret : dégradé chaud très doux, une forme tramée et deux cercles fins, fixes, sans interaction. */
+function Backdrop() {
+  return (
+    <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+      <div className="absolute inset-0 bg-[linear-gradient(160deg,rgb(251_248_242/0.9)_0%,transparent_35%,transparent_65%,rgb(246_211_179/0.18)_100%)]" />
+      <div className="absolute -top-40 -right-32 size-[520px] rounded-full bg-[radial-gradient(circle,rgb(224_119_58/0.14)_1.1px,transparent_1.6px)] bg-[length:9px_9px] [mask-image:radial-gradient(circle,black_20%,transparent_70%)]" />
+      <div className="absolute -bottom-48 left-[20%] size-[460px] rounded-full border border-[rgb(64_44_24/0.06)]" />
+      <div className="absolute -bottom-24 left-[calc(20%+60px)] size-[340px] rounded-full border border-[rgb(64_44_24/0.05)]" />
     </div>
   );
 }

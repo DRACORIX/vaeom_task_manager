@@ -1,4 +1,4 @@
-<!-- titre: Les tâches | public: tous | ordre: 3 -->
+<!-- titre: Les tâches | public: tous | ordre: 5 -->
 # Les tâches
 
 La page **Tâches** présente toutes vos tâches en trois colonnes : **À faire**, **En cours**, **Fait**.

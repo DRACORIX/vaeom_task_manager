@@ -1,13 +1,14 @@
 # Tutoriel : agenda, jours fériés et fuseau horaire
 
-L'**Agenda** est la page d'accueil. Il réunit vos tâches et celles des équipes dont vous voyez le calendrier.
+L'**Agenda** (menu Tâches → Agenda) réunit vos tâches et celles des équipes dont vous voyez le calendrier. La page d'accueil est le **tableau de bord** de la semaine.
 
 ## Les vues
 | Vue | Touche | Contenu |
 |---|---|---|
-| Mois | `1` | Le mois en grille. Jusqu'à 3 tâches par jour, puis « + N autres » |
-| Semaine | `2` | Les 7 jours (ou 5) heure par heure, avec une ligne « Journée » pour les tâches sans heure |
-| Jour | `3` | Une journée heure par heure |
+| 3 mois | `1` | Trois mois en colonnes ; jours vides repliés (« 12 – 18 · libre »), jours chargés dépliés |
+| Mois | `2` | Le mois en grille. Jusqu'à 3 tâches par jour, puis « + N autres » |
+| Semaine | `3` | Les 7 jours (ou 5) heure par heure, avec une ligne « Journée » pour les tâches sans heure |
+| Jour | `4` | Une journée heure par heure |
 
 - **Naviguer** : `←` / `→`, ou les flèches à côté de **Aujourd'hui**.
 - **Revenir à aujourd'hui** : `t`.
@@ -66,3 +67,13 @@ Voir [équipes et droits](equipes-et-droits.md).
 - Une heure qui n'existe pas (2 h 30 le jour du passage à l'heure d'été) est décalée à 3 h 30.
 
 Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
+
+## Échéances, durées, superpositions, rappels (palier 1, 2026-11-19)
+- **Échéance** (`deadline_date`, `deadline_at` si heure) : distincte du jour prévu, affichée avec un drapeau.
+- **Durée estimée** (5 min à 1 semaine) : sert à « À planifier » et à calculer la fin si seul le début est donné.
+- **Superposition** : deux créneaux qui se chevauchent sont acceptés et affichés côte à côte.
+- **Rappels** (table `reminders`), par personne :
+  - ancre « début » ou « échéance », délai de 0 à 1 an, urgence info, normal ou urgent ;
+  - instant de déclenchement calculé en UTC (9 h locale si pas d'heure) et recalculé quand la date change ;
+  - affichés dans la cloche, à traiter par « Vu » ou « Plus tard ».
+- **Étiquettes** (`labels`, `task_labels`) : personnelles, couleur, icône (liste fermée), motif (liste fermée). Elles sont validées par le serveur.

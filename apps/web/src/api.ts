@@ -1,5 +1,5 @@
 import type {
-  AdminUserPage, AuditEntry, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  AdminUserPage, AuditEntry, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -64,5 +64,20 @@ export const api = {
   setMember: (teamId: number, userId: number, b: { role: "responsable" | "membre"; perms: number }) =>
     req<TeamDetail>("PUT", `/api/teams/${teamId}/members/${userId}`, { role: b.role, perms: b.perms }),
   removeMember: (teamId: number, userId: number) => req<TeamDetail>("DELETE", `/api/teams/${teamId}/members/${userId}`),
+  labels: () => req<Label[]>("GET", "/api/labels"),
+  createLabel: (b: Omit<Label, "id">) => req<Label>("POST", "/api/labels", b),
+  updateLabel: (id: number, b: Omit<Label, "id">) => req<Label>("PUT", `/api/labels/${id}`, b),
+  deleteLabel: (id: number) => req<void>("DELETE", `/api/labels/${id}`),
+  dueReminders: () => req<DueReminder[]>("GET", "/api/reminders/due"),
+  upcomingReminders: (days = 30) => req<DueReminder[]>("GET", `/api/reminders/upcoming?${qs({ days })}`),
+  dismissReminder: (id: number) => req<void>("POST", `/api/reminders/${id}/dismiss`),
+  snoozeReminder: (id: number, minutes: number) => req<void>("POST", `/api/reminders/${id}/snooze`, { minutes }),
+  profile: () => req<Profile>("GET", "/api/auth/profile"),
+  saveProfile: (b: { firstName: string; lastName: string; email: string }) => req<Profile>("PUT", "/api/auth/profile", b),
+  tickets: () => req<TicketSummary[]>("GET", "/api/support/tickets"),
+  ticket: (id: number) => req<TicketDetail>("GET", `/api/support/tickets/${id}`),
+  createTicket: (b: { subject: string; category: string; body: string }) => req<TicketDetail>("POST", "/api/support/tickets", b),
+  replyTicket: (id: number, body: string) => req<TicketDetail>("POST", `/api/support/tickets/${id}/messages`, { body }),
+  setTicketStatus: (id: number, status: "ouvert" | "en_cours" | "resolu") => req<TicketDetail>("PATCH", `/api/support/tickets/${id}`, { status }),
   searchUsers: (q: string) => req<{ id: number; username: string; displayName: string }[]>("GET", `/api/users/search?${qs({ q })}`),
 };

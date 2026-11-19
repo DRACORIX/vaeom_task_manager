@@ -5,6 +5,9 @@ import { api, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
 import { Account } from "./pages/Account";
 import { Agenda } from "./pages/Agenda";
+import { Dashboard } from "./pages/Dashboard";
+import { Labels } from "./pages/Labels";
+import { Support } from "./pages/Support";
 import { Help } from "./pages/Help";
 import { Settings } from "./pages/Settings";
 import { Teams } from "./pages/Teams";
@@ -44,7 +47,10 @@ export function App() {
   return (
     <Layout me={me.data}>
       <Routes>
-        <Route path="/" element={<Agenda me={me.data} />} />
+        <Route path="/" element={<Dashboard me={me.data} />} />
+        <Route path="/agenda" element={<Agenda me={me.data} />} />
+        <Route path="/etiquettes" element={<Labels />} />
+        <Route path="/support" element={<Support me={me.data} />} />
         <Route path="/taches" element={<Tasks />} />
         <Route path="/aide/:page?" element={<Help me={me.data} />} />
         <Route path="/equipes" element={<Teams me={me.data} />} />

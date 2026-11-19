@@ -55,23 +55,89 @@ export const TaskStatus = z.enum(["a_faire", "en_cours", "fait"]);
 // ADR-005 : date civile (YYYY-MM-DD) et heures murales (HH:MM) dans le fuseau de l'instance ; le serveur stocke les instants en UTC.
 export const CivilDate = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "date AAAA-MM-JJ");
 export const WallTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "heure HH:MM");
+
+// ── Étiquettes ──────────────────────────────────────────────────────
+export const LABEL_ICONS = [
+  "tag", "star", "flag", "briefcase", "phone", "mail", "users", "file-text", "scale", "landmark",
+  "calculator", "code", "wrench", "truck", "heart", "graduation-cap", "plane", "coffee", "bookmark", "zap",
+] as const;
+export const LABEL_PATTERNS = [
+  { id: "plein", label: "Plein" },
+  { id: "hachures", label: "Hachures" },
+  { id: "points", label: "Points" },
+  { id: "quadrillage", label: "Quadrillage" },
+  { id: "rayures", label: "Rayures" },
+  { id: "contour", label: "Contour" },
+] as const;
+export const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "couleur #RRGGBB");
+export const LabelInput = z
+  .object({
+    name: z.string().trim().min(1).max(40),
+    color: HexColor,
+    icon: z.enum(LABEL_ICONS),
+    pattern: z.enum(LABEL_PATTERNS.map((p) => p.id) as [string, ...string[]]),
+  })
+  .strict();
+export type Label = { id: number; name: string; color: string; icon: (typeof LABEL_ICONS)[number]; pattern: (typeof LABEL_PATTERNS)[number]["id"] };
+
+// ── Rappels ─────────────────────────────────────────────────────────
+export const Urgency = z.enum(["info", "normal", "urgent"]);
+export const ReminderInput = z
+  .object({
+    anchor: z.enum(["debut", "echeance"]),
+    offsetMinutes: z.number().int().min(0).max(525600), // jusqu'à 1 an avant
+    urgency: Urgency,
+  })
+  .strict();
+export type ReminderInput = z.infer<typeof ReminderInput>;
+export type Reminder = ReminderInput & { id: number; fireAt: string | null; dismissed: boolean };
+export type DueReminder = { id: number; taskId: number; title: string; urgency: z.infer<typeof Urgency>; fireAt: string; anchor: "debut" | "echeance"; offsetMinutes: number };
+export const REMINDER_PRESETS = [
+  { label: "À l'heure", minutes: 0 },
+  { label: "15 min avant", minutes: 15 },
+  { label: "1 h avant", minutes: 60 },
+  { label: "1 jour avant", minutes: 1440 },
+  { label: "2 jours avant", minutes: 2880 },
+  { label: "1 semaine avant", minutes: 10080 },
+  { label: "2 semaines avant", minutes: 20160 },
+  { label: "1 mois avant", minutes: 43200 },
+] as const;
+
+// ── Tâches ──────────────────────────────────────────────────────────
 const taskFields = {
   title: z.string().trim().min(1).max(200),
   description: z.string().max(10000),
   status: TaskStatus,
   important: z.boolean(),
-  date: CivilDate.nullable(),
+  date: CivilDate.nullable(), // jour prévu
   startTime: WallTime.nullable(),
   endTime: WallTime.nullable(),
+  deadlineDate: CivilDate.nullable(), // échéance (jour)
+  deadlineTime: WallTime.nullable(), // échéance (heure, facultative)
+  estimateMinutes: z.number().int().min(5).max(10080).nullable(), // durée estimée : 5 min à 1 semaine
   teamId: z.number().int().positive().nullable(),
+  labelIds: z.array(z.number().int().positive()).max(10),
+  reminders: z.array(ReminderInput).max(5),
 };
-type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null };
-/** Un créneau exige une date, un début et une fin, la fin après le début. Sans heure : tâche « journée ». */
-export const validTiming = (t: Timing) => {
-  if (!t.startTime && !t.endTime) return true;
-  return !!t.date && !!t.startTime && !!t.endTime && t.endTime > t.startTime;
+type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };
+/**
+ * Règles de cohérence (messages clairs côté formulaire et serveur) :
+ * - une heure exige une date ; la fin exige un début et doit être après lui (même journée) ;
+ * - une heure d'échéance exige un jour d'échéance.
+ * Un début sans fin est accepté : la fin vaut début + durée estimée (ou 30 min).
+ */
+export function timingProblem(t: Timing): string | null {
+  if ((t.startTime || t.endTime) && !t.date) return "Une heure demande une date";
+  if (t.endTime && !t.startTime) return "Indiquez l'heure de début";
+  if (t.startTime && t.endTime && t.endTime <= t.startTime) return "La fin doit être après le début";
+  if (t.deadlineTime && !t.deadlineDate) return "Une heure d'échéance demande un jour d'échéance";
+  return null;
+}
+export const validTiming = (t: Timing) => timingProblem(t) === null;
+const refineTiming = (t: Timing, ctx: z.RefinementCtx) => {
+  const p = timingProblem(t);
+  if (p) ctx.addIssue({ code: "custom", message: p, path: ["endTime"] });
 };
-const TIMING_MSG = { message: "Créneau : date, début et fin requis, la fin après le début", path: ["endTime"] };
 export const TaskInput = z
   .object({
     ...taskFields,
@@ -81,32 +147,70 @@ export const TaskInput = z
     date: taskFields.date.default(null),
     startTime: taskFields.startTime.default(null),
     endTime: taskFields.endTime.default(null),
+    deadlineDate: taskFields.deadlineDate.default(null),
+    deadlineTime: taskFields.deadlineTime.default(null),
+    estimateMinutes: taskFields.estimateMinutes.default(null),
     teamId: taskFields.teamId.default(null),
+    labelIds: taskFields.labelIds.default([]),
+    reminders: taskFields.reminders.default([]),
   })
   .strict()
-  .refine(validTiming, TIMING_MSG);
+  .superRefine(refineTiming);
 export const TaskPatch = z.object(taskFields).partial().strict();
-export const Task = z.object({
-  id: z.number().int(),
-  title: z.string(),
-  description: z.string(),
-  status: TaskStatus,
-  important: z.boolean(),
-  date: z.string().nullable(),
-  startTime: z.string().nullable(),
-  endTime: z.string().nullable(),
-  teamId: z.number().nullable(),
-  ownerId: z.number(),
-  ownerName: z.string(),
-  canEdit: z.boolean(),
-  canReschedule: z.boolean(),
-  canDelete: z.boolean(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
-export type Task = z.infer<typeof Task>;
+export type Task = {
+  id: number;
+  title: string;
+  description: string;
+  status: z.infer<typeof TaskStatus>;
+  important: boolean;
+  date: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  deadlineDate: string | null;
+  deadlineTime: string | null;
+  estimateMinutes: number | null;
+  teamId: number | null;
+  ownerId: number;
+  ownerName: string;
+  labels: Label[];
+  reminders: Reminder[]; // les miens uniquement
+  canEdit: boolean;
+  canReschedule: boolean;
+  canDelete: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
 export type TaskInput = z.input<typeof TaskInput>;
 export type TaskPatch = z.input<typeof TaskPatch>;
+export const formatDuration = (m: number) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m / 60} h`);
+
+// ── Profil ──────────────────────────────────────────────────────────
+export const ProfileInput = z
+  .object({
+    firstName: z.string().trim().min(1).max(60),
+    lastName: z.string().trim().min(1).max(60),
+    email: z.union([z.literal(""), z.email().max(254)]).transform((e) => (e ? e.toLowerCase() : null)),
+  })
+  .strict();
+export type Profile = { firstName: string; lastName: string; email: string | null; username: string };
+
+// ── Support ─────────────────────────────────────────────────────────
+export const TICKET_CATEGORIES = [
+  { id: "question", label: "Question" },
+  { id: "probleme", label: "Problème" },
+  { id: "idee", label: "Idée d'amélioration" },
+  { id: "compte", label: "Mon compte" },
+] as const;
+export const TicketStatus = z.enum(["ouvert", "en_cours", "resolu"]);
+export const TicketInput = z
+  .object({
+    subject: z.string().trim().min(3).max(120),
+    category: z.enum(["question", "probleme", "idee", "compte"]),
+    body: z.string().trim().min(1).max(5000),
+  })
+  .strict();
+export type TicketSummary = { id: number; subject: string; category: string; status: z.infer<typeof TicketStatus>; author: string; createdAt: string; updatedAt: string; messages: number };
+export type TicketDetail = TicketSummary & { thread: { id: number; author: string; staff: boolean; body: string; createdAt: string }[] };
 
 // ── Équipes (ADR-004) ───────────────────────────────────────────────
 // Droits d'un membre sur le calendrier de son équipe, en masque de bits. Tout droit implique « voir ».

@@ -14,6 +14,8 @@ import { updateRoutes } from "./update.js";
 import { userRoutes } from "./users.js";
 import { teamRoutes } from "./teams.js";
 import { calendarRoutes } from "./calendar.js";
+import { labelRoutes } from "./labels.js";
+import { supportRoutes } from "./support.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
@@ -47,6 +49,8 @@ export async function buildApp(cfg: Config, db: Db) {
   await userRoutes(app, db, cfg);
   await teamRoutes(app, db);
   await calendarRoutes(app, db);
+  await labelRoutes(app, db);
+  await supportRoutes(app, db);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });

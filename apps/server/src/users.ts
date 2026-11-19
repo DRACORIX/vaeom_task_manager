@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { type AdminUser, CreateUserBody, RegisterBody } from "@vaeom/shared";
+import { type AdminUser, CreateUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { generatePassword } from "./bootstrap.js";
@@ -52,6 +52,20 @@ async function insertUser(db: Db, b: { firstName: string; lastName: string; emai
 }
 
 export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
+  // Profil : chacun modifie son prénom, son nom et son e-mail (l'identifiant de connexion ne change pas).
+  app.get("/api/auth/profile", async (req): Promise<Profile> => {
+    const u = db.prepare("SELECT username, first_name, last_name, email FROM users WHERE id=?").get(req.user!.id) as { username: string; first_name: string; last_name: string; email: string | null };
+    return { username: u.username, firstName: u.first_name, lastName: u.last_name, email: u.email };
+  });
+
+  app.put("/api/auth/profile", async (req): Promise<Profile> => {
+    const b = parse(ProfileInput, req.body);
+    if (b.email && db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE AND id<>?").get(b.email, req.user!.id)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
+    db.prepare("UPDATE users SET first_name=?, last_name=?, email=? WHERE id=?").run(b.firstName, b.lastName, b.email, req.user!.id);
+    audit(db, req, "compte.profil");
+    return { username: req.user!.username, firstName: b.firstName, lastName: b.lastName, email: b.email };
+  });
+
   app.get("/api/auth/registration", { config: { public: true } }, async () => ({ open: registrationOpen(db) }));
 
   app.post("/api/auth/register", { config: { public: true, rateLimit: registerLimit } }, async (req, reply) => {

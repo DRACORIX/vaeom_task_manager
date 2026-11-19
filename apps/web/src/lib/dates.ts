@@ -1,6 +1,6 @@
 // Dates civiles « AAAA-MM-JJ » manipulées en UTC pur : aucun décalage lié au fuseau du navigateur (ADR-005).
 
-export type View = "mois" | "semaine" | "jour";
+export type View = "trimestre" | "mois" | "semaine" | "jour";
 
 export const parse = (d: string) => new Date(`${d}T00:00:00Z`);
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -30,6 +30,11 @@ export function monthGrid(d: string): string[][] {
 export function visibleDays(view: View, d: string): string[] {
   if (view === "jour") return [d];
   if (view === "semaine") return range(startOfWeek(d), 7);
+  if (view === "trimestre") {
+    const a = startOfMonth(d);
+    const end = addDays(addMonths(a, 3), -1);
+    return range(a, Math.round((parse(end).getTime() - parse(a).getTime()) / 864e5) + 1);
+  }
   return monthGrid(d).flat();
 }
 
@@ -47,6 +52,12 @@ export const longDate = (d: string) => cap(fmt({ weekday: "long", day: "numeric"
 
 export function periodLabel(view: View, d: string) {
   if (view === "jour") return longDate(d);
+  if (view === "trimestre") {
+    const a = parse(startOfMonth(d));
+    const b = parse(addMonths(d, 2));
+    const y = a.getUTCFullYear() === b.getUTCFullYear();
+    return cap(`${fmt({ month: "long", ...(y ? {} : { year: "numeric" }) }).format(a)} – ${fmt({ month: "long", year: "numeric" }).format(b)}`);
+  }
   if (view === "mois") return cap(fmt({ month: "long", year: "numeric" }).format(parse(d)));
   const a = startOfWeek(d);
   const b = addDays(a, 6);
@@ -59,3 +70,30 @@ export function periodLabel(view: View, d: string) {
 export const nowTime = (tz: string) => new Intl.DateTimeFormat("fr-FR", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
 export const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 export const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+export const monthTitle = (d: string) => cap(fmt({ month: "long", year: "numeric" }).format(parse(d)));
+
+/** Répartit des créneaux qui se chevauchent en couloirs côte à côte (pour les afficher superposés sans se cacher). */
+export function lanes<T extends { start: number; end: number }>(items: T[]): (T & { lane: number; lanes: number })[] {
+  const sorted = [...items].sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: (T & { lane: number; lanes: number })[] = [];
+  let cluster: (T & { lane: number; lanes: number })[] = [];
+  let clusterEnd = -1;
+  const flush = () => {
+    const n = Math.max(1, ...cluster.map((c) => c.lane + 1));
+    for (const c of cluster) c.lanes = n;
+    out.push(...cluster);
+    cluster = [];
+  };
+  for (const it of sorted) {
+    if (it.start >= clusterEnd && cluster.length) flush();
+    const ends: number[] = [];
+    for (const c of cluster) ends[c.lane] = Math.max(ends[c.lane] ?? -1, c.end);
+    let lane = ends.findIndex((e) => e <= it.start);
+    if (lane < 0) lane = ends.length;
+    cluster.push({ ...it, lane, lanes: 1 });
+    clusterEnd = Math.max(clusterEnd, it.end);
+  }
+  if (cluster.length) flush();
+  return out;
+}

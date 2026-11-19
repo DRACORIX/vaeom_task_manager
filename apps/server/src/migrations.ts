@@ -97,6 +97,60 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
       CREATE INDEX tasks_team_due ON tasks(team_id, due_date);`,
   },
+  {
+    // Étiquettes personnelles, échéance distincte de la date prévue, durée estimée, rappels, support.
+    id: 6,
+    name: "etiquettes-rappels-support",
+    sql: `
+      CREATE TABLE labels(
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        color TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        created_at TEXT NOT NULL,                                   -- instant
+        UNIQUE(owner_id, name)
+      );
+      CREATE TABLE task_labels(
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        label_id INTEGER NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+        PRIMARY KEY(task_id, label_id)
+      );
+      CREATE INDEX task_labels_label ON task_labels(label_id);
+      ALTER TABLE tasks ADD COLUMN deadline_date TEXT;              -- date civile (échéance sans heure)
+      ALTER TABLE tasks ADD COLUMN deadline_at TEXT;                -- instant (échéance à heure précise)
+      ALTER TABLE tasks ADD COLUMN estimate_minutes INTEGER;
+      CREATE TABLE reminders(
+        id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        anchor TEXT NOT NULL CHECK(anchor IN ('debut','echeance')),
+        offset_minutes INTEGER NOT NULL CHECK(offset_minutes BETWEEN 0 AND 525600),
+        urgency TEXT NOT NULL CHECK(urgency IN ('info','normal','urgent')),
+        fire_at TEXT,                                               -- instant calculé ; NULL si l'ancre manque
+        dismissed_at TEXT,                                          -- instant
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX reminders_user_fire ON reminders(user_id, fire_at);
+      CREATE TABLE tickets(
+        id INTEGER PRIMARY KEY,
+        author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        subject TEXT NOT NULL,
+        category TEXT NOT NULL CHECK(category IN ('question','probleme','idee','compte')),
+        status TEXT NOT NULL DEFAULT 'ouvert' CHECK(status IN ('ouvert','en_cours','resolu')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE ticket_messages(
+        id INTEGER PRIMARY KEY,
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+        author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX ticket_messages_ticket ON ticket_messages(ticket_id);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

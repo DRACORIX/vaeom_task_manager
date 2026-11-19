@@ -22,16 +22,16 @@ Saisir votre **identifiant** (ou votre **e-mail** si vous l'avez renseigné) et 
 ## Se repérer
 | Zone | Contenu |
 |---|---|
-| Menu de gauche | Agenda, Tâches, Aide ; Administration si vous êtes administrateur ; Mes équipes si vous gérez une équipe |
-| En bas du menu | Votre nom (accès à **Compte**), Déconnexion |
-| Page principale | L'agenda du mois en cours |
+| Menu de gauche | **Tableau de bord** (et la cloche des rappels), puis les catégories Tâches, Équipe, Administration (administrateurs) et Aide |
+| En bas du menu | Votre nom (accès à **Compte**), Déconnexion (en rouge, avec confirmation) |
+| Page principale | Le tableau de bord de la semaine |
 
 ## Raccourcis clavier
 Des touches simples, actives en dehors des champs de saisie :
 
 | Touche | Action |
 |---|---|
-| `1` `2` `3` | Vue Mois, Semaine, Jour |
+| `1` `2` `3` `4` | Agenda : 3 mois, Mois, Semaine, Jour |
 | `t` | Revenir à aujourd'hui |
 | `←` `→` | Période précédente, suivante |
 | `n` | Nouvelle tâche |

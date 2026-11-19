@@ -1,4 +1,4 @@
-<!-- titre: Travailler en équipe | public: tous | ordre: 4 -->
+<!-- titre: Travailler en équipe | public: tous | ordre: 6 -->
 # Travailler en équipe
 
 Une **équipe** (un service, un projet) possède un **calendrier partagé**. Vous y êtes ajouté par un administrateur ou par le responsable de l'équipe.

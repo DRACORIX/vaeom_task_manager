@@ -24,6 +24,9 @@ const LABELS: Record<string, string> = {
   "equipe.droits": "Droits d'équipe modifiés",
   "admin.jours_feries": "Jours fériés modifiés",
   "admin.fuseau": "Fuseau horaire modifié",
+  "compte.profil": "Profil modifié",
+  "support.ticket_ouvert": "Demande de support ouverte",
+  "support.statut": "Statut de demande modifié",
 };
 const ALERT = new Set(["auth.echec", "auth.verrouillage", "installation.reset_refuse"]);
 

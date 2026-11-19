@@ -5,10 +5,13 @@ Vaeom Task Manager réunit vos **tâches** et votre **agenda**, ceux de vos **é
 
 ## Pour tout le monde
 - [Premiers pas](premiers-pas.md) : créer son compte, se connecter, se repérer.
+- [Le tableau de bord](tableau-de-bord.md) : la semaine, la journée, ce qu'il reste à faire.
 - [L'agenda](agenda.md) : vues Mois, Semaine, Jour, ajouter et déplacer des tâches.
+- [Étiquettes et rappels](etiquettes-rappels.md) : classer, dater, échéances, durées, rappels.
 - [Les tâches](taches.md) : la liste, l'importance, « faite », « à planifier ».
 - [Travailler en équipe](equipe.md) : le calendrier d'équipe et vos droits.
 - [Mon compte](compte.md) : mot de passe, sessions.
+- [Support](support.md) : poser une question, signaler un problème.
 - [Questions fréquentes](faq.md).
 
 ## Pour les administrateurs

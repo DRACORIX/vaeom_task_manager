@@ -1,7 +1,13 @@
-<!-- titre: Mon compte | public: tous | ordre: 5 -->
+<!-- titre: Mon compte | public: tous | ordre: 7 -->
 # Mon compte
 
 Cliquer sur votre nom en bas du menu.
+
+## Profil
+Modifier **prénom**, **nom** et **e-mail** (facultatif, il permet aussi de se connecter), puis **Enregistrer**. L'identifiant de connexion ne change pas.
+
+## Thème
+Thème actuel : Sable. Le choix du thème arrive dans une prochaine version.
 
 ## Changer de mot de passe
 1. Saisir le mot de passe **actuel**.

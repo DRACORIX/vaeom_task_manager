@@ -1,7 +1,8 @@
-<!-- titre: L'agenda | public: tous | ordre: 2 -->
+<!-- titre: L'agenda | public: tous | ordre: 3 -->
 # L'agenda
 
 ## Choisir une vue
+- **3 mois** : trois mois côte à côte, un jour par ligne. Les jours **vides se replient** (« 12 – 18 · libre ») et les jours chargés se déplient : on voit tout de suite ce qu'il y a à faire.
 - **Mois** : vue d'ensemble, jusqu'à 3 tâches par jour, puis « + N autres ».
 - **Semaine** : heure par heure, avec une ligne **Journée** pour les tâches sans heure.
 - **Jour** : une seule journée, heure par heure.
@@ -17,8 +18,11 @@ Dans la vue Mois, cliquer sur le numéro d'un jour ouvre ce jour.
 | Ligne orange horizontale | L'heure actuelle (Semaine, Jour) |
 | Zone estompée | Le passé |
 | Hachures rouges et petite flamme | Tâche **importante** |
-| Liseré orange | Votre tâche personnelle |
-| Liseré gris et nom d'équipe | Tâche du calendrier d'une équipe |
+| Fond à motif | La première étiquette de la tâche (voir [Étiquettes et rappels](etiquettes-rappels.md)) |
+| Drapeau, cadre en pointillés | Échéance d'une tâche |
+| Petite icône de groupe | Tâche du calendrier d'une équipe |
+| Petite cloche | Vous avez posé un rappel |
+| Deux blocs côte à côte | Deux tâches au même moment |
 | Texte barré | Tâche faite |
 | Étiquette à points | Jour férié ou jour de fermeture de l'entreprise |
 
