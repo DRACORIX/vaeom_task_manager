@@ -14,6 +14,8 @@ sudo bash install.sh
 - Dépôt privé : `<JETON>` = jeton GitHub classique avec les droits `repo` (lecture) et `read:packages`. Une fois le dépôt public, il ne faut plus de jeton.
 - Le script demande le domaine (ou l'IP), le mode de certificat et l'activation des mises à jour automatiques. Il génère les secrets (`/opt/vaeom/.env`, droits 600), démarre l'outil et affiche **une seule fois** les identifiants administrateur (identifiant, mot de passe, clé de récupération). Tutoriel : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
+**Administration système** (installation détaillée, mots de passe perdus, comptes verrouillés, sauvegarde, restauration, dépannage) : [`docs/tutoriels/administration-systeme.md`](docs/tutoriels/administration-systeme.md).
+
 ## Mettre à jour
 Rien à faire : l'outil vérifie au démarrage et toutes les 6 h, puis se met à jour vers la dernière version (sans passer par les versions intermédiaires). Le bouton **Mises à jour → Mettre à jour** est aussi disponible. En cas d'échec, l'ancienne version et la base sont restaurées automatiquement. Détails : [`docs/MISE-A-JOUR.md`](docs/MISE-A-JOUR.md).
 
@@ -33,7 +35,7 @@ npm run build
 ```
 1. Récupérer les identifiants admin (une seule fois) : `npm run premier-acces`.
 2. Ouvrir http://localhost:5173 et se connecter.
-3. Accès perdu : `npm run reset-admin` (demande la clé de récupération).
+3. Accès perdu : `npm run reset-admin` (demande la clé de récupération). Autre compte : `npm run reset-mdp -- <identifiant>`.
 4. Base locale : `data/vaeom.db`. Pour repartir de zéro : arrêter, supprimer `data/`, relancer.
 
 La page **Mises à jour** affiche une erreur en dev : l'updater n'existe qu'avec Docker.

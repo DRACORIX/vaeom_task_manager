@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FIRST_ACCESS_FILE, ID_ALPHABET, ensureAdmin, generateUsername, resetAdmin, takeFirstAccess } from "../src/bootstrap.js";
+import { FIRST_ACCESS_FILE, ID_ALPHABET, ensureAdmin, generateUsername, resetAdmin, resetUserPassword, takeFirstAccess } from "../src/bootstrap.js";
 import { openDb } from "../src/db.js";
 import { migrate } from "../src/migrations.js";
 import { verifyPassword } from "../src/passwords.js";
@@ -73,5 +73,20 @@ describe("premier démarrage", () => {
     expect((db.prepare("SELECT count(*) n FROM sessions").get() as { n: number }).n).toBe(0);
     expect(await resetAdmin(db, key)).toBeNull();
     expect(await resetAdmin(db, field(out, "Clé de récupération"))).not.toBeNull();
+  });
+
+  it("reset-mdp : compte utilisateur réinitialisé et journalisé ; admin local et compte inconnu refusés", async () => {
+    const { db, txt } = await fresh();
+    expect(await resetUserPassword(db, field(txt, "Identifiant"))).toMatchObject({ ok: false });
+    expect(await resetUserPassword(db, "inconnu")).toMatchObject({ ok: false });
+    db.prepare("INSERT INTO users(username,password_hash,role,created_at,failed_logins,locked_until) VALUES('jean','x','user','now',10,'2999-01-01')").run();
+    db.prepare("INSERT INTO sessions VALUES('h2',2,'c',null,null,'x','x','2999-01-01')").run();
+    const r = await resetUserPassword(db, "jean");
+    if (!r.ok) throw new Error(r.error);
+    const u = db.prepare("SELECT password_hash h, locked_until l, failed_logins f FROM users WHERE username='jean'").get() as { h: string; l: string | null; f: number };
+    expect(await verifyPassword(field(r.text, "Mot de passe temporaire"), u.h)).toBe(true);
+    expect([u.l, u.f]).toEqual([null, 0]);
+    expect((db.prepare("SELECT count(*) n FROM sessions WHERE user_id=2").get() as { n: number }).n).toBe(0);
+    expect((db.prepare("SELECT action FROM audit ORDER BY id DESC").get() as { action: string }).action).toBe("installation.mdp_reinitialise");
   });
 });

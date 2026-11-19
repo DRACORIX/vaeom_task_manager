@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildApp } from "./app.js";
 import { pruneAudit } from "./audit.js";
-import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, takeFirstAccess } from "./bootstrap.js";
+import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, resetUserPassword, takeFirstAccess } from "./bootstrap.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { DowngradeError, migrate } from "./migrations.js";
@@ -33,8 +33,14 @@ if (cmd === "reset-admin") {
   console.log(out ? `\n${out}` : "\nClé invalide. Tentative journalisée.");
   process.exit(out ? 0 : 1);
 }
+if (cmd === "reset-mdp") {
+  const r = await resetUserPassword(db, process.argv[3] ?? "");
+  if (r.ok) console.log(r.text);
+  else console.error(r.error);
+  process.exit(r.ok ? 0 : 1);
+}
 if (cmd) {
-  console.error(`Commande inconnue : ${cmd}. Disponibles : premier-acces, reset-admin.`);
+  console.error(`Commande inconnue : ${cmd}. Disponibles : premier-acces, reset-admin, reset-mdp <identifiant>.`);
   process.exit(2);
 }
 

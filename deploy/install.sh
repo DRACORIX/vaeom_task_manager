@@ -75,4 +75,5 @@ $(docker compose exec -T app /nodejs/bin/node /app/server.mjs premier-acces)
 
 Fichiers : ${DIR} (.env en 600, à sauvegarder avec le volume vaeom-data).
 Journaux : cd ${DIR} && docker compose logs -f
+Guide d'administration : https://github.com/DRACORIX/task_manager/blob/main/docs/tutoriels/administration-systeme.md
 EOF

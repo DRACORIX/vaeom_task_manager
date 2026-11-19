@@ -87,3 +87,30 @@ export async function resetAdmin(db: Db, key: string): Promise<string | null> {
   });
   return render("Accès administrateur réinitialisé. L'ancienne clé de récupération est désormais invalide.", s);
 }
+
+export type ResetUserResult = { ok: true; text: string } | { ok: false; error: string };
+
+/** Console serveur : nouveau mot de passe temporaire pour un compte (hors admin local, qui passe par reset-admin). */
+export async function resetUserPassword(db: Db, username: string): Promise<ResetUserResult> {
+  const u = db.prepare("SELECT id, username FROM users WHERE username=?").get(username) as { id: number; username: string } | undefined;
+  if (!u) return { ok: false, error: `Compte introuvable : ${username}` };
+  if (String(u.id) === setting(db, "admin_local_id")) return { ok: false, error: "Admin local : utiliser reset-admin avec la clé de récupération." };
+  const password = generatePassword();
+  const hash = await hashPassword(password);
+  tx(db, () => {
+    db.prepare("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL WHERE id=?").run(hash, u.id);
+    db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);
+    auditCli(db, "installation.mdp_reinitialise", u.username);
+  });
+  return {
+    ok: true,
+    text: [
+      `Mot de passe de ${u.username} réinitialisé. Sessions fermées, compte déverrouillé.`,
+      "",
+      `  Mot de passe temporaire : ${password}`,
+      "",
+      "Le transmettre à la personne par un canal sûr (en main propre, téléphone) ; elle le change ensuite dans Compte.",
+      "",
+    ].join("\n"),
+  };
+}

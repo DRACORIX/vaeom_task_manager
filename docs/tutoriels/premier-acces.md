@@ -5,9 +5,9 @@ Au premier démarrage, l'application crée seule le compte **administrateur loca
 
 | Élément | Format | Exemple |
 |---|---|---|
-| Identifiant | 20 lettres minuscules, sans `i`, `l`, `o` | `vnmmkcecexqtpvjfdfkj` |
-| Mot de passe | 20 caractères en groupes de 5, sans caractères ambigus | `Kq7Rt-mZ2pa-...` |
-| Clé de récupération | 30 caractères en groupes de 5 | `H7KQ2-...` |
+| Identifiant | 20 lettres minuscules, sans `i`, `l`, `o` | `xxxxxxxxxxxxxxxxxxxx` (fictif) |
+| Mot de passe | 20 caractères en groupes de 5, sans caractères ambigus | `XXXXX-XXXXX-XXXXX-XXXXX` |
+| Clé de récupération | 30 caractères en groupes de 5 | `XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX` |
 
 Ces trois éléments ne sont affichés **qu'une seule fois**. Le serveur ne garde que des empreintes irréversibles (argon2id). Personne, pas même l'hébergeur, ne peut les relire.
 
@@ -42,6 +42,8 @@ sudo docker compose exec app /nodejs/bin/node /app/server.mjs reset-admin
 
 Chaque tentative, réussie ou non, est inscrite au journal d'audit (Admin → Audit).
 
+Autres comptes (utilisateur, sous-admin) : `reset-mdp <identifiant>`, voir [`administration-systeme.md`](administration-systeme.md) §3.2.
+
 ## 4. Clé de récupération perdue aussi
 Il faut un accès root au serveur et une restauration de sauvegarde. Aucune porte dérobée n'existe, par conception.
 
@@ -49,4 +51,5 @@ Il faut un accès root au serveur et une restauration de sauvegarde. Aucune port
 ```bash
 npm run premier-acces   # affiche les identifiants (une seule fois)
 npm run reset-admin     # demande la clé de récupération
+npm run reset-mdp -- <identifiant>   # mot de passe temporaire pour un autre compte
 ```

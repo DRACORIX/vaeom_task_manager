@@ -14,6 +14,7 @@
     "dev": "node scripts/dev.mjs",
     "premier-acces": "npm run cli -s -w @vaeom/server -- premier-acces",
     "reset-admin": "npm run cli -s -w @vaeom/server -- reset-admin",
+    "reset-mdp": "npm run cli -s -w @vaeom/server -- reset-mdp",
     "build": "npm run build -w @vaeom/web && npm run build -w @vaeom/server && npm run build -w @vaeom/updater",
     "typecheck": "tsc -p apps/server && tsc -p apps/web && tsc -p apps/updater",
     "lint": "eslint .",
