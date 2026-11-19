@@ -1,3 +1,4 @@
 10049	IGNORE	(Non-storable content : Cache-Control no-store volontaire)
 10110	IGNORE	(Dangerous JS functions : code React minifié, aucune donnée utilisateur évaluée)
 10109	IGNORE	(Modern Web Application : informatif, indique seulement une SPA)
+10027	IGNORE	(Suspicious Comments : mots du wiki embarqué dans le bundle JS, aucun commentaire de code livré)
