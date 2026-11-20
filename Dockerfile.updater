@@ -12,7 +12,7 @@ COPY apps/updater apps/updater
 RUN npm run build -w @vaeom/updater && mkdir -p /out/state
 
 # cosign recompilé : l'image officielle v3.1.4 embarque Go et x/net vulnérables (Trivy HIGH). Compilation croisée native (pas d'émulation).
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine AS cosign
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS cosign
 ARG TARGETOS TARGETARCH
 RUN apk add --no-cache git
 RUN git clone --depth 1 --branch v3.1.4 https://github.com/sigstore/cosign /src

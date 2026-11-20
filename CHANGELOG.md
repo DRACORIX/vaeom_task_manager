@@ -2,6 +2,9 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.2.1s — 2026-11-20
+- Image updater : cosign recompilé avec Go 1.27.4 (CVE-2026-97054, HIGH, Go stdlib), exception de délai documentée.
+
 ## v0.2.0f — 2026-11-19
 **Étiquettes**
 - Fond, contour et forme réglables séparément, chacun avec sa couleur ; texte noir, blanc ou automatique, avec contrôle de lisibilité.
