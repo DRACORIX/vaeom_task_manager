@@ -1,4 +1,4 @@
-import type { DueReminder } from "@vaeom/shared";
+import { type DueReminder, reminderText } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, BellRing, Check, Clock, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -72,7 +72,7 @@ export function Reminders() {
                 <button className="block w-full text-left" onClick={() => { setOpen(false); navigate(`/agenda?tache=${r.taskId}`); }}>
                   <span className={`flex items-center gap-1.5 text-xs ${URGENCY[r.urgency].text}`}>
                     <span aria-hidden className={`size-1.5 rounded-full ${URGENCY[r.urgency].dot}`} />{URGENCY[r.urgency].label}
-                    <span className="text-ink-3">· {r.anchor === "echeance" ? "avant l'échéance" : "avant le début"}</span>
+                    <span className="text-ink-3">· {reminderText(r)}</span>
                   </span>
                   <span className="mt-0.5 block text-ink">{r.title}</span>
                 </button>

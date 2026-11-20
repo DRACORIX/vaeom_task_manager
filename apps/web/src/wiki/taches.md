@@ -32,3 +32,5 @@ Une tâche **importante** apparaît en rouge hachuré. Pour la marquer, ouvrez-l
 
 ## Confidentialité
 Vos tâches personnelles ne sont visibles que de vous. Les administrateurs et les responsables d'équipe **ne les voient pas**. Seules les tâches placées dans le calendrier d'une équipe sont visibles par cette équipe, selon les droits de chacun.
+
+La **poignée** (six points, en haut à droite de la carte) indique qu'on peut la glisser vers une autre colonne. Les tâches importantes sont en tête de colonne.

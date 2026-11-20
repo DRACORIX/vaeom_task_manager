@@ -96,3 +96,10 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
 - **Charge** : somme des tâches non annulées (faites comprises).
 - **Fenêtre de tâche** : garde de saisie (`useBlocker` du routeur « données », `beforeunload`, Échap). Le routeur passe de `BrowserRouter` à `createBrowserRouter`.
 - **Performance** : pages en `React.lazy` (sauf tableau de bord et connexion), `placeholderData` pour garder la période affichée pendant le chargement de la suivante, squelettes. Animations en CSS (aucune dépendance ajoutée).
+
+## Version 0.5.0 (2026-11-20) : rappels v2, tâches passées
+- **Rappels** (migration 8, table `reminders` recréée) : `anchor` ∈ `debut | echeance | date` ; `at_local` (date + heure murale) pour `date` ; `repeat_every` (`jour | semaine | mois`) et `repeat_until` (date civile) vont ensemble (contrainte CHECK). En entrée, `maintenant` est converti par le serveur en `date` à l'heure courante. Validation Zod : date requise pour `date`, répétition seulement sur une date précise, fin ≥ début, un an au plus, 10 rappels au plus.
+- **Vu sur un rappel répété** : le serveur avance `at_local` jusqu'à la première occurrence future (`nextOccurrence`, Temporal) ; au-delà de `repeat_until`, le rappel est clos.
+- **Réenregistrement** : un rappel identique (mêmes paramètres, même instant) garde son `dismissed_at`.
+- **Tâches passées** : `GET /api/tasks/review` (mes tâches à créneau terminé depuis moins de 7 jours, ni faites ni annulées, sans « Plus tard ») ; `POST /api/tasks/:id/review/later` (table `task_reviews`, effacée si la tâche est replanifiée).
+- **Vérifier** : `npm run verify` (tests « rappels v2 et tâches passées » dans `planning.test.ts`).

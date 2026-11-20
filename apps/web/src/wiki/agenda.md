@@ -73,6 +73,14 @@ Au survol, **Annuler la tâche** propose :
 - **Garder, barrée** : elle reste visible, barrée, hors du temps prévu ; **Rétablir** la remet ;
 - **Supprimer** : définitif (droit « Supprimer » requis).
 
+## Tâche passée : faite ?
+Quand le créneau d'une de vos tâches est terminé (dans les 7 derniers jours) et qu'elle n'est ni faite ni annulée, une carte apparaît en bas à droite : **C'est passé : qu'en faites-vous ?**
+- **Faite** ; **Déplacer** (nouveau jour ou heure, durée conservée) ; **Annuler la tâche** (garder barrée ou supprimer) ;
+- **Plus tard** : Vaeom ne redemande plus pour cette tâche, sauf si elle est replanifiée ;
+- **Ouvrir** la tâche.
+
+S'il y en a plusieurs, elles viennent une par une (« + 2 autres »).
+
 ## Saisie non enregistrée
 Si vous fermez la fenêtre d'une tâche (Échap, croix, Annuler), changez de page ou quittez l'onglet alors que la saisie n'est pas enregistrée, Vaeom demande confirmation : **Continuer la saisie** ou **Quitter sans enregistrer**.
 

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { timezone } from "./settings.js";
-import { toInstant, todayIn } from "./time.js";
+import { nextOccurrence, toInstant, todayIn } from "./time.js";
 
 type LabelRow = { id: number; name: string; icon: Label["icon"]; emoji: string | null; fill: string | null; outline: string | null; pattern: Label["pattern"]; pattern_color: string | null; text_color: Label["text"]; color: string };
 export const LABEL_COLS = "l.id, l.name, l.icon, l.emoji, l.fill, l.outline, l.pattern, l.pattern_color, l.text_color, l.color";
@@ -51,7 +51,7 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
   });
 
   // ── Rappels : ceux qui sont échus (à afficher) et ceux à venir ──
-  const SEL = `SELECT r.id, r.task_id taskId, t.title, r.urgency, r.fire_at fireAt, r.anchor, r.offset_minutes offsetMinutes
+  const SEL = `SELECT r.id, r.task_id taskId, t.title, r.urgency, r.fire_at fireAt, r.anchor, r.offset_minutes offsetMinutes, r.at_local "at", r.repeat_every "repeat", r.repeat_until "until"
                FROM reminders r JOIN tasks t ON t.id = r.task_id
                WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL`;
   const URGENCY = "CASE r.urgency WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
@@ -75,8 +75,24 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
 
   app.post("/api/reminders/:id/dismiss", async (req, reply) => {
     const id = IdParam(req.params);
-    const r = db.prepare("UPDATE reminders SET dismissed_at=? WHERE id=? AND user_id=?").run(now(), id, req.user!.id);
-    if (!r.changes) throw new HttpError(404, "Introuvable");
+    const row = db.prepare("SELECT at_local, repeat_every, repeat_until FROM reminders WHERE id=? AND user_id=?").get(id, req.user!.id) as
+      { at_local: string | null; repeat_every: "jour" | "semaine" | "mois" | null; repeat_until: string | null } | undefined;
+    if (!row) throw new HttpError(404, "Introuvable");
+    // Rappel répété : « Vu » passe à l'occurrence suivante (la première encore à venir), jusqu'à la date de fin incluse.
+    if (row.repeat_every && row.at_local && row.repeat_until) {
+      const tz = timezone(db);
+      let at = row.at_local;
+      let fire = toInstant(at.slice(0, 10), at.slice(11), tz);
+      for (let i = 0; i < 400 && Date.parse(fire) <= Date.now(); i++) {
+        at = nextOccurrence(at, row.repeat_every);
+        fire = toInstant(at.slice(0, 10), at.slice(11), tz);
+      }
+      if (at.slice(0, 10) <= row.repeat_until && Date.parse(fire) > Date.now()) {
+        db.prepare("UPDATE reminders SET at_local=?, fire_at=?, dismissed_at=NULL WHERE id=?").run(at, fire, id);
+        return noContent(reply);
+      }
+    }
+    db.prepare("UPDATE reminders SET dismissed_at=? WHERE id=?").run(now(), id);
     return noContent(reply);
   });
 

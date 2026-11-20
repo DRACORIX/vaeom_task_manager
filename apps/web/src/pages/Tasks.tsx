@@ -121,9 +121,9 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDele
       title={locked ? "Lecture seule : il faut le droit « Modifier » sur ce calendrier pour la déplacer" : undefined}
       className={`group card enter relative p-3 transition-[opacity,box-shadow] duration-200 hover:shadow-md ${dragging ? "opacity-50" : ""} ${t.cancelled || t.status === "fait" ? "opacity-75" : ""} ${t.important ? "important" : ""}`}
       style={t.important ? undefined : cardGradient(t.labels)}>
-      <div className="flex items-start gap-1.5">
-        {!locked && <GripVertical aria-hidden className="absolute top-3.5 left-0.5 size-3.5 text-ink-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100" strokeWidth={1.5} />}
-        <button className="min-w-0 flex-1 text-left" onClick={onOpen}>
+      <div className={`flex items-start gap-1.5 ${locked ? "" : "pr-6"}`}>
+        {!locked && <GripVertical aria-hidden className="absolute top-2.5 right-2 size-[18px] text-ink-3 opacity-40 transition-opacity duration-200 group-hover:opacity-100" strokeWidth={1.75} />}
+        <button className="legible min-w-0 flex-1 text-left" onClick={onOpen}>
           <span className={`flex items-start gap-1.5 break-words font-medium ${t.cancelled || t.status === "fait" ? "text-ink-3 line-through" : "text-ink"}`}>
             {t.important && <Flame aria-label="Importante" className="mt-1 size-4 shrink-0 text-danger" strokeWidth={1.5} />}{t.title}
           </span>

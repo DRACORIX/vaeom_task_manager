@@ -40,18 +40,27 @@ Deux tâches peuvent occuper le **même créneau** : l'agenda les affiche côte 
 Si une saisie est incohérente, un message clair s'affiche avant l'enregistrement, par exemple « La fin doit être après le début » ou « Une heure demande une date ».
 
 ## Les rappels
-Dans la tâche, **Rappels → Ajouter un rappel** (5 au plus) :
-- **Quand** : à l'heure, 15 min, 1 h, 1 jour, 2 jours, 1 semaine, 2 semaines ou 1 mois avant ;
-- **Par rapport à** : le début ou l'échéance ;
-- **Urgence** : Pour info, Normal ou Urgent.
+Dans la tâche, **Rappels → Ajouter un rappel** (10 au plus). Pour chacun, **Quand** :
+- **Maintenant** : le rappel sonne dès l'enregistrement (bouton **Me le rappeler maintenant**) ;
+- **À une date précise** : jour et heure de votre choix ;
+- **Avant le début** ou **Avant l'échéance** : à l'heure, 15 min, 1 h, 1 jour, 2 jours, 1 semaine, 2 semaines ou 1 mois avant.
+
+Puis l'**urgence** : Pour info, Normal ou Urgent.
+
+**Répéter** (date précise ou maintenant) : chaque jour, chaque semaine ou chaque mois, **jusqu'au** jour choisi (un an au plus). À chaque **Vu**, le rappel revient à l'occurrence suivante, à la même heure. Exemple : « le 24/11 à 9 h, chaque semaine jusqu'au 15/12 » pour relancer un document à modifier.
+
+**Plusieurs jours précis** (ce jour-là et ce jour-là) : ajoutez un rappel « À une date précise » par jour.
 
 Exemple : une tâche dans 5 mois avec échéance le 20 avril et un rappel **Urgent, 1 semaine avant l'échéance** sonne le 13 avril à 9 h.
 
 - Sans heure, le rappel se cale sur **9 h** le jour concerné.
-- Si la date bouge, le rappel suit.
+- Si la date de la tâche bouge, les rappels « avant le début » et « avant l'échéance » suivent ; ceux à date précise ne bougent pas.
+- Réenregistrer une tâche ne refait pas sonner un rappel déjà marqué **Vu**.
 
 **Où les voir** : la **cloche** à côté de « Tableau de bord » affiche le nombre de rappels, les urgents en premier. Pour chacun :
 - **Vu** : le rappel disparaît ;
 - **Plus tard** : 1 h, demain ou dans 1 semaine.
+
+Les rappels du jour s'affichent aussi en haut du **tableau de bord**.
 
 Une tâche faite n'envoie plus de rappels. Vos rappels ne sont visibles que de vous, même sur une tâche d'équipe.

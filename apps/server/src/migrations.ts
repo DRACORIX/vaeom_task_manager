@@ -185,6 +185,40 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN cancelled_at TEXT;               -- instant
       UPDATE tasks SET done_at = updated_at WHERE status = 'fait';`,
   },
+  {
+    // Rappels v2 (date précise, répétition jusqu'à une date) et suivi des tâches passées non traitées.
+    // SQLite ne modifie pas une contrainte CHECK : la table des rappels est recréée, données conservées.
+    id: 8,
+    name: "rappels-v2-suivi-taches",
+    sql: `
+      CREATE TABLE reminders_v2(
+        id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        anchor TEXT NOT NULL CHECK(anchor IN ('debut','echeance','date')),
+        offset_minutes INTEGER NOT NULL DEFAULT 0 CHECK(offset_minutes BETWEEN 0 AND 525600),
+        at_local TEXT,                                              -- ancre 'date' : date + heure murale de l'occurrence en cours
+        repeat_every TEXT CHECK(repeat_every IN ('jour','semaine','mois')),
+        repeat_until TEXT,                                          -- date civile (incluse)
+        urgency TEXT NOT NULL CHECK(urgency IN ('info','normal','urgent')),
+        fire_at TEXT,
+        dismissed_at TEXT,
+        created_at TEXT NOT NULL,
+        CHECK(anchor <> 'date' OR at_local IS NOT NULL),
+        CHECK((repeat_every IS NULL) = (repeat_until IS NULL))
+      );
+      INSERT INTO reminders_v2(id,task_id,user_id,anchor,offset_minutes,urgency,fire_at,dismissed_at,created_at)
+        SELECT id,task_id,user_id,anchor,offset_minutes,urgency,fire_at,dismissed_at,created_at FROM reminders;
+      DROP TABLE reminders;
+      ALTER TABLE reminders_v2 RENAME TO reminders;
+      CREATE INDEX reminders_user_fire ON reminders(user_id, fire_at);
+      CREATE TABLE task_reviews(
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        dismissed_at TEXT NOT NULL,                                 -- « Plus tard » sur la question « tâche passée »
+        PRIMARY KEY(task_id, user_id)
+      );`,
+  },
 ];
 
 export class DowngradeError extends Error {}

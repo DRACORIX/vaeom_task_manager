@@ -183,16 +183,63 @@ export type Absence = { id: number; userId: number; userName: string; mine: bool
 
 // ── Rappels ─────────────────────────────────────────────────────────
 export const Urgency = z.enum(["info", "normal", "urgent"]);
+/** Date et heure murale (fuseau de l'instance) : « 2026-11-24T09:30 ». */
+export const LocalDateTime = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d$/, "date et heure AAAA-MM-JJTHH:MM");
+export const REPEATS = [
+  { id: "jour", label: "Chaque jour" },
+  { id: "semaine", label: "Chaque semaine" },
+  { id: "mois", label: "Chaque mois" },
+] as const;
+export const Repeat = z.enum(["jour", "semaine", "mois"]);
+/**
+ * Rappel : relatif au début ou à l'échéance (offsetMinutes avant), à une date précise (at), ou « maintenant »
+ * (le serveur le transforme en date précise à l'instant de l'enregistrement). Une répétition (jour, semaine, mois)
+ * jusqu'à une date (until) n'est possible que pour une date précise ; plusieurs dates = plusieurs rappels.
+ */
 export const ReminderInput = z
   .object({
-    anchor: z.enum(["debut", "echeance"]),
-    offsetMinutes: z.number().int().min(0).max(525600), // jusqu'à 1 an avant
+    anchor: z.enum(["debut", "echeance", "date", "maintenant"]),
+    offsetMinutes: z.number().int().min(0).max(525600).default(0), // jusqu'à 1 an avant
+    at: LocalDateTime.nullable().default(null),
+    repeat: Repeat.nullable().default(null),
+    until: CivilDate.nullable().default(null),
     urgency: Urgency,
   })
-  .strict();
-export type ReminderInput = z.infer<typeof ReminderInput>;
-export type Reminder = ReminderInput & { id: number; fireAt: string | null; dismissed: boolean };
-export type DueReminder = { id: number; taskId: number; title: string; urgency: z.infer<typeof Urgency>; fireAt: string; anchor: "debut" | "echeance"; offsetMinutes: number };
+  .strict()
+  .superRefine((r, ctx) => {
+    const bad = (message: string, path: string) => ctx.addIssue({ code: "custom", message, path: [path] });
+    if (r.anchor === "date" && !r.at) bad("Rappel à une date précise : indiquez la date et l'heure", "at");
+    if (r.repeat && r.anchor !== "date" && r.anchor !== "maintenant") bad("La répétition demande une date précise", "repeat");
+    if (r.repeat && !r.until) bad("Répétition : indiquez jusqu'à quand", "until");
+    if (!r.repeat && r.until) bad("Date de fin sans répétition", "until");
+    if (r.repeat && r.until && r.at) {
+      const start = Date.parse(`${r.at.slice(0, 10)}T00:00:00Z`);
+      const end = Date.parse(`${r.until}T00:00:00Z`);
+      if (end < start) bad("La fin de la répétition doit suivre le premier rappel", "until");
+      if (end - start > 366 * 864e5) bad("Répétition limitée à un an", "until");
+    }
+  });
+export type ReminderInput = z.input<typeof ReminderInput>;
+export type ReminderData = z.output<typeof ReminderInput>;
+export type Reminder = {
+  id: number; anchor: "debut" | "echeance" | "date"; offsetMinutes: number; at: string | null;
+  repeat: z.infer<typeof Repeat> | null; until: string | null; urgency: z.infer<typeof Urgency>; fireAt: string | null; dismissed: boolean;
+};
+export type DueReminder = {
+  id: number; taskId: number; title: string; urgency: z.infer<typeof Urgency>; fireAt: string;
+  anchor: "debut" | "echeance" | "date"; offsetMinutes: number; at: string | null; repeat: z.infer<typeof Repeat> | null; until: string | null;
+};
+/** Libellé court d'un rappel : « 1 h avant le début », « le 24/11 à 09:30, chaque semaine jusqu'au 15/12 ». */
+export function reminderText(r: Pick<Reminder, "anchor" | "offsetMinutes" | "at" | "repeat" | "until">): string {
+  const d = (x: string) => `${x.slice(8, 10)}/${x.slice(5, 7)}`;
+  if (r.anchor === "date" && r.at) {
+    const every = r.repeat ? `, ${REPEATS.find((x) => x.id === r.repeat)!.label.toLowerCase()} jusqu'au ${d(r.until!)}` : "";
+    return `le ${d(r.at)} à ${r.at.slice(11)}${every}`;
+  }
+  if (!r.offsetMinutes) return r.anchor === "echeance" ? "à l'heure de l'échéance" : "au début";
+  const preset = REMINDER_PRESETS.find((p) => p.minutes === r.offsetMinutes)?.label ?? `${formatDuration(r.offsetMinutes)} avant`;
+  return `${preset} ${r.anchor === "echeance" ? "l'échéance" : "le début"}`;
+}
 export const REMINDER_PRESETS = [
   { label: "À l'heure", minutes: 0 },
   { label: "15 min avant", minutes: 15 },
@@ -218,7 +265,7 @@ const taskFields = {
   estimateMinutes: z.number().int().min(5).max(10080).nullable(), // durée estimée : 5 min à 1 semaine
   teamId: z.number().int().positive().nullable(),
   labelIds: z.array(z.number().int().positive()).max(10),
-  reminders: z.array(ReminderInput).max(5),
+  reminders: z.array(ReminderInput).max(10),
   cancelled: z.boolean(), // tâche annulée : conservée, barrée, hors statistiques
 };
 type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };

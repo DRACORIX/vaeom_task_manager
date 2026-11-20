@@ -166,3 +166,71 @@ describe("profil et support", () => {
     expect((await call(app, u, "POST", `/api/support/tickets/${t.id}/messages`, { body: "Ça recommence" })).json().status).toBe("ouvert");
   });
 });
+
+describe("rappels v2 et tâches passées", () => {
+  const R = (x: Record<string, unknown>) => ({ urgency: "normal", ...x });
+  it("date précise, « maintenant », répétition, valeurs hostiles refusées", async () => {
+    const { app } = await makeApp();
+    const a = await setupAdmin(app);
+    const post = (reminders: unknown[]) => call(app, a, "POST", "/api/tasks", { title: "Contrat", reminders });
+    // Hors contrat : date manquante, répétition sans fin, fin avant le début, répétition sur un rappel relatif, plus d'un an, champ inconnu.
+    for (const bad of [
+      [R({ anchor: "date" })],
+      [R({ anchor: "date", at: "2026-12-01T09:00", repeat: "semaine" })],
+      [R({ anchor: "date", at: "2026-12-01T09:00", repeat: "semaine", until: "2026-11-01" })],
+      [R({ anchor: "debut", repeat: "jour", until: "2026-12-01" })],
+      [R({ anchor: "date", at: "2026-01-01T09:00", repeat: "jour", until: "2027-06-01" })],
+      [R({ anchor: "date", at: "2026-12-01T25:00" })],
+      [R({ anchor: "date", at: "2026-12-01T09:00", fireAt: "2020-01-01T00:00:00Z" })],
+      Array(11).fill(R({ anchor: "maintenant" })),
+    ]) expect((await post(bad)).statusCode).toBe(400);
+    const t = (await post([R({ anchor: "maintenant", urgency: "urgent" }), R({ anchor: "date", at: "2099-03-02T08:30", repeat: "semaine", until: "2099-04-01" })])).json();
+    expect(t.reminders).toHaveLength(2);
+    expect(t.reminders.every((r: { anchor: string }) => r.anchor === "date")).toBe(true);
+    const due = (await call(app, a, "GET", "/api/reminders/due")).json();
+    expect(due.map((d: { title: string }) => d.title)).toEqual(["Contrat"]); // « maintenant » sonne tout de suite
+    // Réenregistrer la tâche ne refait pas sonner un rappel déjà vu.
+    await call(app, a, "POST", `/api/reminders/${due[0].id}/dismiss`);
+    const again = (await call(app, a, "PATCH", `/api/tasks/${t.id}`, { reminders: (await call(app, a, "GET", "/api/tasks")).json()[0].reminders.map(({ anchor, offsetMinutes, at, repeat, until, urgency }: Record<string, unknown>) => ({ anchor, offsetMinutes, at, repeat, until, urgency })) })).json();
+    expect(again.reminders).toHaveLength(2);
+    expect((await call(app, a, "GET", "/api/reminders/due")).json()).toEqual([]);
+  });
+
+  it("répété : « Vu » passe à l'occurrence suivante, puis s'arrête à la date de fin", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const t = (await call(app, a, "POST", "/api/tasks", { title: "Relance", reminders: [R({ anchor: "date", at: "2099-03-02T08:30", repeat: "semaine", until: "2099-03-10" })] })).json();
+    const id = t.reminders[0].id;
+    // Simule l'échéance de l'occurrence (fire_at passé), comme si le 02/03 était arrivé.
+    db.prepare("UPDATE reminders SET at_local='2020-03-02T08:30', fire_at='2020-03-02T07:30:00.000Z', repeat_until='2020-03-20' WHERE id=?").run(id);
+    expect((await call(app, a, "POST", `/api/reminders/${id}/dismiss`)).statusCode).toBe(204);
+    // Toutes les occurrences jusqu'au 20/03/2020 sont passées : le rappel est terminé.
+    expect((db.prepare("SELECT dismissed_at FROM reminders WHERE id=?").get(id) as { dismissed_at: string | null }).dismissed_at).not.toBeNull();
+    db.prepare("UPDATE reminders SET at_local='2020-03-02T08:30', fire_at='2020-03-02T07:30:00.000Z', repeat_until='2099-12-31', dismissed_at=NULL WHERE id=?").run(id);
+    await call(app, a, "POST", `/api/reminders/${id}/dismiss`);
+    const row = db.prepare("SELECT at_local, fire_at, dismissed_at FROM reminders WHERE id=?").get(id) as { at_local: string; fire_at: string; dismissed_at: string | null };
+    expect(row.dismissed_at).toBeNull();
+    expect(Date.parse(row.fire_at)).toBeGreaterThan(Date.now());
+    expect(row.at_local.slice(11)).toBe("08:30"); // même heure, semaine suivante
+  });
+
+  it("tâche passée : proposée à son auteur seulement, « Plus tard » mémorisé, reposée si replanifiée", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const b = await createUser(app, db, "bob");
+    const t = (await call(app, a, "POST", "/api/tasks", { title: "Réunion", date: "2026-01-05", startTime: "09:00", endTime: "10:00" })).json();
+    // Créneau terminé il y a moins de 7 jours (on rapproche les instants en base).
+    const ago = (h: number) => new Date(Date.now() - h * 36e5).toISOString();
+    db.prepare("UPDATE tasks SET start_at=?, end_at=? WHERE id=?").run(ago(3), ago(2), t.id);
+    expect((await call(app, a, "GET", "/api/tasks/review")).json().map((x: { title: string }) => x.title)).toEqual(["Réunion"]);
+    expect((await call(app, b, "GET", "/api/tasks/review")).json()).toEqual([]);
+    expect((await call(app, b, "POST", `/api/tasks/${t.id}/review/later`)).statusCode).toBe(404);
+    expect((await call(app, a, "POST", `/api/tasks/${t.id}/review/later`)).statusCode).toBe(204);
+    expect((await call(app, a, "GET", "/api/tasks/review")).json()).toEqual([]);
+    await call(app, a, "PATCH", `/api/tasks/${t.id}`, { date: "2026-01-06" });
+    db.prepare("UPDATE tasks SET start_at=?, end_at=? WHERE id=?").run(ago(3), ago(2), t.id);
+    expect((await call(app, a, "GET", "/api/tasks/review")).json()).toHaveLength(1);
+    await call(app, a, "PATCH", `/api/tasks/${t.id}`, { status: "fait" });
+    expect((await call(app, a, "GET", "/api/tasks/review")).json()).toEqual([]);
+  });
+});

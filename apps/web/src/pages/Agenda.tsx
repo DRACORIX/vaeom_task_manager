@@ -205,7 +205,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
         <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }}
           aria-label={`${dl ? "Échéance : " : ""}${t.title}`}
           style={dl ? undefined : taskSurface(t.labels)}
-          className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
+          className={`legible flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
             ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
             ${t.important && !dl ? "important" : ""} ${off ? "line-through opacity-55" : ""}`}>
           {dl && <Flag aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
@@ -462,7 +462,7 @@ function Timed({ t, c, top, minutes: dur, lane, lanes: k }: { t: Task; c: Ctx; t
     <>
       <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}`}
         style={{ top, height: h, left: `calc(${(lane / k) * 100}% + 2px)`, width: `calc(${100 / k}% - 4px)`, ...taskSurface(t.labels) }}
-        className={`absolute z-[3] overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
+        className={`legible absolute z-[3] overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
         {h < 40 ? (
           <span className="block truncate"><span className="tabular-nums opacity-80">{t.startTime}</span> {t.title}</span>

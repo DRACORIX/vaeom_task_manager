@@ -1,5 +1,5 @@
 import type { DueReminder, Me, MyTeam, Task } from "@vaeom/shared";
-import { formatDuration } from "@vaeom/shared";
+import { formatDuration, reminderText } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Bell, BellRing, CalendarClock, CalendarOff, Check, Circle, Clock, Flag, Flame, History, Hourglass, Plus, SquareArrowOutUpRight, Users } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
@@ -299,7 +299,7 @@ function TodayReminders({ list, tz }: { list: DueReminder[]; tz: string }) {
               <span aria-hidden className={`size-2 shrink-0 rounded-full ${URGENCY[r.urgency].dot}`} />
               <span className={`text-sm ${URGENCY[r.urgency].text}`}>{URGENCY[r.urgency].label}</span>
               <span className="min-w-0 flex-1 truncate font-medium">{r.title}</span>
-              <span className="meta flex items-center gap-1"><Clock aria-hidden className="size-3.5" strokeWidth={1.5} />{past ? `depuis ${at}` : `à ${at}`} · avant {r.anchor === "echeance" ? "l'échéance" : "le début"}</span>
+              <span className="meta flex items-center gap-1"><Clock aria-hidden className="size-3.5" strokeWidth={1.5} />{past ? `depuis ${at}` : `à ${at}`} · {reminderText(r)}</span>
               <span className="flex gap-1">
                 <Link to={`/agenda?tache=${r.taskId}`} className="btn-ghost h-7 px-2 text-sm"><SquareArrowOutUpRight aria-hidden />Ouvrir</Link>
                 <button className="btn-ghost h-7 px-2 text-sm" disabled={snooze.isPending} onClick={() => snooze.mutate(r.id)} title="Revient dans 1 heure"><Clock aria-hidden />1 h</button>
@@ -331,7 +331,7 @@ function StripItem({ t, hv }: { t: Task; hv: Hv }) {
   return (
     <>
       <button {...hover.bind} onClick={() => hv.onOpen(t)} style={t.cancelled ? undefined : cardGradient(t.labels)}
-        className={`block w-full truncate rounded border hairline bg-field px-1.5 py-0.5 text-left text-xs ${off ? "text-ink-3 line-through" : "text-ink"} ${t.cancelled ? "opacity-60" : ""}`}>
+        className={`legible block w-full truncate rounded border hairline bg-field px-1.5 py-0.5 text-left text-xs ${off ? "text-ink-3 line-through" : "text-ink"} ${t.cancelled ? "opacity-60" : ""}`}>
         {t.cancelled && <Ban aria-label="Annulée" className="mr-1 inline size-3" strokeWidth={1.75} />}
         {t.startTime && <span className="tabular-nums text-ink-2">{t.startTime} </span>}{t.title}
       </button>
@@ -476,7 +476,7 @@ function TodayItem({ t, when, hv, onToggle, past = false }: { t: Task; when: str
       </button>
       {t.labels.slice(0, 2).map((l) => <LabelBadge key={l.id} label={l} />)}
       {t.important && <Flame aria-label="Importante" className="size-4 shrink-0 text-danger" strokeWidth={1.5} />}
-      <button {...hover.bind} className="min-w-0 flex-1 text-left" onClick={() => hv.onOpen(t)}>
+      <button {...hover.bind} className="legible min-w-0 flex-1 text-left" onClick={() => hv.onOpen(t)}>
         <span className="block text-xs text-ink-2 tabular-nums">{when}{t.cancelled && " · annulée"}</span>
         <span className={`block truncate ${t.status === "fait" || t.cancelled ? "text-ink-3 line-through" : ""}`}>{t.title}</span>
       </button>

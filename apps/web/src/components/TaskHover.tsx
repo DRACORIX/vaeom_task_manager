@@ -65,7 +65,12 @@ export function useTaskHover({ task, team, meId, onOpen }: { task: Task; team?: 
   };
 }
 
-function Detail({ task: t, team, meId, onOpen, onDone }: { task: Task; team?: string; meId: number; onOpen: () => void; onDone: () => void }) {
+/** Détail d'une tâche et actions rapides (Faite, Déplacer, Annuler, Ouvrir) ; `extra` ajoute un bouton (ex. « Plus tard »). */
+export function TaskDetail(props: { task: Task; team?: string; meId: number; onOpen: () => void; onDone: () => void; extra?: ReactNode }) {
+  return <Detail {...props} />;
+}
+
+function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; team?: string; meId: number; onOpen: () => void; onDone: () => void; extra?: ReactNode }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [moving, setMoving] = useState(false);
@@ -143,6 +148,7 @@ function Detail({ task: t, team, meId, onOpen, onDone }: { task: Task; team?: st
           onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, "Tâche rétablie") : setCancelAsk(true))}>
           {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler la tâche</>}
         </button>
+        {extra}
         <button className="btn-ghost ml-auto h-8 px-2 text-sm" onClick={onOpen}><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
       </div>
     </div>

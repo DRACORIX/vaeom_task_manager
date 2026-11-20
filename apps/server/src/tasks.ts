@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, CivilDate, type Reminder, type ReminderInput, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, CivilDate, type Reminder, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -49,7 +49,8 @@ function columns(t: Timing, tz: string) {
 }
 
 /** Instant de déclenchement d'un rappel, ou null si son ancre (début, échéance) n'existe pas. */
-function fireAt(c: ReturnType<typeof columns>, r: Pick<ReminderInput, "anchor" | "offsetMinutes">, tz: string): string | null {
+function fireAt(c: ReturnType<typeof columns>, r: Pick<ReminderData, "anchor" | "offsetMinutes" | "at">, tz: string): string | null {
+  if (r.anchor === "date" && r.at) return toInstant(r.at.slice(0, 10), r.at.slice(11), tz);
   const base =
     r.anchor === "debut"
       ? (c.start_at ?? (c.due_date ? toInstant(c.due_date, MORNING, tz) : null))
@@ -57,7 +58,19 @@ function fireAt(c: ReturnType<typeof columns>, r: Pick<ReminderInput, "anchor" |
   return base ? new Date(Date.parse(base) - r.offsetMinutes * 60e3).toISOString() : null;
 }
 
-function checkReminders(c: ReturnType<typeof columns>, list: ReminderInput[]) {
+/** « Maintenant » devient une date précise (heure murale de l'instance, à la minute) ; le reste est revérifié. */
+function normalize(list: ReminderData[], tz: string): ReminderData[] {
+  const nowLocal = toLocal(new Date().toISOString(), tz);
+  return list.map((r) => {
+    const x = r.anchor === "maintenant" ? { ...r, anchor: "date" as const, at: `${nowLocal.date}T${nowLocal.time}`, offsetMinutes: 0 } : r;
+    if (x.anchor === "date") x.offsetMinutes = 0;
+    else x.at = null;
+    if (x.repeat && x.until && x.at && x.until < x.at.slice(0, 10)) throw new HttpError(400, "La fin de la répétition doit suivre le premier rappel");
+    return x;
+  });
+}
+
+function checkReminders(c: ReturnType<typeof columns>, list: ReminderData[]) {
   for (const r of list) {
     if (r.anchor === "debut" && !c.due_date) throw new HttpError(400, "Rappel avant le début : donnez d'abord une date à la tâche");
     if (r.anchor === "echeance" && !c.deadline_date) throw new HttpError(400, "Rappel avant l'échéance : indiquez d'abord une échéance");
@@ -87,20 +100,30 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     db.prepare("DELETE FROM task_labels WHERE task_id=? AND label_id IN (SELECT id FROM labels WHERE owner_id=?)").run(taskId, userId);
     for (const id of new Set(ids)) db.prepare("INSERT INTO task_labels(task_id,label_id) VALUES(?,?)").run(taskId, id);
   };
-  const setReminders = (taskId: number, userId: number, list: ReminderInput[], c: ReturnType<typeof columns>, tz: string) => {
+  const setReminders = (taskId: number, userId: number, list: ReminderData[], c: ReturnType<typeof columns>, tz: string) => {
+    // Un rappel inchangé garde son état « vu » : réenregistrer la tâche ne refait pas sonner les rappels déjà traités.
+    const old = db.prepare("SELECT anchor, offset_minutes, at_local, repeat_every, repeat_until, urgency, fire_at, dismissed_at FROM reminders WHERE task_id=? AND user_id=?").all(taskId, userId) as {
+      anchor: string; offset_minutes: number; at_local: string | null; repeat_every: string | null; repeat_until: string | null; urgency: string; fire_at: string | null; dismissed_at: string | null;
+    }[];
     db.prepare("DELETE FROM reminders WHERE task_id=? AND user_id=?").run(taskId, userId);
     for (const r of list) {
-      db.prepare("INSERT INTO reminders(task_id,user_id,anchor,offset_minutes,urgency,fire_at,created_at) VALUES(?,?,?,?,?,?,?)").run(
-        taskId, userId, r.anchor, r.offsetMinutes, r.urgency, fireAt(c, r, tz), now(),
+      const when = r.anchor === "maintenant" ? new Date().toISOString() : fireAt(c, r, tz);
+      const i = old.findIndex((o) => o.anchor === r.anchor && o.offset_minutes === r.offsetMinutes && o.at_local === r.at && o.repeat_every === r.repeat && o.repeat_until === r.until && o.urgency === r.urgency && o.fire_at === when);
+      const kept = i >= 0 ? old.splice(i, 1)[0]!.dismissed_at : null;
+      db.prepare("INSERT INTO reminders(task_id,user_id,anchor,offset_minutes,at_local,repeat_every,repeat_until,urgency,fire_at,dismissed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(
+        taskId, userId, r.anchor === "maintenant" ? "date" : r.anchor, r.offsetMinutes, r.at, r.repeat, r.until, r.urgency, when, kept, now(),
       );
     }
   };
   /** Après un changement de dates, tous les rappels de la tâche (de chacun) sont recalculés. */
   const recompute = (taskId: number, c: ReturnType<typeof columns>, tz: string) => {
-    const rows = db.prepare("SELECT id, anchor, offset_minutes FROM reminders WHERE task_id=?").all(taskId) as { id: number; anchor: "debut" | "echeance"; offset_minutes: number }[];
+    // Les rappels à date précise ne dépendent pas des dates de la tâche : inchangés.
+    const rows = db.prepare("SELECT id, anchor, offset_minutes FROM reminders WHERE task_id=? AND anchor <> 'date'").all(taskId) as { id: number; anchor: "debut" | "echeance"; offset_minutes: number }[];
     for (const r of rows) {
-      db.prepare("UPDATE reminders SET fire_at=?, dismissed_at=NULL WHERE id=?").run(fireAt(c, { anchor: r.anchor, offsetMinutes: r.offset_minutes }, tz), r.id);
+      db.prepare("UPDATE reminders SET fire_at=?, dismissed_at=NULL WHERE id=?").run(fireAt(c, { anchor: r.anchor, offsetMinutes: r.offset_minutes, at: null }, tz), r.id);
     }
+    // Replanifiée : la question « tâche passée » pourra être reposée.
+    db.prepare("DELETE FROM task_reviews WHERE task_id=?").run(taskId);
   };
 
   function present(rows: Row[], uid: number, tz: string): Task[] {
@@ -111,8 +134,11 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       .prepare(`SELECT tl.task_id, ${LABEL_COLS} FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id IN (${marks}) ORDER BY l.name`)
       .all(...ids) as (Parameters<typeof toLabel>[0] & { task_id: number })[];
     const rems = db
-      .prepare(`SELECT id, task_id, anchor, offset_minutes, urgency, fire_at, dismissed_at FROM reminders WHERE user_id=? AND task_id IN (${marks}) ORDER BY offset_minutes DESC`)
-      .all(uid, ...ids) as { id: number; task_id: number; anchor: "debut" | "echeance"; offset_minutes: number; urgency: Reminder["urgency"]; fire_at: string | null; dismissed_at: string | null }[];
+      .prepare(`SELECT id, task_id, anchor, offset_minutes, at_local, repeat_every, repeat_until, urgency, fire_at, dismissed_at FROM reminders WHERE user_id=? AND task_id IN (${marks}) ORDER BY anchor = 'date', at_local, offset_minutes DESC`)
+      .all(uid, ...ids) as {
+        id: number; task_id: number; anchor: Reminder["anchor"]; offset_minutes: number; at_local: string | null; repeat_every: Reminder["repeat"]; repeat_until: string | null;
+        urgency: Reminder["urgency"]; fire_at: string | null; dismissed_at: string | null;
+      }[];
     return rows.map((r) => {
       const p = permsOf(r, uid);
       const start = r.start_at ? toLocal(r.start_at, tz) : null;
@@ -123,7 +149,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         deadlineDate: dl?.date ?? r.deadline_date, deadlineTime: dl?.time ?? null, estimateMinutes: r.estimate_minutes,
         teamId: r.team_id, ownerId: r.owner_id, ownerName: displayName(r),
         labels: labels.filter((l) => l.task_id === r.id).map(toLabel),
-        reminders: rems.filter((x) => x.task_id === r.id).map((x) => ({ id: x.id, anchor: x.anchor, offsetMinutes: x.offset_minutes, urgency: x.urgency, fireAt: x.fire_at, dismissed: !!x.dismissed_at })),
+        reminders: rems.filter((x) => x.task_id === r.id).map((x) => ({
+          id: x.id, anchor: x.anchor, offsetMinutes: x.offset_minutes, at: x.at_local, repeat: x.repeat_every, until: x.repeat_until,
+          urgency: x.urgency, fireAt: x.fire_at, dismissed: !!x.dismissed_at,
+        })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
         cancelled: !!r.cancelled_at, doneAt: r.done_at, createdAt: r.created_at, updatedAt: r.updated_at,
       };
@@ -155,7 +184,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     ownLabels(uid, b.labelIds);
     const tz = timezone(db);
     const c = columns(b, tz);
-    checkReminders(c, b.reminders);
+    const reminders = normalize(b.reminders, tz);
+    checkReminders(c, reminders);
     const ts = now();
     const id = tx(db, () => {
       const id = Number(
@@ -165,7 +195,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, b.status === "fait" ? ts : null, b.cancelled ? ts : null, ts, ts).lastInsertRowid,
       );
       setLabels(id, uid, b.labelIds);
-      setReminders(id, uid, b.reminders, c, tz);
+      setReminders(id, uid, reminders, c, tz);
       return id;
     });
     return reply.code(201).send(present([load(id, uid)!], uid, tz)[0]);
@@ -202,7 +232,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (problem) throw new HttpError(400, problem);
     if (p.labelIds) ownLabels(uid, p.labelIds);
     const c = columns(next, tz);
-    if (p.reminders) checkReminders(c, p.reminders);
+    const reminders = p.reminders ? normalize(p.reminders, tz) : null;
+    if (reminders) checkReminders(c, reminders);
     const status = p.status ?? r.status;
     const ts = now();
     tx(db, () => {
@@ -219,9 +250,29 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       );
       if (p.labelIds) setLabels(id, uid, p.labelIds);
       if (timingChanged) recompute(id, c, tz);
-      if (p.reminders) setReminders(id, uid, p.reminders, c, tz);
+      if (reminders) setReminders(id, uid, reminders, c, tz);
     });
     return present([load(id, uid)!], uid, tz)[0];
+  });
+
+  // Tâches passées à traiter : mes tâches à créneau terminé depuis moins de 7 jours, ni faites ni annulées,
+  // pour lesquelles je n'ai pas répondu « Plus tard ». Le serveur décide ; l'interface ne fait que poser la question.
+  app.get("/api/tasks/review", async (req) => {
+    const uid = req.user!.id;
+    const t = Date.now();
+    const rows = db.prepare(`${SELECT} AND t.owner_id = ?1 AND t.status <> 'fait' AND t.cancelled_at IS NULL
+      AND coalesce(t.end_at, t.start_at) IS NOT NULL AND coalesce(t.end_at, t.start_at) <= ? AND coalesce(t.end_at, t.start_at) > ?
+      AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id AND v.user_id = ?1)
+      ORDER BY coalesce(t.end_at, t.start_at) LIMIT 20`).all(uid, new Date(t).toISOString(), new Date(t - 7 * 864e5).toISOString()) as Row[];
+    return present(rows, uid, timezone(db));
+  });
+
+  app.post("/api/tasks/:id/review/later", async (req, reply) => {
+    const id = IdParam(req.params);
+    const uid = req.user!.id;
+    if (!load(id, uid)) throw new HttpError(404, "Introuvable");
+    db.prepare("INSERT INTO task_reviews(task_id,user_id,dismissed_at) VALUES(?,?,?) ON CONFLICT(task_id,user_id) DO UPDATE SET dismissed_at=excluded.dismissed_at").run(id, uid, now());
+    return noContent(reply);
   });
 
   app.delete("/api/tasks/:id", async (req, reply) => {

@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { api } from "../api";
 import { Brand } from "./Halftone";
+import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
 
 const link = ({ isActive }: { isActive: boolean }) =>
@@ -111,6 +112,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <p className="meta px-3">Version {version.data?.version ?? "…"}</p>
         </div>
       </aside>
+      <PastTaskPrompt meId={me.id} />
       <main key={pathname.split("/")[1]} className="enter relative z-10 mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
     </div>
   );

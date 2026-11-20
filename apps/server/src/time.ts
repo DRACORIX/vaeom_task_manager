@@ -14,3 +14,10 @@ export function toLocal(instant: string, tz: string): { date: string; time: stri
 }
 
 export const todayIn = (tz: string) => Temporal.Now.plainDateISO(tz).toString();
+
+/** Occurrence suivante d'un rappel répété (date + heure murale), en jours, semaines ou mois civils. */
+export function nextOccurrence(at: string, every: "jour" | "semaine" | "mois"): string {
+  const d = Temporal.PlainDateTime.from(at);
+  const n = every === "jour" ? d.add({ days: 1 }) : every === "semaine" ? d.add({ weeks: 1 }) : d.add({ months: 1 });
+  return n.toString().slice(0, 16);
+}

@@ -67,7 +67,12 @@ export function LabelBadge({ label, size = "sm" }: { label: LabelLook; size?: "s
 }
 
 /** Bloc de tâche dans l'agenda : l'apparence de la 1re étiquette, sinon rien. */
-export const taskSurface = (labels: Label[]): CSSProperties => (labels[0] ? labelStyle(labels[0]) : {});
+/** Surface d'une tâche dans l'agenda ; --glow = halo du texte (clair sous un texte sombre, sombre sous un texte blanc). */
+export const taskSurface = (labels: Label[]): CSSProperties => {
+  if (!labels[0]) return {};
+  const st = labelStyle(labels[0]);
+  return { ...st, "--glow": String(st.color).toUpperCase() === "#FFFFFF" ? "rgb(31 26 21 / 0.55)" : "rgb(255 252 245 / 0.95)" } as CSSProperties;
+};
 /** Carte de tâche (liste, tableau de bord) : léger dégradé sur toute la carte dans la couleur de la 1re étiquette. */
 export const cardGradient = (labels: Label[]): CSSProperties =>
   labels[0] ? { backgroundImage: `linear-gradient(125deg, ${rgba(mainColor(labels[0]), 0.2)} 0%, ${rgba(mainColor(labels[0]), 0.06)} 45%, transparent 85%)` } : {};

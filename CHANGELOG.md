@@ -2,6 +2,20 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.5.0f — 2026-11-20
+**Rappels v2**
+- Rappel **maintenant**, à une **date précise**, ou avant le début ou l'échéance ; jusqu'à 10 rappels par tâche.
+- **Répétition** chaque jour, semaine ou mois jusqu'à une date (un an au plus) : « Vu » passe à l'occurrence suivante. Plusieurs jours précis = plusieurs rappels.
+- Réenregistrer une tâche ne refait plus sonner les rappels déjà vus (correctif).
+- Migration 8 : table des rappels recréée (ancre « date », heure murale, répétition), données conservées.
+
+**Tâches passées**
+- Une carte demande quoi faire d'une tâche dont le créneau est passé : Faite, Déplacer, Annuler (garder ou supprimer), Plus tard. Liste calculée par le serveur (`GET /api/tasks/review`), « Plus tard » mémorisé et levé si la tâche est replanifiée.
+
+**Lisibilité**
+- Texte des tâches sur trame (hachures, motifs) détaché par un léger halo de la couleur du fond (agenda, tableau de bord, liste).
+- Liste des tâches : poignée de glisser-déposer en haut à droite, plus grande.
+
 ## v0.4.0f — 2026-11-20
 **Tableau de bord**
 - Bandeau **Rappels du jour** en haut : rappels échus ou qui sonnent aujourd'hui (calculés par le serveur), avec Ouvrir, 1 h, Vu.

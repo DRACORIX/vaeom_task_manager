@@ -1,5 +1,5 @@
 import type { MyTeam, ReminderInput, Task } from "@vaeom/shared";
-import { REMINDER_PRESETS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
+import { REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Check, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -8,6 +8,9 @@ import { api } from "../api";
 import { ErrorText, Field } from "./Form";
 import { LabelBadge } from "./LabelBadge";
 import { URGENCY } from "./Reminders";
+
+/** Proposition par défaut d'un rappel à date précise : demain (ou le jour de la tâche) à 9 h. Simple suggestion, modifiable. */
+const defaultAt = (date: string | null) => `${date ?? new Date(Date.now() + 864e5).toISOString().slice(0, 10)}T09:00`;
 
 export type Draft = { date: string | null; startTime?: string | null; endTime?: string | null; teamId?: number | null };
 
@@ -40,7 +43,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     estimate: task?.estimateMinutes ?? null as number | null,
     teamId: task?.teamId ?? draft?.teamId ?? null,
     labelIds: task?.labels.map((l) => l.id) ?? [] as number[],
-    reminders: (task?.reminders.map(({ anchor, offsetMinutes, urgency }) => ({ anchor, offsetMinutes, urgency })) ?? []) as ReminderInput[],
+    reminders: (task?.reminders.map(({ anchor, offsetMinutes, at, repeat, until, urgency }) => ({ anchor, offsetMinutes, at, repeat, until, urgency })) ?? []) as ReminderInput[],
     done: task?.status === "fait",
   }));
   // Saisie modifiée et non enregistrée : on demande avant de fermer, de changer de page ou de quitter l'onglet.
@@ -59,7 +62,10 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const timing = { date: f.date || null, startTime: f.date && f.startTime ? f.startTime : null, endTime: f.date && f.endTime ? f.endTime : null, deadlineDate: f.deadlineDate || null, deadlineTime: f.deadlineDate && f.deadlineTime ? f.deadlineTime : null };
   const problem = timingProblem(timing)
     ?? (f.reminders.some((r) => r.anchor === "debut") && !f.date ? "Rappel avant le début : donnez d'abord une date" : null)
-    ?? (f.reminders.some((r) => r.anchor === "echeance") && !f.deadlineDate ? "Rappel avant l'échéance : indiquez d'abord une échéance" : null);
+    ?? (f.reminders.some((r) => r.anchor === "echeance") && !f.deadlineDate ? "Rappel avant l'échéance : indiquez d'abord une échéance" : null)
+    ?? (f.reminders.some((r) => r.anchor === "date" && !r.at) ? "Rappel à une date précise : indiquez la date et l'heure" : null)
+    ?? (f.reminders.some((r) => r.repeat && !r.until) ? "Rappel répété : indiquez jusqu'à quand" : null)
+    ?? (f.reminders.some((r) => r.repeat && r.until && (r.at ?? "") > `${r.until}T23:59`) ? "Rappel répété : la fin doit suivre le premier rappel" : null);
 
   const save = useMutation({
     mutationFn: () => {
@@ -159,30 +165,63 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
 
         <Group title="Rappels" hint="visibles de vous seul">
           {f.reminders.map((r, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-2">
-              <Bell aria-hidden className="size-4 text-ink-3" strokeWidth={1.5} />
-              <select aria-label="Délai" className="input h-9 w-auto" value={r.offsetMinutes} onChange={(e) => editReminder(i, { offsetMinutes: Number(e.target.value) })}>
-                {REMINDER_PRESETS.map((p) => <option key={p.minutes} value={p.minutes}>{p.label}</option>)}
-                {!REMINDER_PRESETS.some((p) => p.minutes === r.offsetMinutes) && <option value={r.offsetMinutes}>{formatDuration(r.offsetMinutes)} avant</option>}
-              </select>
-              <select aria-label="Par rapport à" className="input h-9 w-auto" value={r.anchor} onChange={(e) => editReminder(i, { anchor: e.target.value as ReminderInput["anchor"] })}>
-                <option value="debut">le début</option>
-                <option value="echeance">l'échéance</option>
-              </select>
-              <select aria-label="Urgence" className={`input h-9 w-auto ${URGENCY[r.urgency].text}`} value={r.urgency} onChange={(e) => editReminder(i, { urgency: e.target.value as ReminderInput["urgency"] })}>
-                <option value="info">Pour info</option>
-                <option value="normal">Normal</option>
-                <option value="urgent">Urgent</option>
-              </select>
-              <button type="button" className="btn-icon hover:text-danger" aria-label="Retirer ce rappel" onClick={() => set({ reminders: f.reminders.filter((_, j) => j !== i) })}><Trash2 aria-hidden /></button>
+            <div key={i} className="space-y-2 rounded-lg border hairline bg-field/60 p-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Bell aria-hidden className="size-4 text-ink-3" strokeWidth={1.5} />
+                <select aria-label="Quand" className="input h-9 w-auto" value={r.anchor}
+                  onChange={(e) => {
+                    const anchor = e.target.value as ReminderInput["anchor"];
+                    editReminder(i, { anchor, ...(anchor === "date" ? { at: r.at ?? defaultAt(f.date) } : {}), ...(anchor === "debut" || anchor === "echeance" ? { repeat: null, until: null } : {}) });
+                  }}>
+                  <option value="maintenant">Maintenant</option>
+                  <option value="date">À une date précise</option>
+                  <option value="debut">Avant le début</option>
+                  <option value="echeance">Avant l'échéance</option>
+                </select>
+                {(r.anchor === "debut" || r.anchor === "echeance") && (
+                  <select aria-label="Délai" className="input h-9 w-auto" value={r.offsetMinutes ?? 0} onChange={(e) => editReminder(i, { offsetMinutes: Number(e.target.value) })}>
+                    {REMINDER_PRESETS.map((p) => <option key={p.minutes} value={p.minutes}>{p.label}</option>)}
+                    {!REMINDER_PRESETS.some((p) => p.minutes === r.offsetMinutes) && <option value={r.offsetMinutes}>{formatDuration(r.offsetMinutes ?? 0)} avant</option>}
+                  </select>
+                )}
+                {r.anchor === "date" && (
+                  <input type="datetime-local" aria-label="Date et heure du rappel" className="input h-9 w-auto" step={300} value={r.at ?? ""} onChange={(e) => editReminder(i, { at: e.target.value.slice(0, 16) || null })} />
+                )}
+                <select aria-label="Urgence" className={`input h-9 w-auto ${URGENCY[r.urgency].text}`} value={r.urgency} onChange={(e) => editReminder(i, { urgency: e.target.value as ReminderInput["urgency"] })}>
+                  <option value="info">Pour info</option>
+                  <option value="normal">Normal</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+                <button type="button" className="btn-icon ml-auto hover:text-danger" aria-label="Retirer ce rappel" onClick={() => set({ reminders: f.reminders.filter((_, j) => j !== i) })}><Trash2 aria-hidden /></button>
+              </div>
+              {(r.anchor === "date" || r.anchor === "maintenant") && (
+                <div className="flex flex-wrap items-center gap-2 pl-6 text-sm text-ink-2">
+                  <select aria-label="Répétition" className="input h-8 w-auto py-0 text-sm" value={r.repeat ?? ""}
+                    onChange={(e) => editReminder(i, { repeat: (e.target.value || null) as ReminderInput["repeat"], until: e.target.value ? (r.until ?? f.deadlineDate ?? null) : null })}>
+                    <option value="">Une seule fois</option>
+                    {REPEATS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                  </select>
+                  {r.repeat && (
+                    <label className="flex items-center gap-1.5">jusqu'au
+                      <input type="date" className="input h-8 w-auto py-0 text-sm" value={r.until ?? ""} onChange={(e) => editReminder(i, { until: e.target.value || null })} />
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
           ))}
-          {f.reminders.length < 5 && (
-            <button type="button" className="btn-ghost h-8 px-2 text-sm"
-              onClick={() => set({ reminders: [...f.reminders, { anchor: f.deadlineDate ? "echeance" : "debut", offsetMinutes: f.deadlineDate ? 10080 : 60, urgency: "normal" }] })}>
-              <Plus aria-hidden />Ajouter un rappel
-            </button>
+          {f.reminders.length < 10 && (
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className="btn-ghost h-8 px-2 text-sm"
+                onClick={() => set({ reminders: [...f.reminders, f.date || f.deadlineDate ? { anchor: f.deadlineDate ? "echeance" : "debut", offsetMinutes: f.deadlineDate ? 10080 : 60, urgency: "normal" } : { anchor: "date", at: defaultAt(null), urgency: "normal" }] })}>
+                <Plus aria-hidden />Ajouter un rappel
+              </button>
+              <button type="button" className="btn-ghost h-8 px-2 text-sm" onClick={() => set({ reminders: [...f.reminders, { anchor: "maintenant", urgency: "normal" }] })}>
+                <Bell aria-hidden />Me le rappeler maintenant
+              </button>
+            </div>
           )}
+          <p className="text-sm text-ink-3">Plusieurs dates précises (ce jour-là et ce jour-là) : un rappel par date, 10 au plus. Un rappel répété revient à chaque « Vu » jusqu'à sa date de fin.</p>
           <p className="text-sm text-ink-3">Sans heure, le rappel se cale sur 9 h le jour concerné. Il apparaît dans la cloche en haut du menu.</p>
         </Group>
 
