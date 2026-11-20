@@ -8,7 +8,10 @@ export function prefsOf(db: Db, userId: number): Preferences {
   const row = db.prepare("SELECT data FROM user_prefs WHERE user_id=?").get(userId) as { data: string } | undefined;
   if (!row) return DEFAULT_PREFS;
   try {
-    const r = Preferences.safeParse({ ...DEFAULT_PREFS, ...JSON.parse(row.data) });
+    const stored = JSON.parse(row.data) as Record<string, unknown>;
+    // v0.3.0 : « veille » est devenu jour + colonne 2.
+    if (stored.weekStart === "veille") Object.assign(stored, { weekStart: "jour", todayIndex: 1 });
+    const r = Preferences.safeParse({ ...DEFAULT_PREFS, ...stored });
     return r.success ? r.data : DEFAULT_PREFS;
   } catch {
     return DEFAULT_PREFS;

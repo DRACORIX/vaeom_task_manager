@@ -29,7 +29,12 @@ describe("préférences", () => {
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { dayEnd: "06:00" })).statusCode).toBe(400);
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { theme: "noir" })).statusCode).toBe(400);
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { weekStart: "mardi" })).statusCode).toBe(400);
-    expect((await call(app, a, "PATCH", "/api/auth/preferences", { weekStart: "veille" })).json()).toMatchObject({ weekStart: "veille", dayStart: "07:00" });
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { weekStart: "jour", todayIndex: 2 })).json()).toMatchObject({ weekStart: "jour", todayIndex: 2, dayStart: "07:00" });
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { todayIndex: 7 })).statusCode).toBe(400);
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { todayIndex: 1.5 })).statusCode).toBe(400);
+    // Ancienne valeur « veille » (v0.3.0) relue comme jour J en 2e colonne.
+    db.prepare("UPDATE user_prefs SET data=json_set(data,'$.weekStart','veille') WHERE user_id=(SELECT id FROM users WHERE username='admin')").run();
+    expect((await call(app, a, "GET", "/api/auth/preferences")).json()).toMatchObject({ weekStart: "jour", todayIndex: 1, dayStart: "07:00" });
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { savedColors: Array(25).fill("#000000") })).statusCode).toBe(400);
     expect((await call(app, b, "GET", "/api/auth/preferences")).json().weekends).toBe(true);
   });

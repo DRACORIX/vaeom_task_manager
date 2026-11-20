@@ -109,6 +109,9 @@ describe("rappels", () => {
     const urg = await mk("Urgent", "urgent");
     const due = (await call(app, a, "GET", "/api/reminders/due")).json();
     expect(due.map((d: { title: string }) => d.title)).toEqual(["Urgent", "Info"]);
+    // Bandeau du jour : échus non traités + ceux du jour ; jamais un rappel lointain.
+    await call(app, a, "POST", "/api/tasks", { title: "Lointain", date: "2099-01-01", reminders: [{ anchor: "debut", offsetMinutes: 0, urgency: "urgent" }] });
+    expect((await call(app, a, "GET", "/api/reminders/today")).json().map((d: { title: string }) => d.title)).toEqual(["Urgent", "Info"]);
     expect((await call(app, a, "POST", `/api/reminders/${urg.reminders[0].id}/dismiss`)).statusCode).toBe(204);
     expect((await call(app, a, "POST", `/api/reminders/${info.reminders[0].id}/snooze`, { minutes: 60 })).statusCode).toBe(204);
     expect((await call(app, a, "GET", "/api/reminders/due")).json()).toEqual([]);

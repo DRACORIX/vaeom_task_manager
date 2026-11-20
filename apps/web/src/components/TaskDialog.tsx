@@ -1,9 +1,9 @@
 import type { MyTeam, ReminderInput, Task } from "@vaeom/shared";
 import { REMINDER_PRESETS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, Check, Flag, Flame, Plus, Save, Trash2, X } from "lucide-react";
+import { Bell, Check, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
 import { ErrorText, Field } from "./Form";
 import { LabelBadge } from "./LabelBadge";
@@ -27,7 +27,8 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const ref = useRef<HTMLDialogElement>(null);
   const qc = useQueryClient();
   const labels = useQuery({ queryKey: ["labels"], queryFn: api.labels });
-  const [f, setF] = useState({
+  const navigate = useNavigate();
+  const [f, setF] = useState(() => ({
     title: task?.title ?? "",
     description: task?.description ?? "",
     important: !!task?.important,
@@ -41,7 +42,11 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     labelIds: task?.labels.map((l) => l.id) ?? [] as number[],
     reminders: (task?.reminders.map(({ anchor, offsetMinutes, urgency }) => ({ anchor, offsetMinutes, urgency })) ?? []) as ReminderInput[],
     done: task?.status === "fait",
-  });
+  }));
+  // Saisie modifiée et non enregistrée : on demande avant de fermer, de changer de page ou de quitter l'onglet.
+  const [start] = useState(() => JSON.stringify(f));
+  const dirty = JSON.stringify(f) !== start;
+  const [leave, setLeave] = useState<(() => void) | null>(null);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -70,6 +75,25 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     onSuccess: done,
   });
   const del = useMutation({ mutationFn: () => api.deleteTask(task!.id), onSuccess: done });
+  const guard = dirty && !save.isPending && !save.isSuccess && !del.isPending && !del.isSuccess;
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => guard && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (!guard) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [guard]);
+  const requestClose = () => (guard ? setLeave(() => onClose) : onClose());
+  const asking = leave !== null || blocker.state === "blocked";
+  const stay = () => {
+    setLeave(null);
+    if (blocker.state === "blocked") blocker.reset();
+  };
+  const quit = () => {
+    if (blocker.state === "blocked") blocker.proceed();
+    else leave?.();
+    setLeave(null);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (f.title.trim() && !problem) save.mutate();
@@ -82,11 +106,13 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const editReminder = (i: number, p: Partial<ReminderInput>) => set({ reminders: f.reminders.map((r, j) => (j === i ? { ...r, ...p } : r)) });
 
   return (
-    <dialog ref={ref} onClose={onClose} className="m-auto max-h-[92vh] w-[min(640px,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25">
+    <dialog ref={ref} onCancel={(e) => { e.preventDefault(); requestClose(); }}
+      // Chrome ignore parfois preventDefault sur Échap (sans interaction récente) : on rouvre et on demande.
+      onClose={() => { if (guard) { ref.current?.showModal(); setLeave(() => onClose); } else onClose(); }} className="m-auto max-h-[92vh] w-[min(640px,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25">
       <form onSubmit={submit} className="space-y-5 p-6" noValidate>
         <div className="flex items-start justify-between gap-4">
           <h2>{task ? (readOnly ? "Tâche" : "Modifier la tâche") : "Nouvelle tâche"}</h2>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
+          <button type="button" className="btn-icon" onClick={requestClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
         </div>
         {task && <p className="-mt-3 text-sm text-ink-2">Par {task.ownerName}</p>}
         <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => set({ title: e.target.value })} />
@@ -126,7 +152,8 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
               );
             })}
             {labels.isSuccess && labels.data.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
-            <Link to="/etiquettes" className="btn-ghost h-8 px-2 text-sm" onClick={onClose}><Plus aria-hidden />Gérer</Link>
+            <Link to="/etiquettes" className="btn-ghost h-8 px-2 text-sm"
+              onClick={(e) => { e.preventDefault(); if (guard) setLeave(() => () => { onClose(); navigate("/etiquettes"); }); else { onClose(); navigate("/etiquettes"); } }}><Plus aria-hidden />Gérer</Link>
           </div>
         </Group>
 
@@ -187,13 +214,25 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
         </div>
         {problem && <ErrorText error={new Error(problem)} />}
         <ErrorText error={save.error ?? del.error} />
+        {asking ? (
+          <div role="alertdialog" aria-label="Quitter sans enregistrer ?" className="pop sticky bottom-0 -mx-6 -mb-6 space-y-3 border-t-2 border-accent bg-accent-soft px-6 py-4">
+            <p className="flex items-center gap-2 font-medium text-ink"><TriangleAlert aria-hidden className="size-5 text-accent" strokeWidth={1.75} />
+              {blocker.state === "blocked" ? "Changer de page ?" : "Quitter sans enregistrer ?"}</p>
+            <p className="text-sm text-ink-2">Vos modifications ne seront pas enregistrées.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-primary" autoFocus onClick={stay}><Check aria-hidden />Continuer la saisie</button>
+              <button type="button" className="btn-ghost text-danger" onClick={quit}><X aria-hidden />Quitter sans enregistrer</button>
+            </div>
+          </div>
+        ) : (
         <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap items-center gap-2 border-t hairline bg-surface px-6 py-4">
           <button className="btn-primary" disabled={save.isPending || !f.title.trim() || !!problem}><Save aria-hidden />{task ? "Enregistrer" : "Ajouter"}</button>
-          <button type="button" className="btn-ghost" onClick={onClose}><X aria-hidden />Annuler</button>
+          <button type="button" className="btn-ghost" onClick={requestClose}><X aria-hidden />Annuler</button>
           {task?.canDelete && (
             <button type="button" className="btn-danger ml-auto" disabled={del.isPending} onClick={() => del.mutate()}><Trash2 aria-hidden />Supprimer</button>
           )}
         </div>
+        )}
       </form>
     </dialog>
   );

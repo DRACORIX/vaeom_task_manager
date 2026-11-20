@@ -76,6 +76,7 @@ export const api = {
   deleteLabel: (id: number) => req<void>("DELETE", `/api/labels/${id}`),
   dueReminders: () => req<DueReminder[]>("GET", "/api/reminders/due"),
   upcomingReminders: (days = 30) => req<DueReminder[]>("GET", `/api/reminders/upcoming?${qs({ days })}`),
+  todayReminders: () => req<DueReminder[]>("GET", "/api/reminders/today"),
   dismissReminder: (id: number) => req<void>("POST", `/api/reminders/${id}/dismiss`),
   snoozeReminder: (id: number, minutes: number) => req<void>("POST", `/api/reminders/${id}/snooze`, { minutes }),
   profile: () => req<Profile>("GET", "/api/auth/profile"),

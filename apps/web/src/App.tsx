@@ -1,22 +1,28 @@
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ComponentType, Suspense, lazy } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { api, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
-import { Account } from "./pages/Account";
-import { Agenda } from "./pages/Agenda";
+import { Skeleton } from "./components/Skeleton";
 import { Dashboard } from "./pages/Dashboard";
-import { Labels } from "./pages/Labels";
-import { Support } from "./pages/Support";
-import { Help } from "./pages/Help";
-import { Settings } from "./pages/Settings";
-import { Teams } from "./pages/Teams";
-import { Audit } from "./pages/Audit";
 import { Login } from "./pages/Login";
-import { Tasks } from "./pages/Tasks";
-import { Register } from "./pages/Register";
-import { Updates } from "./pages/Updates";
-import { Users } from "./pages/Users";
+
+// Pages chargées à la demande : le premier affichage ne télécharge que le tableau de bord (moins de JS à analyser).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType<any>>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
+const Account = page(() => import("./pages/Account"), "Account");
+const Agenda = page(() => import("./pages/Agenda"), "Agenda");
+const Labels = page(() => import("./pages/Labels"), "Labels");
+const Support = page(() => import("./pages/Support"), "Support");
+const Help = page(() => import("./pages/Help"), "Help");
+const Settings = page(() => import("./pages/Settings"), "Settings");
+const Teams = page(() => import("./pages/Teams"), "Teams");
+const Audit = page(() => import("./pages/Audit"), "Audit");
+const Tasks = page(() => import("./pages/Tasks"), "Tasks");
+const Register = page(() => import("./pages/Register"), "Register");
+const Updates = page(() => import("./pages/Updates"), "Updates");
+const Users = page(() => import("./pages/Users"), "Users");
 
 export function App() {
   const qc = useQueryClient();
@@ -34,18 +40,21 @@ export function App() {
     qc.setQueryData(["me"], m);
   };
 
-  if (me.isLoading) return <p className="p-8 text-sm text-ink-3">Chargement…</p>;
+  if (me.isLoading) return <div className="p-8"><Skeleton variant="page" /></div>;
   if (!me.data)
     return (
-      <Routes>
-        <Route path="/inscription" element={<Register onDone={onAuth} />} />
-        <Route path="*" element={<Login onDone={onAuth} />} />
-      </Routes>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="/inscription" element={<Register onDone={onAuth} />} />
+          <Route path="*" element={<Login onDone={onAuth} />} />
+        </Routes>
+      </Suspense>
     );
 
   const admin = me.data.role === "admin";
   return (
     <Layout me={me.data}>
+      <Suspense fallback={<Skeleton variant="page" />}>
       <Routes>
         <Route path="/" element={<Dashboard me={me.data} />} />
         <Route path="/agenda" element={<Agenda me={me.data} />} />
@@ -61,6 +70,7 @@ export function App() {
         {admin && <Route path="/admin/audit" element={<Audit />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </Layout>
   );
 }

@@ -4,7 +4,7 @@ import {
   BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Tags, UserRound, Users, X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { NavLink, useNavigate } from "react-router";
+import { NavLink, useLocation, useNavigate } from "react-router";
 import { api } from "../api";
 import { Brand } from "./Halftone";
 import { Reminders } from "./Reminders";
@@ -28,6 +28,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
   const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const admin = me.role === "admin";
@@ -110,7 +111,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <p className="meta px-3">Version {version.data?.version ?? "…"}</p>
         </div>
       </aside>
-      <main className="enter relative z-10 mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
+      <main key={pathname.split("/")[1]} className="enter relative z-10 mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
     </div>
   );
 }

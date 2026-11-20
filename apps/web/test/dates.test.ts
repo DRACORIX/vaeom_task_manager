@@ -12,9 +12,13 @@ describe("vue semaine", () => {
     expect(weekDays("2026-11-18", "jour", false)).toEqual(["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24"]);
     expect(weekDays("2026-11-18", "jour", true)).toHaveLength(7);
   });
-  it("hier puis aujourd'hui ; un lundi sans week-ends commence au vendredi", () => {
-    expect(weekDays("2026-11-18", "veille", false)[0]).toBe("2026-11-17");
-    expect(weekDays("2026-11-23", "veille", false)).toEqual(["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"]);
+  it("jour J en 2e ou 3e colonne ; un lundi sans week-ends commence au vendredi", () => {
+    expect(weekDays("2026-11-18", "jour", false, 1)[0]).toBe("2026-11-17");
+    expect(weekDays("2026-11-18", "jour", false, 2)).toEqual(["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]);
+    expect(weekDays("2026-11-23", "jour", false, 1)).toEqual(["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"]);
+  });
+  it("position bornée au nombre de colonnes", () => {
+    expect(weekDays("2026-11-18", "jour", false, 6).at(-1)).toBe("2026-11-18");
   });
   it("un samedi masqué cède la place au lundi suivant", () => {
     expect(weekDays("2026-11-21", "jour", false)[0]).toBe("2026-11-23");

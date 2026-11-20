@@ -9,12 +9,13 @@
 
 Dans la vue Mois, cliquer sur le numéro d'un jour ouvre ce jour.
 
-**Voir les week-ends** affiche ou masque samedi et dimanche.
+En haut : la période, les flèches et **Aujourd'hui**, puis **Absence** et **Nouvelle tâche**. En dessous : la vue, le calendrier affiché et le menu **Affichage**.
 
-**Début de la semaine** (vue Semaine) :
-- **Du lundi au vendredi** (ou dimanche) : semaine par semaine ;
-- **Aujourd'hui en premier** : le jour J est toujours en 1re colonne. Un mercredi sans week-ends : mercredi, jeudi, vendredi, lundi, mardi ;
-- **Hier, puis aujourd'hui** : le jour J est en 2e colonne.
+**Menu Affichage** :
+- **Semaine par semaine** (lundi → vendredi, ou dimanche) ;
+- **Aujourd'hui à une place fixe** : choisissez la colonne du jour J (1re, 2e, 3e…). Un mercredi sans week-ends, en 1re colonne : mercredi, jeudi, vendredi, lundi, mardi ; en 3e colonne : lundi, mardi, **mercredi**, jeudi, vendredi ;
+- **Voir les week-ends** ;
+- **Heures habituelles** (vues Semaine et Jour).
 
 Les flèches avancent de 7 jours ; **Aujourd'hui** revient au jour J.
 
@@ -66,6 +67,14 @@ Laisser la souris sur une tâche (ou y aller au clavier) ouvre une fiche : date,
 - **Ouvrir** : la fenêtre complète.
 
 Chaque action affiche une notification avec **Annuler l'action**. Un bouton grisé indique, au survol, le droit qui manque.
+
+## Annuler une tâche
+Au survol, **Annuler la tâche** propose :
+- **Garder, barrée** : elle reste visible, barrée, hors du temps prévu ; **Rétablir** la remet ;
+- **Supprimer** : définitif (droit « Supprimer » requis).
+
+## Saisie non enregistrée
+Si vous fermez la fenêtre d'une tâche (Échap, croix, Annuler), changez de page ou quittez l'onglet alors que la saisie n'est pas enregistrée, Vaeom demande confirmation : **Continuer la saisie** ou **Quitter sans enregistrer**.
 
 ## Modifier, déplacer, terminer
 Cliquer sur la tâche, changer la date ou les heures, puis **Enregistrer**. Cocher **Faite** quand c'est terminé.

@@ -3,6 +3,8 @@ import { type DueReminder, type Label, LabelInput } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
+import { timezone } from "./settings.js";
+import { toInstant, todayIn } from "./time.js";
 
 type LabelRow = { id: number; name: string; icon: Label["icon"]; emoji: string | null; fill: string | null; outline: string | null; pattern: Label["pattern"]; pattern_color: string | null; text_color: Label["text"]; color: string };
 export const LABEL_COLS = "l.id, l.name, l.icon, l.emoji, l.fill, l.outline, l.pattern, l.pattern_color, l.text_color, l.color";
@@ -62,6 +64,13 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
     const q = parse(z.object({ days: z.coerce.number().int().min(1).max(366).default(30) }), req.query);
     const t = Date.now();
     return db.prepare(`${SEL} AND r.fire_at > ? AND r.fire_at <= ? ORDER BY r.fire_at LIMIT 100`).all(req.user!.id, new Date(t).toISOString(), new Date(t + q.days * 864e5).toISOString()) as DueReminder[];
+  });
+
+  // Rappels du jour : échus non traités + ceux qui sonnent d'ici la fin de la journée (fuseau de l'instance).
+  app.get("/api/reminders/today", async (req): Promise<DueReminder[]> => {
+    const tz = timezone(db);
+    const tomorrow = Temporal.PlainDate.from(todayIn(tz)).add({ days: 1 }).toString();
+    return db.prepare(`${SEL} AND r.fire_at < ? ORDER BY ${URGENCY}, r.fire_at LIMIT 50`).all(req.user!.id, toInstant(tomorrow, "00:00", tz)) as DueReminder[];
   });
 
   app.post("/api/reminders/:id/dismiss", async (req, reply) => {

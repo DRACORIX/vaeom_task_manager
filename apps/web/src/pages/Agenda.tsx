@@ -1,10 +1,12 @@
-import type { Absence, Holiday, Me, MyTeam, Task, WeekStart } from "@vaeom/shared";
-import { useQuery } from "@tanstack/react-query";
+import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Flag, Flame, Plus, Users } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { AbsenceDialog, absenceText } from "../components/AbsenceDialog";
+import { DisplayMenu } from "../components/DisplayMenu";
+import { Skeleton } from "../components/Skeleton";
 import { ErrorText } from "../components/Form";
 import { LabelBadge, taskSurface } from "../components/LabelBadge";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
@@ -23,7 +25,6 @@ const VIEWS: { id: View; label: string; key: string }[] = [
 ];
 const HOUR_PX = 48;
 /** « 08:00 » → « 8 h », « 17:30 » → « 17 h 30 ». */
-const hLabel = (t: string) => `${Number(t.slice(0, 2))} h${t.endsWith(":00") ? "" : ` ${t.slice(3)}`}`;
 
 function load<T>(k: string, d: T): T {
   try {
@@ -50,7 +51,7 @@ export function Agenda({ me }: { me: Me }) {
   const ctx = useQuery({ queryKey: ["calendar-context"], queryFn: api.calendarContext, staleTime: 60_000 });
   const today = ctx.data?.today ?? new Date().toISOString().slice(0, 10);
   const tz = ctx.data?.timezone ?? "Europe/Paris";
-  const { prefs, save: savePrefs } = usePrefs();
+  const { prefs, ready: prefsReady } = usePrefs();
   const [view, setView] = useState<View>(() => load("agenda.vue", "mois"));
   const [cursor, setCursor] = useState<string | null>(null);
   const [calendar, setCalendar] = useState<string>(() => load("agenda.calendrier", "tout"));
@@ -75,15 +76,15 @@ export function Agenda({ me }: { me: Me }) {
   useEffect(() => save("agenda.calendrier", calendar), [calendar]);
 
   // Vue semaine : semaine civile ou fenêtre glissante (préférence « weekStart »), week-ends selon la préférence.
-  const week = weekDays(day, prefs.weekStart, prefs.weekends);
+  const week = weekDays(day, prefs.weekStart, prefs.weekends, prefs.todayIndex);
   const days = view === "semaine" ? week : visibleDays(view, day);
   const from = days[0]!;
   const to = days.at(-1)!;
   const teamId = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
-  const tasks = useQuery({ queryKey: ["tasks", from, to], queryFn: () => api.tasks({ from, to }), enabled: ctx.isSuccess });
-  const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess });
-  const absences = useQuery({ queryKey: ["absences", from, to, teamId], queryFn: () => api.absences(from, to, teamId), enabled: ctx.isSuccess });
+  const tasks = useQuery({ queryKey: ["tasks", from, to], queryFn: () => api.tasks({ from, to }), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess, placeholderData: keepPreviousData, staleTime: 3_600_000 });
+  const absences = useQuery({ queryKey: ["absences", from, to, teamId], queryFn: () => api.absences(from, to, teamId), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
 
   const shown = (() => {
     const list = tasks.data ?? [];
@@ -133,56 +134,48 @@ export function Agenda({ me }: { me: Me }) {
   };
   const grid = { today, weekends: prefs.weekends, d, c, onDay: openDay, onCreate: (x: string) => create({ date: x }) };
   const timed = view === "semaine" || view === "jour";
+  // Premier chargement : squelette plutôt qu'une grille vide qui se remplit une seconde plus tard.
+  const loading = !prefsReady || tasks.isPending || absences.isPending;
 
   return (
     <>
-      <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
-        <h1 className="mr-2">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day)}</h1>
-        <div className="flex items-center gap-1">
-          <button className="btn-icon" aria-label="Période précédente" title="Précédent (←)" onClick={() => setCursor(shift(view, day, -1))}><ChevronLeft aria-hidden /></button>
-          <button className="btn-secondary h-8 px-3 text-sm" onClick={() => setCursor(null)} title="Aujourd'hui (t)"><CalendarDays aria-hidden />Aujourd'hui</button>
-          <button className="btn-icon" aria-label="Période suivante" title="Suivant (→)" onClick={() => setCursor(shift(view, day, 1))}><ChevronRight aria-hidden /></button>
+      {/* Ligne 1 : la période et la navigation, puis les actions. Ligne 2 : la vue, le calendrier, les réglages d'affichage. */}
+      <header className="mb-5 space-y-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <h1 className="mr-2">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day)}</h1>
+          <div className="flex items-center gap-1">
+            <button className="btn-icon" aria-label="Période précédente" title="Précédent (←)" onClick={() => setCursor(shift(view, day, -1))}><ChevronLeft aria-hidden /></button>
+            <button className="btn-secondary h-8 px-3 text-sm" onClick={() => setCursor(null)} title="Aujourd'hui (t)"><CalendarDays aria-hidden />Aujourd'hui</button>
+            <button className="btn-icon" aria-label="Période suivante" title="Suivant (→)" onClick={() => setCursor(shift(view, day, 1))}><ChevronRight aria-hidden /></button>
+          </div>
+          <div className="ml-auto flex gap-2">
+            <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
+            <button className="btn-primary" onClick={() => create({ date: day })} title="Nouvelle tâche (n)"><Plus aria-hidden />Nouvelle tâche</button>
+          </div>
         </div>
-        <div role="radiogroup" aria-label="Vue" className="flex rounded-lg border hairline bg-surface p-0.5">
-          {VIEWS.map((v) => (
-            <button key={v.id} role="radio" aria-checked={view === v.id} title={`${v.label} (${v.key})`} onClick={() => setView(v.id)}
-              className={`h-8 rounded-md px-3 text-sm transition-colors duration-200 ${view === v.id ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>
-              {v.label}
-            </button>
-          ))}
-        </div>
-        <label className="flex items-center gap-2 text-sm text-ink-2" title="Mémorisé dans votre compte">
-          <input type="checkbox" className="size-4 accent-accent" checked={prefs.weekends} onChange={(e) => savePrefs({ weekends: e.target.checked })} />
-          Voir les week-ends
-        </label>
-        {view === "semaine" && (
-          <select aria-label="Début de la semaine" title="Mémorisé dans votre compte" className="input h-8 w-auto py-0 text-sm" value={prefs.weekStart}
-            onChange={(e) => savePrefs({ weekStart: e.target.value as WeekStart })}>
-            <option value="lundi">Du lundi au {prefs.weekends ? "dimanche" : "vendredi"}</option>
-            <option value="jour">Aujourd'hui en premier</option>
-            <option value="veille">Hier, puis aujourd'hui</option>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="radiogroup" aria-label="Vue" className="flex rounded-lg border hairline bg-surface p-0.5">
+            {VIEWS.map((v) => (
+              <button key={v.id} role="radio" aria-checked={view === v.id} title={`${v.label} (${v.key})`} onClick={() => setView(v.id)}
+                className={`h-7 rounded-md px-3 text-sm transition-colors duration-200 ${view === v.id ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>
+                {v.label}
+              </button>
+            ))}
+          </div>
+          <select aria-label="Calendrier affiché" className="input h-8 w-auto py-0 text-sm" value={calendar} onChange={(e) => setCalendar(e.target.value)}>
+            <option value="tout">Tous mes calendriers</option>
+            <option value="moi">Le mien</option>
+            {teams.data?.map((t) => <option key={t.id} value={`equipe:${t.id}`}>Équipe {t.name}</option>)}
           </select>
-        )}
-        <label className={`flex items-center gap-2 text-sm ${timed ? "text-ink-2" : "text-ink-3"}`}
-          title={timed ? "Masque les heures hors de votre journée habituelle (réglable dans Compte)" : "Disponible en vue Semaine et Jour"}>
-          <input type="checkbox" className="size-4 accent-accent" disabled={!timed} checked={prefs.workHoursOnly} onChange={(e) => savePrefs({ workHoursOnly: e.target.checked })} />
-          Heures habituelles ({hLabel(prefs.dayStart)}–{hLabel(prefs.dayEnd)})
-        </label>
-        <select aria-label="Calendrier affiché" className="input h-8 w-auto py-0 text-sm" value={calendar} onChange={(e) => setCalendar(e.target.value)}>
-          <option value="tout">Tous mes calendriers</option>
-          <option value="moi">Le mien</option>
-          {teams.data?.map((t) => <option key={t.id} value={`equipe:${t.id}`}>Équipe {t.name}</option>)}
-        </select>
-        <div className="ml-auto flex gap-2">
-          <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
-          <button className="btn-primary" onClick={() => create({ date: day })} title="Nouvelle tâche (n)"><Plus aria-hidden />Nouvelle tâche</button>
+          <DisplayMenu timed={timed} />
         </div>
       </header>
       <ErrorText error={ctx.error ?? tasks.error ?? holidays.error ?? absences.error} />
 
-      {view === "trimestre" && <Quarter day={day} {...grid} />}
-      {view === "mois" && <MonthView day={day} {...grid} />}
-      {timed && (
+      {loading && <Skeleton variant={timed ? "grille" : "mois"} />}
+      {!loading && view === "trimestre" && <Quarter day={day} {...grid} />}
+      {!loading && view === "mois" && <MonthView day={day} {...grid} />}
+      {!loading && timed && (
         <TimeGrid days={view === "jour" ? [day] : week}
           today={today} tz={tz} d={d} c={c} onDay={openDay} hours={prefs.workHoursOnly ? [prefs.dayStart, prefs.dayEnd] : null} work={[prefs.dayStart, prefs.dayEnd]}
           onCreate={(x, start) => create({ date: x, startTime: start, endTime: start ? hhmm(minutes(start) + 60) : null })} />

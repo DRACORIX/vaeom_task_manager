@@ -1,6 +1,6 @@
 import { type Task, formatDuration } from "@vaeom/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Ban, Bell, CalendarDays, Check, Flag, Flame, Hourglass, MoveRight, RotateCcw, SquareArrowOutUpRight, UserRound, Users, X } from "lucide-react";
+import { Ban, Bell, CalendarDays, Check, Flag, Flame, Hourglass, MoveRight, RotateCcw, SquareArrowOutUpRight, Trash2, UserRound, Users, X } from "lucide-react";
 import { type FocusEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
@@ -57,7 +57,7 @@ export function useTaskHover({ task, team, meId, onOpen }: { task: Task; team?: 
     card: pos && createPortal(
         <div ref={card} role="dialog" aria-label={`Détail : ${task.title}`} style={{ top: pos.top, left: pos.left }}
           onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
-          className="enter fixed z-[80] w-[320px] max-w-[calc(100vw-16px)] rounded-xl border hairline bg-surface text-ink shadow-xl">
+          className="pop fixed z-[80] w-[320px] max-w-[calc(100vw-16px)] rounded-xl border hairline bg-surface text-ink shadow-xl">
           <Detail task={task} team={team} meId={meId} onOpen={() => { setPos(null); onOpen(); }} onDone={() => setPos(null)} />
         </div>,
         document.body,
@@ -69,6 +69,8 @@ function Detail({ task: t, team, meId, onOpen, onDone }: { task: Task; team?: st
   const qc = useQueryClient();
   const toast = useToast();
   const [moving, setMoving] = useState(false);
+  const [cancelAsk, setCancelAsk] = useState(false);
+  const del = useMutation({ mutationFn: () => api.deleteTask(t.id), onSuccess: () => { refresh(); onDone(); toast({ message: "Tâche annulée et supprimée" }); } });
   const [to, setTo] = useState({ date: t.date ?? "", time: t.startTime ?? "" });
   const refresh = () => qc.invalidateQueries({ queryKey: ["tasks"] });
   const patch = useMutation({ mutationFn: (b: Parameters<typeof api.patchTask>[1]) => api.patchTask(t.id, b), onSuccess: refresh });
@@ -115,7 +117,20 @@ function Detail({ task: t, team, meId, onOpen, onDone }: { task: Task; team?: st
             <p className="text-xs text-ink-3">La durée est conservée.</p>
           </div>
         )}
-        <ErrorText error={patch.error} />
+        {cancelAsk && (
+          <div role="group" aria-label="Annuler la tâche" className="space-y-2 rounded-lg border hairline bg-field p-2.5">
+            <p className="text-ink">Annuler « {t.title} » ?</p>
+            <div className="flex flex-wrap gap-1.5">
+              <button className="btn-secondary h-8 px-2.5 text-sm" disabled={patch.isPending}
+                onClick={() => act({ cancelled: true }, { cancelled: false }, "Tâche annulée (gardée, barrée)")}><Ban aria-hidden />Garder, barrée</button>
+              <button className="btn-danger h-8 px-2.5 text-sm" disabled={!t.canDelete || del.isPending} title={t.canDelete ? "Définitif : la tâche et ses rappels disparaissent" : "Droit « Supprimer » requis sur ce calendrier"}
+                onClick={() => del.mutate()}><Trash2 aria-hidden />Supprimer</button>
+              <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setCancelAsk(false)}><X aria-hidden />Retour</button>
+            </div>
+            <p className="text-xs text-ink-3">Gardée : visible et barrée, hors du temps prévu, rétablissable. Supprimée : définitif.</p>
+          </div>
+        )}
+        <ErrorText error={patch.error ?? del.error} />
       </div>
       <div className="flex flex-wrap gap-1 border-t hairline px-3 py-2.5">
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canEdit} title={t.canEdit ? undefined : "Droit « Modifier » requis sur ce calendrier"}
@@ -124,8 +139,8 @@ function Detail({ task: t, team, meId, onOpen, onDone }: { task: Task; team?: st
         </button>
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canReschedule || moving} title={t.canReschedule ? "Changer le jour ou l'heure" : "Droit « Replanifier » requis sur ce calendrier"}
           onClick={() => setMoving(true)}><MoveRight aria-hidden />Déplacer</button>
-        <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" disabled={!t.canEdit} title={t.canEdit ? (t.cancelled ? "Rétablir la tâche" : "La tâche reste visible, barrée") : "Droit « Modifier » requis sur ce calendrier"}
-          onClick={() => act({ cancelled: !t.cancelled }, { cancelled: t.cancelled }, t.cancelled ? "Tâche rétablie" : "Tâche annulée")}>
+        <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" disabled={!t.canEdit} title={t.canEdit ? (t.cancelled ? "Rétablir la tâche" : "La garder barrée, ou la supprimer") : "Droit « Modifier » requis sur ce calendrier"}
+          onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, "Tâche rétablie") : setCancelAsk(true))}>
           {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler la tâche</>}
         </button>
         <button className="btn-ghost ml-auto h-8 px-2 text-sm" onClick={onOpen}><SquareArrowOutUpRight aria-hidden />Ouvrir</button>

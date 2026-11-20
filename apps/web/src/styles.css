@@ -206,3 +206,80 @@ h2,
   background-color: rgb(234 224 207 / 0.7);
   background-image: repeating-linear-gradient(45deg, rgb(88 78 68 / 0.14) 0 2px, transparent 2px 8px);
 }
+
+/*
+  Animations utiles (CSS seul, aucune bibliothèque : zéro JS au chargement, rendu par le compositeur).
+  Chacune explique un changement d'état ; toutes coupées par prefers-reduced-motion (règle plus haut).
+*/
+/* Squelette de chargement : la forme de la page est là tout de suite, un reflet lent dit « ça arrive ». */
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.skel {
+  border-radius: 0.5rem;
+  background: linear-gradient(90deg, var(--color-surface-2) 0%, color-mix(in srgb, var(--color-surface-2) 45%, var(--color-surface)) 50%, var(--color-surface-2) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+/* Menus et cartes de survol : ils naissent de leur bouton. */
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+.pop {
+  transform-origin: top left;
+  animation: pop 180ms var(--ease-paper) both;
+}
+/* Fenêtres : apparition douce, le fond s'assombrit progressivement. */
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+dialog[open] {
+  animation: pop 220ms var(--ease-paper) both;
+}
+dialog[open]::backdrop {
+  animation: fade 220ms ease-out both;
+}
+/* Listes : les éléments arrivent en cascade courte (8 premiers), l'œil suit l'ordre de lecture. */
+.stagger > * {
+  animation: rise 420ms var(--ease-paper) both;
+}
+.stagger > :nth-child(2) { animation-delay: 30ms; }
+.stagger > :nth-child(3) { animation-delay: 60ms; }
+.stagger > :nth-child(4) { animation-delay: 90ms; }
+.stagger > :nth-child(5) { animation-delay: 120ms; }
+.stagger > :nth-child(6) { animation-delay: 150ms; }
+.stagger > :nth-child(7) { animation-delay: 180ms; }
+.stagger > :nth-child(n + 8) { animation-delay: 210ms; }
+/* Jauges : elles se remplissent à l'arrivée, la valeur se lit comme une progression. */
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+.grow {
+  transform-origin: left;
+  animation: grow 900ms var(--ease-paper) both;
+}
+/* Tâche cochée : petit rebond de la coche, confirmation sans texte. */
+@keyframes tick {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.2); opacity: 1; }
+}
+.tick {
+  animation: tick 320ms var(--ease-paper) both;
+}
+/* Repère « maintenant » : pulsation lente, c'est le seul élément vivant de la page. */
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgb(168 65 14 / 0.45); }
+  100% { box-shadow: 0 0 0 7px rgb(168 65 14 / 0); }
+}
+.now-dot {
+  animation: pulse-ring 2.4s ease-out infinite;
+}

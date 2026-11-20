@@ -18,20 +18,21 @@ export const range = (from: string, n: number) => Array.from({ length: n }, (_, 
 
 /**
  * Jours de la vue semaine.
- * « lundi » : semaine civile (lundi → dimanche). « jour » : fenêtre glissante qui commence au jour donné.
- * « veille » : idem, avec le jour précédent en 1re colonne. Les week-ends masqués sont sautés (5 colonnes au lieu de 7).
+ * « lundi » : semaine civile (lundi → dimanche). « jour » : fenêtre glissante où le jour donné occupe la colonne `at`
+ * (0 = 1re colonne). Les week-ends masqués sont sautés (5 colonnes au lieu de 7) ; `at` est borné au nombre de colonnes.
  */
-export function weekDays(d: string, mode: "lundi" | "jour" | "veille", weekends: boolean): string[] {
+export function weekDays(d: string, mode: "lundi" | "jour", weekends: boolean, at = 0): string[] {
   const keep = (x: string) => weekends || !isWeekend(x);
   if (mode === "lundi") return range(startOfWeek(d), 7).filter(keep);
+  const n = weekends ? 7 : 5;
   let start = d;
   while (!keep(start)) start = addDays(start, 1);
-  if (mode === "veille") {
+  for (let i = Math.min(Math.max(0, at), n - 1); i > 0; i--) {
     start = addDays(start, -1);
     while (!keep(start)) start = addDays(start, -1);
   }
   const out: string[] = [];
-  for (let x = start; out.length < (weekends ? 7 : 5); x = addDays(x, 1)) if (keep(x)) out.push(x);
+  for (let x = start; out.length < n; x = addDays(x, 1)) if (keep(x)) out.push(x);
   return out;
 }
 

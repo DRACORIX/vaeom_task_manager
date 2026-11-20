@@ -4,13 +4,13 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { usePrefs } from "../lib/prefs";
 import { ErrorText, Field } from "./Form";
 
-type Draft = Pick<Preferences, "weekends" | "weekStart" | "dayStart" | "dayEnd" | "workHoursOnly" | "confirmMoves">;
+type Draft = Pick<Preferences, "weekends" | "weekStart" | "todayIndex" | "dayStart" | "dayEnd" | "workHoursOnly" | "confirmMoves">;
 
 const STARTS: { id: WeekStart; label: string; hint: string }[] = [
   { id: "lundi", label: "Semaine par semaine", hint: "du lundi au vendredi (ou dimanche)" },
-  { id: "jour", label: "Aujourd'hui en premier", hint: "mercredi, jeudi, vendredi, lundi, mardi…" },
-  { id: "veille", label: "Hier, puis aujourd'hui", hint: "aujourd'hui en 2e colonne" },
+  { id: "jour", label: "Aujourd'hui à une place fixe", hint: "la colonne de votre choix ; les jours suivent" },
 ];
+const ORDINAL = ["1re", "2e", "3e", "4e", "5e", "6e", "7e"];
 
 /** Réglages d'affichage : utilisés après l'inscription (questionnaire facultatif) et dans Compte. Validés par le serveur. */
 export function PreferencesForm({ submitLabel = "Enregistrer", onSaved, extra }: { submitLabel?: string; onSaved?: () => void; extra?: ReactNode }) {
@@ -21,7 +21,7 @@ export function PreferencesForm({ submitLabel = "Enregistrer", onSaved, extra }:
 
 function Inner({ initial, submitLabel, onSaved, extra }: { initial: Draft; submitLabel: string; onSaved?: () => void; extra?: ReactNode }) {
   const { save, saving, error } = usePrefs();
-  const [f, setF] = useState<Draft>({ weekends: initial.weekends, weekStart: initial.weekStart, dayStart: initial.dayStart, dayEnd: initial.dayEnd, workHoursOnly: initial.workHoursOnly, confirmMoves: initial.confirmMoves });
+  const [f, setF] = useState<Draft>({ weekends: initial.weekends, weekStart: initial.weekStart, todayIndex: initial.todayIndex, dayStart: initial.dayStart, dayEnd: initial.dayEnd, workHoursOnly: initial.workHoursOnly, confirmMoves: initial.confirmMoves });
   const [saved, setSaved] = useState(false);
   const problem = f.dayEnd <= f.dayStart ? "La fin de journée doit être après le début" : null;
   const submit = (e: FormEvent) => {
@@ -45,7 +45,7 @@ function Inner({ initial, submitLabel, onSaved, extra }: { initial: Draft; submi
       </fieldset>
       <fieldset className="space-y-2">
         <legend className="label">Vue semaine</legend>
-        <div role="radiogroup" aria-label="Vue semaine" className="grid gap-2 sm:grid-cols-3">
+        <div role="radiogroup" aria-label="Vue semaine" className="grid gap-2 sm:grid-cols-2">
           {STARTS.map((o) => (
             <label key={o.id} className={`flex items-start gap-2.5 rounded-lg border p-2.5 transition-colors duration-200 ${f.weekStart === o.id ? "border-accent bg-accent-soft/40" : "hairline hover:bg-surface-2/50"}`}>
               <input type="radio" name="weekStart" className="mt-1 size-4 accent-accent" checked={f.weekStart === o.id} onChange={() => set({ weekStart: o.id })} />
@@ -53,6 +53,15 @@ function Inner({ initial, submitLabel, onSaved, extra }: { initial: Draft; submi
             </label>
           ))}
         </div>
+        {f.weekStart === "jour" && (
+          <label className="flex items-center gap-2 text-sm text-ink-2">
+            Aujourd'hui en
+            <select className="input h-9 w-auto" value={Math.min(f.todayIndex, f.weekends ? 6 : 4)} onChange={(e) => set({ todayIndex: Number(e.target.value) })}>
+              {Array.from({ length: f.weekends ? 7 : 5 }, (_, i) => <option key={i} value={i}>{ORDINAL[i]} colonne</option>)}
+            </select>
+            <span className="text-ink-3">ex. 2e : hier, aujourd'hui, puis les jours suivants</span>
+          </label>
+        )}
         <p className="text-sm text-ink-3">Agenda et tableau de bord. Les week-ends masqués sont sautés.</p>
       </fieldset>
       <Check2 checked={f.weekends} onChange={(v) => set({ weekends: v })} label="Afficher les week-ends" hint="dans l'agenda et le tableau de bord" />

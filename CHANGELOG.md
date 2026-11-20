@@ -2,6 +2,27 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.4.0f — 2026-11-20
+**Tableau de bord**
+- Bandeau **Rappels du jour** en haut : rappels échus ou qui sonnent aujourd'hui (calculés par le serveur), avec Ouvrir, 1 h, Vu.
+- Le repère « maintenant » descend avec l'heure, dans la tâche en cours (journée et colonne du jour), comme dans l'agenda.
+- Listes : étiquettes, puis icônes, puis titre ; tri par importance (défaut), date, durée ou étiquette ; filtre par catégorie (étiquette).
+- La charge compte les tâches faites ; seules les tâches annulées en sortent. Les tâches annulées restent visibles, barrées.
+
+**Tâches**
+- Annuler une tâche : **la garder barrée** (rétablissable) ou **la supprimer** (définitif, droit « Supprimer »).
+- Fenêtre de tâche : confirmation avant de fermer, d'annuler, de changer de page ou de quitter l'onglet si la saisie n'est pas enregistrée.
+- Liste des tâches : titres alignés, importantes en tête de colonne.
+
+**Agenda**
+- En-tête sur deux lignes : période et navigation, puis Absence et Nouvelle tâche ; en dessous la vue, le calendrier et un menu **Affichage** (semaine ou jour J à la colonne choisie, week-ends, heures habituelles).
+- Jour J à la 1re, 2e, 3e… colonne (remplace « Hier, puis aujourd'hui »).
+- Squelette de chargement au lieu d'une grille vide ; données gardées pendant la navigation.
+
+**Fluidité**
+- Pages chargées à la demande (le premier affichage ne charge que le tableau de bord), squelettes de chargement.
+- Animations courtes en CSS pur (aucune bibliothèque) : apparition des listes, menus, fenêtres, jauges, coche, repère « maintenant ». Coupées si le système demande moins d'animations.
+
 ## v0.3.0f — 2026-11-20
 **Vue semaine au choix** (agenda et tableau de bord)
 - Semaine par semaine (lundi → vendredi ou dimanche), **aujourd'hui en premier** (fenêtre glissante : mer, jeu, ven, lun, mar…) ou **hier puis aujourd'hui**. Les week-ends masqués sont sautés. Réglage dans l'agenda et dans Compte → Affichage.

@@ -3,6 +3,9 @@
 
 C'est la page d'accueil : **ce qu'il y a à faire**, d'un coup d'œil. Sur un grand écran, tout l'essentiel tient en haut.
 
+## Tout en haut : les rappels du jour
+Si un rappel sonne aujourd'hui (ou a sonné sans être traité), un bandeau l'affiche avant tout le reste. Par exemple : « Modifier le document contrat », rappel 1 jour avant l'échéance. Pour chacun : **Ouvrir** la tâche, **1 h** (revient dans une heure) ou **Vu**.
+
 ## En haut : quatre chiffres et la journée
 | Chiffre | Signification |
 |---|---|
@@ -23,13 +26,14 @@ La durée de la journée vient de **Compte → Affichage** (par défaut 8 h – 
 | Rouge | chargé, jusqu'à 90 % |
 | Bordeaux | très chargé, au-delà de 90 % |
 
-Le pourcentage exact s'affiche au survol de la jauge.
+Le pourcentage exact s'affiche au survol de la jauge. Les tâches **faites** restent dans la charge (le temps a bien été pris) ; seules les tâches **annulées** en sortent.
 
 **Journée surchargée** : au-delà de 8 h prévues (ou de 90 % de votre journée), un triangle d'alerte apparaît. Survolez-le : conseils pour préserver votre santé (pauses, eau, repos des yeux, durées légales de travail et de repos) et liens vers les recommandations officielles (INRS, Service-Public, ministère du Travail).
 
 **Aujourd'hui**, à droite :
 - vos absences du jour, puis les tâches dans l'ordre des heures ;
-- la **ligne orange** marque l'heure actuelle ; ce qui est passé est hachuré et son point est gris ;
+- la **ligne orange** marque l'heure actuelle et **descend avec l'heure** : pendant une tâche en cours, elle se place dans la tâche, à la hauteur du temps écoulé ; ce qui est passé est hachuré et son point est gris ;
+- une tâche **annulée** reste visible, barrée, et ne compte plus dans le temps prévu ;
 - **survolez une tâche** (ou placez-y le focus au clavier) : détail et actions rapides **Faite**, **Déplacer**, **Annuler la tâche**, **Ouvrir**. Le survol fonctionne aussi dans la semaine et dans les listes ;
 - le rond à gauche d'une tâche la marque **faite** (notification avec **Annuler l'action**) ;
 - **Ajouter pour aujourd'hui** crée une tâche rapide. **Détails…** ouvre la fenêtre complète.
@@ -38,7 +42,7 @@ Le pourcentage exact s'affiche au survol de la jauge.
 Une colonne par jour, **sans les week-ends** si vous les avez masqués dans l'agenda. Selon **Compte → Affichage → Vue semaine**, elle va du lundi au vendredi (ou dimanche), ou commence **aujourd'hui** (titre « Les prochains jours »), ou **hier**. Pour chaque jour : une jauge de charge (sur la durée de votre journée), les absences et les premières tâches. Aujourd'hui est encadré, les jours passés sont hachurés.
 
 ## En bas : les listes
-- **À faire** : les tâches à venir, sur la **semaine** ou le **mois** (bouton à droite du titre).
+- **À faire** : les tâches à venir, sur la **semaine** ou le **mois** (bouton à droite du titre). **Trier par** importance (par défaut), date, durée ou étiquette ; **Catégorie** filtre sur une étiquette. Chaque ligne montre les étiquettes, puis les icônes (importante, équipe), puis le titre.
 - **Échéance dépassée** et **Rappels**, quand il y en a.
 - **À planifier** : les tâches sans date, avec leur durée estimée ou leur échéance.
 - **Historique** : les dernières tâches faites, avec leur date.

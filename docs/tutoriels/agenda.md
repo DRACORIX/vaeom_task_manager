@@ -89,3 +89,10 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
 - **Préférence `weekStart`** : `lundi` (semaine civile), `jour` (fenêtre glissante qui commence au jour affiché), `veille` (le jour précédent en 1re colonne). Liste fermée validée par Zod côté serveur ; toute autre valeur → 400. Calcul des colonnes : `weekDays()` dans `apps/web/src/lib/dates.ts` (week-ends masqués sautés, 5 ou 7 colonnes).
 - **Charge** : `loadLevel()` dans `apps/web/src/lib/load.ts`, temps prévu / journée habituelle ; seuils 40, 60, 75, 90 % ; surcharge au-delà de 8 h ou de 90 %. Affichage seul : le temps prévu vient des tâches renvoyées par le serveur.
 - **Vérifier** : `npm run verify` (tests `apps/web/test/dates.test.ts`, `preferences-absences.test.ts`).
+
+## Version 0.4.0 (2026-11-20) : rappels du jour, jour J positionnable, saisie protégée
+- **Préférences** : `weekStart` vaut `lundi` ou `jour` ; `todayIndex` (entier 0 à 6) donne la colonne du jour J. Une ancienne valeur `veille` est relue comme `jour` + colonne 2 (`prefsOf`). Valeurs hors contrat → 400.
+- **`GET /api/reminders/today`** : rappels non traités dont l'instant est avant minuit (fuseau de l'instance, calcul serveur), triés par urgence. Test dans `planning.test.ts`.
+- **Charge** : somme des tâches non annulées (faites comprises).
+- **Fenêtre de tâche** : garde de saisie (`useBlocker` du routeur « données », `beforeunload`, Échap). Le routeur passe de `BrowserRouter` à `createBrowserRouter`.
+- **Performance** : pages en `React.lazy` (sauf tableau de bord et connexion), `placeholderData` pour garder la période affichée pendant le chargement de la suivante, squelettes. Animations en CSS (aucune dépendance ajoutée).
