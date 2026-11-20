@@ -28,6 +28,8 @@ describe("préférences", () => {
     expect(p).toMatchObject({ weekends: false, dayStart: "07:00", savedColors: ["#AA0000"] });
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { dayEnd: "06:00" })).statusCode).toBe(400);
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { theme: "noir" })).statusCode).toBe(400);
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { weekStart: "mardi" })).statusCode).toBe(400);
+    expect((await call(app, a, "PATCH", "/api/auth/preferences", { weekStart: "veille" })).json()).toMatchObject({ weekStart: "veille", dayStart: "07:00" });
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { savedColors: Array(25).fill("#000000") })).statusCode).toBe(400);
     expect((await call(app, b, "GET", "/api/auth/preferences")).json().weekends).toBe(true);
   });

@@ -11,9 +11,16 @@ Dans la vue Mois, cliquer sur le numéro d'un jour ouvre ce jour.
 
 **Voir les week-ends** affiche ou masque samedi et dimanche.
 
+**Début de la semaine** (vue Semaine) :
+- **Du lundi au vendredi** (ou dimanche) : semaine par semaine ;
+- **Aujourd'hui en premier** : le jour J est toujours en 1re colonne. Un mercredi sans week-ends : mercredi, jeudi, vendredi, lundi, mardi ;
+- **Hier, puis aujourd'hui** : le jour J est en 2e colonne.
+
+Les flèches avancent de 7 jours ; **Aujourd'hui** revient au jour J.
+
 **Heures habituelles (8 h–18 h)**, en vue Semaine et Jour : la grille se limite à votre journée, sans les heures vides de la nuit. Si une tâche déborde (réunion à 19 h), la grille s'élargit pour la montrer. Hors de cette option, les heures en dehors de votre journée sont légèrement grisées. Les horaires se règlent dans **Compte → Affichage**.
 
-Ces deux choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos postes.
+Ces choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos postes.
 
 ## Lire l'agenda
 | Repère | Signification |

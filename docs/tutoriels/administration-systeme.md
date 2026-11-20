@@ -32,7 +32,7 @@ Avec cet alias, `vaeom reset-admin` équivaut à la commande longue. Sans l'alia
 ### Lancer l'installation
 ```bash
 curl -fsSL -H "Authorization: token <JETON>" -H "Accept: application/vnd.github.raw" \
-  https://raw.githubusercontent.com/DRACORIX/task_manager/main/deploy/install.sh -o install.sh
+  https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh -o install.sh
 sudo bash install.sh
 ```
 `<JETON>` n'est nécessaire que tant que le dépôt est privé (jeton GitHub avec `repo` en lecture et `read:packages`).

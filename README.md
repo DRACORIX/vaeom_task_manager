@@ -8,7 +8,7 @@ Prérequis : [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) ave
 
 ```bash
 curl -fsSL -H "Authorization: token <JETON>" -H "Accept: application/vnd.github.raw" \
-  https://raw.githubusercontent.com/DRACORIX/task_manager/main/deploy/install.sh -o install.sh
+  https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh -o install.sh
 sudo bash install.sh
 ```
 - Dépôt privé : `<JETON>` = jeton GitHub classique avec les droits `repo` (lecture) et `read:packages`. Une fois le dépôt public, il ne faut plus de jeton.

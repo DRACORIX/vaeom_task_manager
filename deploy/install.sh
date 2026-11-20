@@ -6,7 +6,7 @@ set -euo pipefail
 umask 077
 
 DIR=/opt/vaeom
-REPO_RAW="${VAEOM_REPO_RAW:-https://raw.githubusercontent.com/DRACORIX/task_manager/main/deploy}"
+REPO_RAW="${VAEOM_REPO_RAW:-https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy}"
 YES=0; [[ "${1:-}" == "--yes" ]] && YES=1
 
 die() { echo "ERREUR : $*" >&2; exit 1; }
@@ -75,5 +75,5 @@ $(docker compose exec -T app /nodejs/bin/node /app/server.mjs premier-acces)
 
 Fichiers : ${DIR} (.env en 600, à sauvegarder avec le volume vaeom-data).
 Journaux : cd ${DIR} && docker compose logs -f
-Guide d'administration : https://github.com/DRACORIX/task_manager/blob/main/docs/tutoriels/administration-systeme.md
+Guide d'administration : https://github.com/DRACORIX/task_manager/blob/production/docs/tutoriels/administration-systeme.md
 EOF

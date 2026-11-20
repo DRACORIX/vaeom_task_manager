@@ -84,3 +84,8 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
 - **Tâches** : `doneAt` (horodaté par le serveur au passage à « fait », effacé à la réouverture) et `cancelled` (annulation réversible, droit « Modifier »). Les rappels d'une tâche annulée ne sonnent plus.
 - **Étiquettes v2** : fond, contour, forme (motif) et couleur du texte séparés, emoji facultatif (un seul, vérifié par le serveur). Migration 7 : « Plein » devient un fond, « Contour » un contour.
 - **Vérifier** : `npm run verify` (tests `preferences-absences.test.ts`, `planning.test.ts`).
+
+## Version 0.3.0 (2026-11-20) : vue semaine glissante, charge colorée
+- **Préférence `weekStart`** : `lundi` (semaine civile), `jour` (fenêtre glissante qui commence au jour affiché), `veille` (le jour précédent en 1re colonne). Liste fermée validée par Zod côté serveur ; toute autre valeur → 400. Calcul des colonnes : `weekDays()` dans `apps/web/src/lib/dates.ts` (week-ends masqués sautés, 5 ou 7 colonnes).
+- **Charge** : `loadLevel()` dans `apps/web/src/lib/load.ts`, temps prévu / journée habituelle ; seuils 40, 60, 75, 90 % ; surcharge au-delà de 8 h ou de 90 %. Affichage seul : le temps prévu vient des tâches renvoyées par le serveur.
+- **Vérifier** : `npm run verify` (tests `apps/web/test/dates.test.ts`, `preferences-absences.test.ts`).

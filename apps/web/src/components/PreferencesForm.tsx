@@ -1,10 +1,16 @@
-import type { Preferences } from "@vaeom/shared";
+import type { Preferences, WeekStart } from "@vaeom/shared";
 import { Check, Save } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { usePrefs } from "../lib/prefs";
 import { ErrorText, Field } from "./Form";
 
-type Draft = Pick<Preferences, "weekends" | "dayStart" | "dayEnd" | "workHoursOnly" | "confirmMoves">;
+type Draft = Pick<Preferences, "weekends" | "weekStart" | "dayStart" | "dayEnd" | "workHoursOnly" | "confirmMoves">;
+
+const STARTS: { id: WeekStart; label: string; hint: string }[] = [
+  { id: "lundi", label: "Semaine par semaine", hint: "du lundi au vendredi (ou dimanche)" },
+  { id: "jour", label: "Aujourd'hui en premier", hint: "mercredi, jeudi, vendredi, lundi, mardi…" },
+  { id: "veille", label: "Hier, puis aujourd'hui", hint: "aujourd'hui en 2e colonne" },
+];
 
 /** Réglages d'affichage : utilisés après l'inscription (questionnaire facultatif) et dans Compte. Validés par le serveur. */
 export function PreferencesForm({ submitLabel = "Enregistrer", onSaved, extra }: { submitLabel?: string; onSaved?: () => void; extra?: ReactNode }) {
@@ -15,7 +21,7 @@ export function PreferencesForm({ submitLabel = "Enregistrer", onSaved, extra }:
 
 function Inner({ initial, submitLabel, onSaved, extra }: { initial: Draft; submitLabel: string; onSaved?: () => void; extra?: ReactNode }) {
   const { save, saving, error } = usePrefs();
-  const [f, setF] = useState<Draft>({ weekends: initial.weekends, dayStart: initial.dayStart, dayEnd: initial.dayEnd, workHoursOnly: initial.workHoursOnly, confirmMoves: initial.confirmMoves });
+  const [f, setF] = useState<Draft>({ weekends: initial.weekends, weekStart: initial.weekStart, dayStart: initial.dayStart, dayEnd: initial.dayEnd, workHoursOnly: initial.workHoursOnly, confirmMoves: initial.confirmMoves });
   const [saved, setSaved] = useState(false);
   const problem = f.dayEnd <= f.dayStart ? "La fin de journée doit être après le début" : null;
   const submit = (e: FormEvent) => {
@@ -36,6 +42,18 @@ function Inner({ initial, submitLabel, onSaved, extra }: { initial: Draft; submi
           <Field label="Fin" type="time" step={900} value={f.dayEnd} onChange={(e) => e.target.value && set({ dayEnd: e.target.value })} />
         </div>
         <p className="text-sm text-ink-3">Sert de repère au « temps prévu » du tableau de bord et à l'agenda.</p>
+      </fieldset>
+      <fieldset className="space-y-2">
+        <legend className="label">Vue semaine</legend>
+        <div role="radiogroup" aria-label="Vue semaine" className="grid gap-2 sm:grid-cols-3">
+          {STARTS.map((o) => (
+            <label key={o.id} className={`flex items-start gap-2.5 rounded-lg border p-2.5 transition-colors duration-200 ${f.weekStart === o.id ? "border-accent bg-accent-soft/40" : "hairline hover:bg-surface-2/50"}`}>
+              <input type="radio" name="weekStart" className="mt-1 size-4 accent-accent" checked={f.weekStart === o.id} onChange={() => set({ weekStart: o.id })} />
+              <span><span className="block text-ink">{o.label}</span><span className="block text-sm text-ink-3">{o.hint}</span></span>
+            </label>
+          ))}
+        </div>
+        <p className="text-sm text-ink-3">Agenda et tableau de bord. Les week-ends masqués sont sautés.</p>
       </fieldset>
       <Check2 checked={f.weekends} onChange={(v) => set({ weekends: v })} label="Afficher les week-ends" hint="dans l'agenda et le tableau de bord" />
       <Check2 checked={f.workHoursOnly} onChange={(v) => set({ workHoursOnly: v })} label="Agenda : seulement mes heures habituelles" hint="vues Semaine et Jour, sans les heures vides de la nuit" />

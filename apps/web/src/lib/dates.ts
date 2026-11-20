@@ -16,6 +16,25 @@ export function addMonths(d: string, n: number) {
 }
 export const range = (from: string, n: number) => Array.from({ length: n }, (_, i) => addDays(from, i));
 
+/**
+ * Jours de la vue semaine.
+ * « lundi » : semaine civile (lundi → dimanche). « jour » : fenêtre glissante qui commence au jour donné.
+ * « veille » : idem, avec le jour précédent en 1re colonne. Les week-ends masqués sont sautés (5 colonnes au lieu de 7).
+ */
+export function weekDays(d: string, mode: "lundi" | "jour" | "veille", weekends: boolean): string[] {
+  const keep = (x: string) => weekends || !isWeekend(x);
+  if (mode === "lundi") return range(startOfWeek(d), 7).filter(keep);
+  let start = d;
+  while (!keep(start)) start = addDays(start, 1);
+  if (mode === "veille") {
+    start = addDays(start, -1);
+    while (!keep(start)) start = addDays(start, -1);
+  }
+  const out: string[] = [];
+  for (let x = start; out.length < (weekends ? 7 : 5); x = addDays(x, 1)) if (keep(x)) out.push(x);
+  return out;
+}
+
 /** Grille du mois : semaines complètes du lundi au dimanche (5 ou 6 lignes). */
 export function monthGrid(d: string): string[][] {
   const first = startOfMonth(d);
@@ -59,11 +78,14 @@ export function periodLabel(view: View, d: string) {
     return cap(`${fmt({ month: "long", ...(y ? {} : { year: "numeric" }) }).format(a)} – ${fmt({ month: "long", year: "numeric" }).format(b)}`);
   }
   if (view === "mois") return cap(fmt({ month: "long", year: "numeric" }).format(parse(d)));
-  const a = startOfWeek(d);
-  const b = addDays(a, 6);
+  return spanLabel(startOfWeek(d), addDays(startOfWeek(d), 6));
+}
+
+/** « Semaine du 3 au 9 novembre 2026 » ; « Du 19 nov. au 25 novembre 2026 » pour une fenêtre glissante. */
+export function spanLabel(a: string, b: string, week = true) {
   const sameMonth = a.slice(0, 7) === b.slice(0, 7);
   const left = sameMonth ? String(dayNum(a)) : fmt({ day: "numeric", month: "short" }).format(parse(a));
-  return `Semaine du ${left} au ${fmt({ day: "numeric", month: "long", year: "numeric" }).format(parse(b))}`;
+  return `${week ? "Semaine du" : "Du"} ${left} au ${fmt({ day: "numeric", month: "long", year: "numeric" }).format(parse(b))}`;
 }
 
 /** Heure murale actuelle dans le fuseau de l'instance (« 14:25 »). */

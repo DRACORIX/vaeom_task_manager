@@ -2,6 +2,20 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.3.0f — 2026-11-20
+**Vue semaine au choix** (agenda et tableau de bord)
+- Semaine par semaine (lundi → vendredi ou dimanche), **aujourd'hui en premier** (fenêtre glissante : mer, jeu, ven, lun, mar…) ou **hier puis aujourd'hui**. Les week-ends masqués sont sautés. Réglage dans l'agenda et dans Compte → Affichage.
+
+**Tableau de bord**
+- Aperçu au survol de toutes les tâches (journée, semaine, listes) avec les actions rapides.
+- Frise « Aujourd'hui » refaite : rail aligné, points centrés, repère « maintenant » à sa place.
+- Charge colorée : vert (léger), jaune, orange, rouge, bordeaux au-delà de 90 % de la journée habituelle, avec texte équivalent.
+- Icône **journée surchargée** (plus de 8 h ou plus de 90 %) : au survol, conseils santé (pauses, eau, repos des yeux, durées légales) et liens officiels (INRS, Service-Public, ministère du Travail).
+
+**Projet**
+- Branches `developpement` (travail courant) et `production` (versions publiées) ; script d'installation servi depuis `production`.
+- Version réelle affichée en pied de menu, y compris en local (`X.Y.Z-dev`).
+
 ## v0.2.1s — 2026-11-20
 - Image updater : cosign recompilé avec Go 1.27.4 (CVE-2026-97054, HIGH, Go stdlib), exception de délai documentée.
 

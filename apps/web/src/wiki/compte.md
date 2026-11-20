@@ -9,6 +9,7 @@ Modifier **prénom**, **nom** et **e-mail** (facultatif, il permet aussi de se c
 ## Affichage
 Les réglages proposés après l'inscription, modifiables ici à tout moment :
 - **Votre journée habituelle** (début et fin) : repère du « temps prévu » et des heures de l'agenda ;
+- **Vue semaine** : semaine par semaine, aujourd'hui en premier, ou hier puis aujourd'hui ;
 - **Afficher les week-ends** ;
 - **Agenda : seulement mes heures habituelles** ;
 - **Demander confirmation avant de déplacer une tâche**.

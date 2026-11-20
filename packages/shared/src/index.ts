@@ -120,8 +120,11 @@ export const labelTextColor = (l: Pick<Label, "fill" | "text">) =>
   l.text === "noir" ? INK : l.text === "blanc" ? WHITE : l.fill && contrastRatio(l.fill, WHITE) > contrastRatio(l.fill, INK) ? WHITE : INK;
 
 // ── Préférences d'affichage (par personne, stockées côté serveur) ──
+export const WEEK_STARTS = ["lundi", "jour", "veille"] as const;
+export type WeekStart = (typeof WEEK_STARTS)[number];
 const prefFields = {
   weekends: z.boolean(),
+  weekStart: z.enum(WEEK_STARTS), // vue semaine : du lundi, ou fenêtre glissante qui commence aujourd'hui (ou la veille)
   workHoursOnly: z.boolean(), // agenda semaine/jour : n'afficher que les heures habituelles
   dayStart: WallTime,
   dayEnd: WallTime,
@@ -137,7 +140,7 @@ export type Preferences = z.output<typeof Preferences>;
 export const PreferencesPatch = z.object(prefFields).partial().strict();
 export type PreferencesPatch = z.input<typeof PreferencesPatch>;
 export const DEFAULT_PREFS: Preferences = {
-  weekends: true, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false,
+  weekends: true, weekStart: "lundi", workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false,
 };
 
 // ── Absences (congés, arrêts, temps bloqué) ──

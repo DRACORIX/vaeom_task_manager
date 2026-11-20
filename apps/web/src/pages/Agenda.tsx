@@ -1,7 +1,7 @@
-import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
+import type { Absence, Holiday, Me, MyTeam, Task, WeekStart } from "@vaeom/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Flag, Flame, Plus, Users } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { AbsenceDialog, absenceText } from "../components/AbsenceDialog";
@@ -10,8 +10,8 @@ import { LabelBadge, taskSurface } from "../components/LabelBadge";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useTaskHover } from "../components/TaskHover";
 import {
-  type View, addDays, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, nowTime, periodLabel, range, shift,
-  startOfMonth, startOfWeek, visibleDays,
+  type View, addDays, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, nowTime, periodLabel, shift,
+  startOfMonth, visibleDays, spanLabel, weekDays,
 } from "../lib/dates";
 import { usePrefs } from "../lib/prefs";
 
@@ -74,7 +74,9 @@ export function Agenda({ me }: { me: Me }) {
   useEffect(() => save("agenda.vue", view), [view]);
   useEffect(() => save("agenda.calendrier", calendar), [calendar]);
 
-  const days = visibleDays(view, day);
+  // Vue semaine : semaine civile ou fenêtre glissante (préférence « weekStart »), week-ends selon la préférence.
+  const week = weekDays(day, prefs.weekStart, prefs.weekends);
+  const days = view === "semaine" ? week : visibleDays(view, day);
   const from = days[0]!;
   const to = days.at(-1)!;
   const teamId = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
@@ -83,13 +85,13 @@ export function Agenda({ me }: { me: Me }) {
   const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess });
   const absences = useQuery({ queryKey: ["absences", from, to, teamId], queryFn: () => api.absences(from, to, teamId), enabled: ctx.isSuccess });
 
-  const shown = useMemo(() => {
+  const shown = (() => {
     const list = tasks.data ?? [];
     if (calendar === "moi") return list.filter((t) => t.teamId === null);
     if (teamId) return list.filter((t) => t.teamId === teamId);
     return list;
-  }, [tasks.data, calendar, teamId]);
-  const d: Days = useMemo(() => {
+  })();
+  const d: Days = (() => {
     const byDay = new Map<string, Entry[]>();
     const push = (k: string, e: Entry) => byDay.set(k, [...(byDay.get(k) ?? []), e]);
     for (const t of shown) {
@@ -101,7 +103,7 @@ export function Agenda({ me }: { me: Me }) {
       for (let x = a.startDate < from ? from : a.startDate; x <= a.endDate && x <= to; x = addDays(x, 1)) absOf.set(x, [...(absOf.get(x) ?? []), a]);
     }
     return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])) };
-  }, [shown, absences.data, holidays.data, from, to]);
+  })();
   const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name;
   const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today };
 
@@ -135,7 +137,7 @@ export function Agenda({ me }: { me: Me }) {
   return (
     <>
       <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
-        <h1 className="mr-2">{periodLabel(view, day)}</h1>
+        <h1 className="mr-2">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day)}</h1>
         <div className="flex items-center gap-1">
           <button className="btn-icon" aria-label="Période précédente" title="Précédent (←)" onClick={() => setCursor(shift(view, day, -1))}><ChevronLeft aria-hidden /></button>
           <button className="btn-secondary h-8 px-3 text-sm" onClick={() => setCursor(null)} title="Aujourd'hui (t)"><CalendarDays aria-hidden />Aujourd'hui</button>
@@ -153,6 +155,14 @@ export function Agenda({ me }: { me: Me }) {
           <input type="checkbox" className="size-4 accent-accent" checked={prefs.weekends} onChange={(e) => savePrefs({ weekends: e.target.checked })} />
           Voir les week-ends
         </label>
+        {view === "semaine" && (
+          <select aria-label="Début de la semaine" title="Mémorisé dans votre compte" className="input h-8 w-auto py-0 text-sm" value={prefs.weekStart}
+            onChange={(e) => savePrefs({ weekStart: e.target.value as WeekStart })}>
+            <option value="lundi">Du lundi au {prefs.weekends ? "dimanche" : "vendredi"}</option>
+            <option value="jour">Aujourd'hui en premier</option>
+            <option value="veille">Hier, puis aujourd'hui</option>
+          </select>
+        )}
         <label className={`flex items-center gap-2 text-sm ${timed ? "text-ink-2" : "text-ink-3"}`}
           title={timed ? "Masque les heures hors de votre journée habituelle (réglable dans Compte)" : "Disponible en vue Semaine et Jour"}>
           <input type="checkbox" className="size-4 accent-accent" disabled={!timed} checked={prefs.workHoursOnly} onChange={(e) => savePrefs({ workHoursOnly: e.target.checked })} />
@@ -173,7 +183,7 @@ export function Agenda({ me }: { me: Me }) {
       {view === "trimestre" && <Quarter day={day} {...grid} />}
       {view === "mois" && <MonthView day={day} {...grid} />}
       {timed && (
-        <TimeGrid days={view === "jour" ? [day] : range(startOfWeek(day), 7).filter((x) => prefs.weekends || !isWeekend(x))}
+        <TimeGrid days={view === "jour" ? [day] : week}
           today={today} tz={tz} d={d} c={c} onDay={openDay} hours={prefs.workHoursOnly ? [prefs.dayStart, prefs.dayEnd] : null} work={[prefs.dayStart, prefs.dayEnd]}
           onCreate={(x, start) => create({ date: x, startTime: start, endTime: start ? hhmm(minutes(start) + 60) : null })} />
       )}
