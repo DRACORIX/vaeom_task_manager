@@ -52,7 +52,7 @@ function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
   const row = db
     .prepare(
       `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, u.role, s.csrf_token csrfToken, s.last_seen_at lastSeen, s.expires_at expires
-       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?`,
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND u.disabled_at IS NULL`,
     )
     .get(sha256(sid)) as (Omit<SessionUser, "sid"> & { lastSeen: string; expires: string }) | undefined;
   if (!row) return null;

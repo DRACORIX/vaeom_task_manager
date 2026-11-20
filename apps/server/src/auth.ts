@@ -13,7 +13,7 @@ const MAX_FAILS = 10;
 const LOCK_MINUTES = 15;
 const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip: string }) => `login:${req.ip}` };
 
-type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null };
+type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null; disabled_at: string | null };
 
 export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/auth/login", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
@@ -33,6 +33,11 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       }
       audit(db, req, "auth.echec", locked ? "compte verrouillé" : "", body.username);
       throw new HttpError(401, "Identifiants invalides");
+    }
+    // Compte désactivé : dit seulement après un mot de passe correct (pas d'indice pour qui devine).
+    if (u.disabled_at) {
+      audit(db, req, "auth.echec", "compte désactivé", u.username);
+      throw new HttpError(403, "Compte désactivé : contactez un administrateur");
     }
     db.prepare("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?").run(u.id);
     const old = req.cookies[COOKIE];

@@ -2,6 +2,18 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.6.0f — 2026-11-20
+**Équipes : invitations**
+- Un responsable ou un administrateur **invite** ; la personne **accepte ou refuse** depuis son tableau de bord. Personne n'entre dans une équipe sans son accord.
+- Invitations en attente visibles par les gestionnaires, avec **Retirer**. Seul un administrateur invite comme responsable. Migration 9 (`team_invitations`).
+
+**Comptes**
+- L'administrateur **désactive** un compte (sessions fermées, connexion refusée, invitations retirées), le **réactive**, ou **déverrouille** un compte bloqué après trop d'échecs. Impossible sur son propre compte ou sur le dernier administrateur actif. Journalisé.
+- Un compte désactivé n'apparaît plus dans la recherche de personnes.
+
+**Projet**
+- Nettoyage : exports morts retirés (`Username`, `validTiming`), dépendance `zod` en double retirée de l'interface (fournie par le paquet partagé), notes techniques rangées par sujet (équipes, comptes) au lieu de s'empiler dans le tutoriel de l'agenda.
+
 ## v0.5.0f — 2026-11-20
 **Rappels v2**
 - Rappel **maintenant**, à une **date précise**, ou avant le début ou l'échéance ; jusqu'à 10 rappels par tâche.

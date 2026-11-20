@@ -1,13 +1,13 @@
-import type { CreatedUser } from "@vaeom/shared";
+import type { AdminUser, CreatedUser, Me } from "@vaeom/shared";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronLeft, ChevronRight, Copy, Lock, Search, UserPlus, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, ChevronRight, Copy, Lock, LockOpen, RotateCcw, Search, UserPlus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
 
 const PAGE = 25;
 
-export function Users() {
+export function Users({ me }: { me: Me }) {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
@@ -82,6 +82,7 @@ export function Users() {
                   <th scope="col" className="px-5 py-3 font-medium">E-mail</th>
                   <th scope="col" className="px-5 py-3 font-medium">Rôle</th>
                   <th scope="col" className="px-5 py-3 font-medium">Créé le</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -90,17 +91,19 @@ export function Users() {
                     <td className="px-5 py-2.5">
                       <span className="flex items-center gap-2">
                         {u.displayName}
-                        {u.locked && <span title="Verrouillé" className="inline-flex items-center gap-1 text-sm text-danger"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />verrouillé</span>}
+                        {u.disabled && <span title="Désactivé par un administrateur : connexion impossible" className="inline-flex items-center gap-1 rounded bg-[#f5e1dc] px-1.5 text-sm text-danger"><Ban aria-hidden className="size-3.5" strokeWidth={1.5} />désactivé</span>}
+                        {u.locked && <span title="Verrouillé 15 min après trop d'échecs de connexion" className="inline-flex items-center gap-1 text-sm text-danger"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />verrouillé</span>}
                       </span>
                     </td>
                     <td className="px-5 py-2.5 text-ink-2">{u.username}</td>
                     <td className="px-5 py-2.5 text-ink-2">{u.email ?? "—"}</td>
                     <td className="px-5 py-2.5">{u.role === "admin" ? "Administrateur" : "Utilisateur"}</td>
                     <td className="px-5 py-2.5 text-ink-2 tabular-nums">{new Date(u.createdAt).toLocaleDateString("fr-FR")}</td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap"><UserActions u={u} self={u.id === me.id} /></td>
                   </tr>
                 ))}
                 {list.isSuccess && total === 0 && (
-                  <tr><td colSpan={5} className="px-5 py-8 text-center text-ink-3">Aucun compte ne correspond</td></tr>
+                  <tr><td colSpan={6} className="px-5 py-8 text-center text-ink-3">Aucun compte ne correspond</td></tr>
                 )}
               </tbody>
             </table>
@@ -150,5 +153,38 @@ function CreatedCard({ created, onClose }: { created: CreatedUser; onClose: () =
         <button className="btn-ghost" onClick={onClose}><X aria-hidden />Fermer</button>
       </div>
     </div>
+  );
+}
+
+/** Actions sur un compte : désactiver (avec confirmation), réactiver, déverrouiller. Le serveur revérifie tout. */
+function UserActions({ u, self }: { u: AdminUser; self: boolean }) {
+  const qc = useQueryClient();
+  const [ask, setAsk] = useState(false);
+  const act = useMutation({
+    mutationFn: (a: "desactiver" | "reactiver" | "deverrouiller") => api.userAction(u.id, a),
+    onSuccess: () => { setAsk(false); qc.invalidateQueries({ queryKey: ["users"] }); },
+  });
+  if (ask)
+    return (
+      <span role="group" aria-label={`Désactiver ${u.displayName}`} className="pop inline-flex items-center gap-1.5 rounded-lg bg-[#f5e1dc] p-1 pl-2 text-sm text-ink">
+        Désactiver ? Ses sessions seront fermées.
+        <button className="btn-danger h-7 px-2 text-xs" disabled={act.isPending} onClick={() => act.mutate("desactiver")}><Ban aria-hidden />Désactiver</button>
+        <button className="btn-ghost h-7 px-2 text-xs" onClick={() => setAsk(false)}><X aria-hidden />Annuler</button>
+        {act.error && <span className="text-danger">{(act.error as Error).message}</span>}
+      </span>
+    );
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      {u.locked && (
+        <button className="btn-icon" title="Déverrouiller maintenant (sinon automatique après 15 min)" aria-label={`Déverrouiller ${u.displayName}`} onClick={() => act.mutate("deverrouiller")}><LockOpen aria-hidden /></button>
+      )}
+      {u.disabled ? (
+        <button className="btn-ghost h-8 px-2 text-sm" onClick={() => act.mutate("reactiver")}><RotateCcw aria-hidden />Réactiver</button>
+      ) : (
+        <button className="btn-icon hover:text-danger" disabled={self} title={self ? "Vous ne pouvez pas désactiver votre propre compte" : "Désactiver le compte"}
+          aria-label={`Désactiver ${u.displayName}`} onClick={() => setAsk(true)}><Ban aria-hidden /></button>
+      )}
+      {act.error && !ask && <span className="text-sm text-danger">{(act.error as Error).message}</span>}
+    </span>
   );
 }

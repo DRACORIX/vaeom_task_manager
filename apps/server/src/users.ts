@@ -4,8 +4,8 @@ import { z } from "zod";
 import { audit } from "./audit.js";
 import { generatePassword } from "./bootstrap.js";
 import type { Config } from "./config.js";
-import { type Db, now } from "./db.js";
-import { HttpError, parse } from "./http.js";
+import { type Db, now, tx } from "./db.js";
+import { HttpError, IdParam, parse } from "./http.js";
 import { hashPassword } from "./passwords.js";
 import { createSession } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
@@ -29,7 +29,7 @@ export const displayName = (u: { first_name: string; last_name: string; username
 
 export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") !== "0";
 
-type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; locked_until: string | null; created_at: string };
+type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; locked_until: string | null; disabled_at: string | null; created_at: string };
 const toAdminUser = (r: Row): AdminUser => ({
   id: r.id,
   username: r.username,
@@ -37,6 +37,7 @@ const toAdminUser = (r: Row): AdminUser => ({
   email: r.email,
   role: r.role,
   locked: !!r.locked_until && Date.parse(r.locked_until) > Date.now(),
+  disabled: !!r.disabled_at,
   createdAt: r.created_at,
 });
 
@@ -98,6 +99,31 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     audit(db, req, "admin.compte_cree", u.username);
     // Mot de passe temporaire renvoyé une seule fois ; seul son haché est conservé.
     return reply.code(201).header("Cache-Control", "no-store").send({ user: toAdminUser(u), password });
+  });
+
+  // Désactiver / réactiver un compte. Désactiver ferme ses sessions et retire ses invitations en attente.
+  app.post("/api/admin/users/:id/:action", { config: { role: "admin" } }, async (req) => {
+    const id = IdParam(req.params);
+    const action = parse(z.enum(["desactiver", "reactiver", "deverrouiller"]), (req.params as { action: string }).action);
+    const u = db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row | undefined;
+    if (!u) throw new HttpError(404, "Introuvable");
+    if (action === "desactiver") {
+      if (id === req.user!.id) throw new HttpError(400, "Vous ne pouvez pas désactiver votre propre compte");
+      if (u.role === "admin" && (db.prepare("SELECT count(*) n FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?").get(id) as { n: number }).n === 0) {
+        throw new HttpError(400, "Il doit rester au moins un administrateur actif");
+      }
+      tx(db, () => {
+        db.prepare("UPDATE users SET disabled_at=coalesce(disabled_at, ?) WHERE id=?").run(now(), id);
+        db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
+        db.prepare("DELETE FROM team_invitations WHERE user_id=?").run(id);
+      });
+    } else if (action === "reactiver") {
+      db.prepare("UPDATE users SET disabled_at=NULL, failed_logins=0, locked_until=NULL WHERE id=?").run(id);
+    } else {
+      db.prepare("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?").run(id);
+    }
+    audit(db, req, `admin.compte_${action === "desactiver" ? "desactive" : action === "reactiver" ? "reactive" : "deverrouille"}`, u.username);
+    return toAdminUser(db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row);
   });
 
   app.get("/api/admin/settings", { config: { role: "admin" } }, async () => ({ registrationOpen: registrationOpen(db), timezone: timezone(db) }));

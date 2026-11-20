@@ -219,6 +219,24 @@ export const migrations: { id: number; name: string; sql: string }[] = [
         PRIMARY KEY(task_id, user_id)
       );`,
   },
+  {
+    // Comptes désactivés par l'administrateur (distinct du verrou temporaire anti-force brute) et invitations d'équipe.
+    id: 9,
+    name: "invitations-desactivation",
+    sql: `
+      ALTER TABLE users ADD COLUMN disabled_at TEXT;                -- instant ; NULL = actif
+      CREATE TABLE team_invitations(
+        id INTEGER PRIMARY KEY,
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('responsable','membre')),
+        perms INTEGER NOT NULL,
+        invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(team_id, user_id)
+      );
+      CREATE INDEX team_invitations_user ON team_invitations(user_id);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

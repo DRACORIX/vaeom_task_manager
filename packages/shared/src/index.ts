@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-export const Username = z.string().trim().min(3).max(64).regex(/^[a-zA-Z0-9._-]+$/);
 // Politique de mot de passe (décision produit 2026-11-19, écart ASVS documenté dans docs/securite/EXCEPTIONS.md) :
 // 12 à 128 caractères, au moins une minuscule, une majuscule, un chiffre et un symbole.
 // Une seule source : le formulaire (indicateur en direct) et le serveur appliquent les mêmes règles.
@@ -37,7 +36,8 @@ export const AdminUser = z.object({
   displayName: z.string(),
   email: z.string().nullable(),
   role: z.enum(["admin", "user"]),
-  locked: z.boolean(),
+  locked: z.boolean(), // verrou temporaire après trop d'échecs de connexion
+  disabled: z.boolean(), // compte désactivé par un administrateur
   createdAt: z.string(),
 });
 export type AdminUser = z.infer<typeof AdminUser>;
@@ -282,7 +282,6 @@ export function timingProblem(t: Timing): string | null {
   if (t.deadlineTime && !t.deadlineDate) return "Une heure d'échéance demande un jour d'échéance";
   return null;
 }
-export const validTiming = (t: Timing) => timingProblem(t) === null;
 const refineTiming = (t: Timing, ctx: z.RefinementCtx) => {
   const p = timingProblem(t);
   if (p) ctx.addIssue({ code: "custom", message: p, path: ["endTime"] });
@@ -388,6 +387,13 @@ export type TeamSummary = { id: number; name: string; description: string; membe
 export type TeamMember = { userId: number; username: string; displayName: string; role: "responsable" | "membre"; perms: number };
 export type TeamDetail = TeamSummary & { list: TeamMember[] };
 export type MyTeam = { id: number; name: string; role: "responsable" | "membre"; perms: number };
+/** Invitation à rejoindre une équipe : la personne l'accepte ou la refuse (aucun ajout sans son accord). */
+export const InvitationInput = z.object({ userId: z.number().int().positive(), role: TeamRole, perms: z.number().int().min(0).max(ALL_PERMS) }).strict();
+export type InvitationInput = z.input<typeof InvitationInput>;
+export type TeamInvitation = {
+  id: number; teamId: number; teamName: string; userId: number; username: string; displayName: string;
+  role: "responsable" | "membre"; perms: number; invitedBy: string; createdAt: string;
+};
 
 // ── Jours fériés ────────────────────────────────────────────────────
 export const HolidayConfig = z

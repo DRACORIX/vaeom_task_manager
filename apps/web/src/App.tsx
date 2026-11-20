@@ -64,7 +64,7 @@ export function App() {
         <Route path="/aide/:page?" element={<Help me={me.data} />} />
         <Route path="/equipes" element={<Teams me={me.data} />} />
         <Route path="/compte" element={<Account />} />
-        {admin && <Route path="/admin/utilisateurs" element={<Users />} />}
+        {admin && <Route path="/admin/utilisateurs" element={<Users me={me.data} />} />}
         {admin && <Route path="/admin/parametres" element={<Settings />} />}
         {admin && <Route path="/admin/mises-a-jour" element={<Updates />} />}
         {admin && <Route path="/admin/audit" element={<Audit />} />}

@@ -1,5 +1,5 @@
 import type {
-  Absence, AbsenceInput, AdminUserPage, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  Absence, AbsenceInput, AdminUser, AdminUserPage, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -64,6 +64,12 @@ export const api = {
   setMember: (teamId: number, userId: number, b: { role: "responsable" | "membre"; perms: number }) =>
     req<TeamDetail>("PUT", `/api/teams/${teamId}/members/${userId}`, { role: b.role, perms: b.perms }),
   removeMember: (teamId: number, userId: number) => req<TeamDetail>("DELETE", `/api/teams/${teamId}/members/${userId}`),
+  teamInvitations: (teamId: number) => req<TeamInvitation[]>("GET", `/api/teams/${teamId}/invitations`),
+  invite: (teamId: number, b: InvitationInput) => req<TeamInvitation>("POST", `/api/teams/${teamId}/invitations`, b),
+  revokeInvitation: (teamId: number, id: number) => req<void>("DELETE", `/api/teams/${teamId}/invitations/${id}`),
+  myInvitations: () => req<TeamInvitation[]>("GET", "/api/invitations/mine"),
+  answerInvitation: (id: number, answer: "accepter" | "refuser") => req<void>("POST", `/api/invitations/${id}/${answer}`),
+  userAction: (id: number, action: "desactiver" | "reactiver" | "deverrouiller") => req<AdminUser>("POST", `/api/admin/users/${id}/${action}`),
   labels: () => req<Label[]>("GET", "/api/labels"),
   createLabel: (b: LabelInput) => req<Label>("POST", "/api/labels", b),
   updateLabel: (id: number, b: LabelInput) => req<Label>("PUT", `/api/labels/${id}`, b),

@@ -6,12 +6,14 @@
 ## Créer une équipe
 **Nouvelle équipe** → nom (« Service juridique ») → **Créer**.
 
-## Ajouter des membres
+## Inviter des membres
 1. Sélectionner l'équipe à gauche.
 2. Choisir le rôle dans la liste à droite de la recherche : **Membre** ou **Responsable**.
-3. Taper 2 lettres au moins du nom, puis cliquer sur la personne.
+3. Taper 2 lettres au moins du nom, puis cliquer sur la personne : **Inviter**.
 
-Un nouveau membre reçoit **Voir** et **Ajouter des tâches**. Un responsable reçoit **tous les droits**.
+La personne reçoit l'invitation en haut de son **tableau de bord** et choisit **Accepter** ou **Refuser** : personne n'entre dans une équipe sans son accord. Les **invitations en attente** s'affichent sous la recherche, avec **Retirer** pour les annuler.
+
+À l'acceptation, un membre reçoit **Voir** et **Ajouter des tâches** ; un responsable reçoit **tous les droits**. Un compte désactivé ne peut pas être invité.
 
 ## Régler les droits
 Une ligne par membre, une case par droit, avec un effet immédiat :

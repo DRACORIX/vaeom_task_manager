@@ -1,7 +1,7 @@
 <!-- titre: Travailler en équipe | public: tous | ordre: 6 -->
 # Travailler en équipe
 
-Une **équipe** (un service, un projet) possède un **calendrier partagé**. Vous y êtes ajouté par un administrateur ou par le responsable de l'équipe.
+Une **équipe** (un service, un projet) possède un **calendrier partagé**. On vous y **invite** (administrateur ou responsable) : l'invitation apparaît en haut de votre tableau de bord, avec **Accepter** ou **Refuser**. Rien ne change tant que vous n'avez pas accepté.
 
 ## Vos droits sur le calendrier de l'équipe
 | Droit | Vous pouvez |
@@ -20,7 +20,7 @@ Vous gardez toujours **tous les droits** sur les tâches que **vous** avez cré�
 
 ## Si vous êtes responsable
 Le menu affiche **Mes équipes**. Vous pouvez :
-- **ajouter** quelqu'un : chercher son nom (2 lettres au moins), puis cliquer dessus ;
+- **inviter** quelqu'un : chercher son nom (2 lettres au moins), puis cliquer dessus ; la personne accepte ou refuse ; vous pouvez **retirer** une invitation en attente ;
 - **régler ses droits** en cochant les cases, avec un effet immédiat ;
 - **retirer** un membre.
 

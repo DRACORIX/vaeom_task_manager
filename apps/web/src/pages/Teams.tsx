@@ -1,6 +1,6 @@
 import { type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
+import { Crown, MailPlus, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
@@ -80,6 +80,10 @@ function TeamPanel({ id, admin, meId, onDeleted }: { id: number; admin: boolean;
   };
   const member = useMutation({ mutationFn: (m: { userId: number; role: "responsable" | "membre"; perms: number }) => api.setMember(id, m.userId, m), onSuccess: set });
   const remove = useMutation({ mutationFn: (userId: number) => api.removeMember(id, userId), onSuccess: set });
+  const invitations = useQuery({ queryKey: ["team-invitations", id], queryFn: () => api.teamInvitations(id) });
+  const refreshInv = () => qc.invalidateQueries({ queryKey: ["team-invitations", id] });
+  const invite = useMutation({ mutationFn: (b: { userId: number; role: "responsable" | "membre" }) => api.invite(id, { ...b, perms: b.role === "responsable" ? 63 : DEFAULT_PERMS }), onSuccess: refreshInv });
+  const revoke = useMutation({ mutationFn: (invId: number) => api.revokeInvitation(id, invId), onSuccess: refreshInv });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const del = useMutation({
     mutationFn: () => api.deleteTeam(id),
@@ -108,8 +112,23 @@ function TeamPanel({ id, admin, meId, onDeleted }: { id: number; admin: boolean;
           </div>
         )}
       </div>
-      <AddMember existing={t.list.map((m) => m.userId)} admin={admin} onAdd={(userId, role) => member.mutate({ userId, role, perms: role === "responsable" ? 63 : DEFAULT_PERMS })} />
-      <ErrorText error={member.error ?? remove.error ?? del.error} />
+      <AddMember existing={[...t.list.map((m) => m.userId), ...(invitations.data ?? []).map((i) => i.userId)]} admin={admin} onAdd={(userId, role) => invite.mutate({ userId, role })} />
+      <ErrorText error={member.error ?? remove.error ?? del.error ?? invite.error ?? revoke.error} />
+      {(invitations.data?.length ?? 0) > 0 && (
+        <div className="px-5">
+          <h3 className="mb-1.5 text-sm font-medium text-ink-2">Invitations en attente · {invitations.data!.length}</h3>
+          <ul className="stagger space-y-1">
+            {invitations.data!.map((i) => (
+              <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface-2/50 px-3 py-1.5 text-sm">
+                <MailPlus aria-hidden className="size-4 text-ink-3" strokeWidth={1.5} />
+                <span className="text-ink">{i.displayName}</span>
+                <span className="text-ink-3">{i.role === "responsable" ? "comme responsable" : "comme membre"} · par {i.invitedBy} · le {new Date(i.createdAt).toLocaleDateString("fr-FR")}</span>
+                <button className="btn-ghost ml-auto h-7 px-2 text-sm hover:text-danger" disabled={revoke.isPending} onClick={() => revoke.mutate(i.id)}><X aria-hidden />Retirer</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="overflow-x-auto border-t hairline">
         <table className="w-full text-left text-[0.9375rem]">
           <caption className="sr-only">Membres et droits sur le calendrier de l'équipe</caption>
@@ -154,12 +173,12 @@ function TeamPanel({ id, admin, meId, onDeleted }: { id: number; admin: boolean;
                 </tr>
               );
             })}
-            {t.list.length === 0 && <tr><td colSpan={TEAM_PERMS.length + 2} className="px-5 py-8 text-center text-ink-3">Aucun membre : ajoutez-en ci-dessus</td></tr>}
+            {t.list.length === 0 && <tr><td colSpan={TEAM_PERMS.length + 2} className="px-5 py-8 text-center text-ink-3">Aucun membre : invitez-en ci-dessus</td></tr>}
           </tbody>
         </table>
       </div>
       <p className="px-5 pb-5 text-sm text-ink-3">
-        Les droits portent sur le <strong className="font-medium text-ink-2">calendrier de l'équipe</strong>. Les tâches personnelles restent privées : ni l'administrateur ni le responsable ne les voient.
+        Une personne invitée rejoint l'équipe quand elle accepte (sur son tableau de bord). Les droits portent sur le <strong className="font-medium text-ink-2">calendrier de l'équipe</strong>. Les tâches personnelles restent privées : ni l'administrateur ni le responsable ne les voient.
       </p>
     </section>
   );
@@ -175,7 +194,7 @@ function AddMember({ existing, admin, onAdd }: { existing: number[]; admin: bool
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-64 flex-1">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" strokeWidth={1.5} />
-          <input className="input pl-9" type="search" placeholder="Ajouter quelqu'un : nom ou identifiant" aria-label="Rechercher une personne à ajouter" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input pl-9" type="search" placeholder="Inviter quelqu'un : nom ou identifiant" aria-label="Rechercher une personne à inviter" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {admin && (
           <select aria-label="Rôle" className="input w-auto" value={role} onChange={(e) => setRole(e.target.value as "responsable" | "membre")}>
@@ -190,11 +209,11 @@ function AddMember({ existing, admin, onAdd }: { existing: number[]; admin: bool
             <li key={u.id}>
               <button className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2" onClick={() => { onAdd(u.id, role); setQ(""); }}>
                 <span>{u.displayName} <span className="text-sm text-ink-3">{u.username}</span></span>
-                <UserPlus aria-hidden className="size-4 text-ink-2" strokeWidth={1.5} />
+                <span className="flex items-center gap-1.5 text-sm text-ink-2"><UserPlus aria-hidden className="size-4" strokeWidth={1.5} />Inviter</span>
               </button>
             </li>
           ))}
-          {res.isSuccess && found.length === 0 && <li className="px-3 py-2 text-sm text-ink-3">Personne à ajouter pour « {q} »</li>}
+          {res.isSuccess && found.length === 0 && <li className="px-3 py-2 text-sm text-ink-3">Personne à inviter pour « {q} » (déjà membre ou déjà invitée ?)</li>}
         </ul>
       )}
     </div>

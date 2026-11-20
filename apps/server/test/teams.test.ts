@@ -32,11 +32,17 @@ describe("équipes et droits", () => {
     expect((await j(app, admin, "POST", "/api/admin/teams", { name: "juridique" })).statusCode).toBe(409);
   });
 
-  it("le responsable gère les membres mais ne nomme pas de responsable", async () => {
-    const { app, db, julien, team } = await world();
-    const ok = await j(app, julien, "PUT", `/api/teams/${team.id}/members/${uid(db, "intrus")}`, { role: "membre", perms: PERM.ajouter });
-    expect(ok.statusCode).toBe(200);
-    expect(ok.json().list.find((m: { username: string }) => m.username === "intrus").perms).toBe(PERM.ajouter | PERM.voir);
+  it("le responsable invite (jamais d'ajout sans accord), gère les droits, ne nomme pas de responsable", async () => {
+    const { app, db, julien, intrus, team } = await world();
+    expect((await j(app, julien, "PUT", `/api/teams/${team.id}/members/${uid(db, "intrus")}`, { role: "membre", perms: PERM.ajouter })).statusCode).toBe(403);
+    const inv = await j(app, julien, "POST", `/api/teams/${team.id}/invitations`, { userId: uid(db, "intrus"), role: "membre", perms: PERM.ajouter });
+    expect(inv.statusCode).toBe(201);
+    expect((await j(app, julien, "POST", `/api/teams/${team.id}/invitations`, { userId: uid(db, "intrus"), role: "membre", perms: 1 })).statusCode).toBe(409);
+    expect((await j(app, julien, "POST", `/api/teams/${team.id}/invitations`, { userId: uid(db, "lea"), role: "membre", perms: 1 })).statusCode).toBe(409);
+    expect((await j(app, julien, "POST", `/api/teams/${team.id}/invitations`, { userId: uid(db, "intrus"), role: "responsable", perms: 63 })).statusCode).toBe(403);
+    const ok = await j(app, intrus, "POST", `/api/invitations/${inv.json().id}/accepter`);
+    expect(ok.statusCode).toBe(204);
+    expect((await j(app, julien, "GET", `/api/teams/${team.id}`)).json().list.find((m: { username: string }) => m.username === "intrus").perms).toBe(PERM.ajouter | PERM.voir);
     expect((await j(app, julien, "PUT", `/api/teams/${team.id}/members/${uid(db, "lea")}`, { role: "responsable", perms: 63 })).statusCode).toBe(403);
     expect((await j(app, julien, "DELETE", `/api/teams/${team.id}/members/${uid(db, "intrus")}`)).statusCode).toBe(200);
   });
@@ -88,5 +94,24 @@ describe("équipes et droits", () => {
     const r = (await j(app, lea, "GET", "/api/users/search?q=jul")).json();
     expect(r).toEqual([{ id: expect.any(Number), username: "julien", displayName: "julien" }]);
     expect((await j(app, lea, "GET", "/api/users/search?q=%25")).json()).toEqual([]);
+  });
+
+  it("invitations : seule la personne invitée répond ; refus sans effet ; un tiers ne voit rien", async () => {
+    const { app, db, admin, julien, lea, intrus, team } = await world();
+    const inv = (await j(app, julien, "POST", `/api/teams/${team.id}/invitations`, { userId: uid(db, "intrus"), role: "membre", perms: 1 })).json();
+    expect((await j(app, intrus, "GET", "/api/invitations/mine")).json()).toMatchObject([{ teamName: "Juridique", invitedBy: "julien", role: "membre" }]);
+    expect((await j(app, lea, "GET", "/api/invitations/mine")).json()).toEqual([]);
+    expect((await j(app, lea, "POST", `/api/invitations/${inv.id}/accepter`)).statusCode).toBe(404);
+    expect((await j(app, admin, "POST", `/api/invitations/${inv.id}/accepter`)).statusCode).toBe(404);
+    expect((await j(app, lea, "GET", `/api/teams/${team.id}/invitations`)).statusCode).toBe(403);
+    expect((await j(app, intrus, "GET", `/api/teams/${team.id}/invitations`)).statusCode).toBe(404);
+    expect((await j(app, intrus, "POST", `/api/invitations/${inv.id}/pirater`)).statusCode).toBe(400);
+    expect((await j(app, intrus, "POST", `/api/invitations/${inv.id}/refuser`)).statusCode).toBe(204);
+    expect((await j(app, julien, "GET", `/api/teams/${team.id}`)).json().list.map((m: { username: string }) => m.username)).not.toContain("intrus");
+    // Retrait d'une invitation par le gestionnaire.
+    const again = (await j(app, julien, "POST", `/api/teams/${team.id}/invitations`, { userId: uid(db, "intrus"), role: "membre", perms: 1 })).json();
+    expect((await j(app, julien, "GET", `/api/teams/${team.id}/invitations`)).json()).toHaveLength(1);
+    expect((await j(app, julien, "DELETE", `/api/teams/${team.id}/invitations/${again.id}`)).statusCode).toBe(204);
+    expect((await j(app, intrus, "GET", "/api/invitations/mine")).json()).toEqual([]);
   });
 });

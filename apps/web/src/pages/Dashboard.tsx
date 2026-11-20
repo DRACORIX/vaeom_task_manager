@@ -133,7 +133,8 @@ export function Dashboard({ me }: { me: Me }) {
       </header>
       <ErrorText error={ctx.error ?? all.error} />
 
-      {/* 0. Les rappels du jour, avant tout le reste */}
+      {/* 0. Invitations reçues et rappels du jour, avant tout le reste */}
+      <InvitationsBanner />
       {(todayRem.data?.length ?? 0) > 0 && <TodayReminders list={todayRem.data!} tz={tz} />}
 
       {/* 1. L'essentiel : quatre chiffres compacts et la journée */}
@@ -273,6 +274,38 @@ const progress = (t: Task, now: string) => {
   const b = minutes(t.endTime!);
   return b > a ? Math.min(1, Math.max(0, (minutes(now) - a) / (b - a))) : 0;
 };
+
+/** Invitations à rejoindre une équipe : la personne décide (rien ne se fait sans son accord). */
+function InvitationsBanner() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["my-invitations"], queryFn: api.myInvitations, refetchInterval: 5 * 60_000 });
+  const answer = useMutation({
+    mutationFn: (v: { id: number; a: "accepter" | "refuser" }) => api.answerInvitation(v.id, v.a),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["my-invitations"] });
+      qc.invalidateQueries({ queryKey: ["my-teams"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+    },
+  });
+  if (!q.data?.length) return null;
+  return (
+    <section aria-label="Invitations" className="pop mb-5 rounded-xl border border-accent/30 bg-accent-soft/50 p-3">
+      <h2 className="mb-1.5 flex items-center gap-2 px-1 text-base"><Users aria-hidden className="size-[18px] text-accent" strokeWidth={1.75} />Invitations <span className="font-sans text-sm text-ink-2">· {q.data.length}</span></h2>
+      <ul className="space-y-1">
+        {q.data.map((i) => (
+          <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface/80 px-2.5 py-1.5">
+            <span className="min-w-0 flex-1"><strong className="font-medium">{i.invitedBy}</strong> vous invite à rejoindre l'équipe <strong className="font-medium">{i.teamName}</strong>{i.role === "responsable" ? " comme responsable" : ""}.</span>
+            <span className="flex gap-1">
+              <button className="btn-primary h-8 px-3 text-sm" disabled={answer.isPending} onClick={() => answer.mutate({ id: i.id, a: "accepter" })}><Check aria-hidden />Accepter</button>
+              <button className="btn-ghost h-8 px-2 text-sm" disabled={answer.isPending} onClick={() => answer.mutate({ id: i.id, a: "refuser" })}>Refuser</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={answer.error} />
+    </section>
+  );
+}
 
 /** Bandeau du haut : rappels qui sonnent aujourd'hui (ou déjà échus), à traiter tout de suite. */
 function TodayReminders({ list, tz }: { list: DueReminder[]; tz: string }) {

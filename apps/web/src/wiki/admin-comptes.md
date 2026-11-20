@@ -21,8 +21,16 @@ Protections actives dans tous les cas :
 ## Rechercher
 La recherche porte sur le nom, le prénom, l'identifiant et l'e-mail, avec 25 comptes par page.
 
-## Mot de passe oublié, compte bloqué
-Depuis l'interface (réinitialisation, verrouillage, suppression) : prévu dans une prochaine version. En attendant, l'administrateur système le fait sur le serveur : voir [Serveur : secours et sauvegardes](admin-serveur.md).
+## Désactiver, réactiver, déverrouiller
+Dans la liste, à droite de chaque compte :
+- **Désactiver** (cercle barré), après confirmation : la personne est déconnectée de partout, ne peut plus se connecter (« Compte désactivé : contactez un administrateur ») et ses invitations en attente sont retirées. Ses tâches restent intactes. Vous ne pouvez pas désactiver votre propre compte ni le dernier administrateur actif.
+- **Réactiver** : le compte refonctionne, avec le même mot de passe.
+- **Déverrouiller** (cadenas ouvert) : après 10 échecs de connexion, un compte est **verrouillé** 15 minutes ; le bouton lève ce verrou tout de suite.
+
+Toutes ces actions sont inscrites au **Journal**.
+
+## Mot de passe oublié
+Réinitialisation et suppression d'un compte depuis l'interface : prévues dans une prochaine version. En attendant, l'administrateur système le fait sur le serveur : voir [Serveur : secours et sauvegardes](admin-serveur.md).
 
 ## Ce que vous ne voyez pas
 En tant qu'administrateur, vous gérez des **comptes**, pas du **contenu** : les tâches des personnes ne vous sont pas visibles.

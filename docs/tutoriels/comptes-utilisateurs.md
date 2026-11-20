@@ -65,4 +65,5 @@ Les administrateurs gèrent les **comptes**, pas le **contenu** : ils ne voient 
 | « Adresse e-mail déjà utilisée » | Un compte existe avec cet e-mail | Se connecter avec cet e-mail, ou en saisir un autre |
 | « Inscription fermée » | Un admin a fermé l'inscription | Demander un compte à un administrateur |
 | « Trop de requêtes » | Plus de 5 inscriptions en une heure depuis la même adresse | Attendre une heure |
-| « Identifiants invalides » | Erreur d'identifiant ou de mot de passe (le message ne précise pas lequel, par sécurité) | Vérifier ; au bout de 10 échecs, le compte est verrouillé 15 min |
+| « Identifiants invalides » | Erreur d'identifiant ou de mot de passe (le message ne précise pas lequel, par sécurité) | Vérifier ; au bout de 10 échecs, le compte est verrouillé 15 min (l'administrateur peut le **déverrouiller** dans Utilisateurs) |
+| « Compte désactivé : contactez un administrateur » | L'administrateur a désactivé le compte | L'administrateur le **réactive** dans Utilisateurs |

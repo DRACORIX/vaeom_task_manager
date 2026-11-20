@@ -117,3 +117,25 @@ describe("comptes créés par l'admin", () => {
     expect((await app.inject({ url: "/api/admin/users", headers: auth(u) })).statusCode).toBe(403);
   });
 });
+
+describe("désactivation d'un compte par l'administrateur", () => {
+  it("ferme les sessions, bloque la connexion, protège le dernier admin, réactivation", async () => {
+    const { app, db } = await makeApp();
+    const admin = await setupAdmin(app);
+    const bob = await createUser(app, db, "bob", "motdepasse-solide-2");
+    const id = (db.prepare("SELECT id FROM users WHERE username='bob'").get() as { id: number }).id;
+    const adminId = (db.prepare("SELECT id FROM users WHERE username='admin'").get() as { id: number }).id;
+    const post = (s: typeof admin, url: string) => app.inject({ method: "POST", url, headers: auth(s) });
+    expect((await post(bob, `/api/admin/users/${id}/desactiver`)).statusCode).toBe(403); // pas admin
+    expect((await post(admin, `/api/admin/users/${adminId}/desactiver`)).statusCode).toBe(400); // soi-même
+    expect((await post(admin, `/api/admin/users/${id}/supprimer`)).statusCode).toBe(400); // action inconnue
+    const r = await post(admin, `/api/admin/users/${id}/desactiver`);
+    expect(r.json()).toMatchObject({ username: "bob", disabled: true });
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: auth(bob) })).statusCode).toBe(401); // session fermée
+    const login = (password: string) => app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN }, payload: { username: "bob", password } });
+    expect((await login("mauvais-mot-de-passe-1")).statusCode).toBe(401); // aucun indice sans le bon mot de passe
+    expect((await login("motdepasse-solide-2")).statusCode).toBe(403);
+    expect((await post(admin, `/api/admin/users/${id}/reactiver`)).json().disabled).toBe(false);
+    expect((await login("motdepasse-solide-2")).statusCode).toBe(200);
+  });
+});

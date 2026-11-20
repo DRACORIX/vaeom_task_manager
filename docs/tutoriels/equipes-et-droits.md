@@ -31,11 +31,12 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 1. **Administration → Équipes → Nouvelle équipe**.
 2. Saisir le nom (« Service juridique »), puis **Créer**.
 
-## 2. Ajouter des membres
+## 2. Inviter des membres
 1. Sélectionner l'équipe dans la liste de gauche.
-2. Dans « Ajouter quelqu'un », taper au moins 2 lettres du nom ou de l'identifiant.
+2. Dans « Inviter quelqu'un », taper au moins 2 lettres du nom ou de l'identifiant.
 3. Choisir le rôle (**Membre** ou **Responsable**, administrateur seulement), puis cliquer sur la personne.
-   - Un nouveau membre reçoit par défaut **Voir** et **Ajouter des tâches**.
+4. La personne voit l'invitation en haut de son tableau de bord : **Accepter** ou **Refuser**. Tant qu'elle n'a pas répondu, l'invitation figure dans **Invitations en attente** (bouton **Retirer**).
+   - À l'acceptation, un membre reçoit par défaut **Voir** et **Ajouter des tâches**.
 
 ## 3. Régler les droits
 Cocher ou décocher les cases sur la ligne du membre. L'enregistrement est immédiat et inscrit au journal (« equipe.droits »).
@@ -63,4 +64,10 @@ Exemples :
 ## Sécurité (pour l'administrateur système)
 - Toutes les règles sont appliquées **par le serveur**. Une tâche d'une équipe dont on n'est pas membre répond « introuvable », sans révéler son existence.
 - Tests : `apps/server/test/teams.test.ts`.
-- Journal : création et suppression d'équipe, ajout et retrait de membre, changement de droits.
+- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits.
+
+## Version 0.6.0 (2026-11-20) : invitations, désactivation de compte (notes techniques)
+- **Migration 9** : `users.disabled_at` (désactivation par l'admin, distincte de `locked_until` anti-force brute) ; table `team_invitations` (unique par équipe et personne).
+- **Invitations** : `POST/GET /api/teams/:id/invitations`, `DELETE /api/teams/:id/invitations/:invId` (gestionnaires : admin ou droit « gérer », sinon 403 ou 404) ; `GET /api/invitations/mine` ; `POST /api/invitations/:id/accepter|refuser` (la personne invitée seule, sinon 404). `PUT /api/teams/:id/members/:userId` n'ajoute plus un non-membre que pour l'administrateur ; un responsable reçoit 403 « Invitez la personne ».
+- **Comptes** : `POST /api/admin/users/:id/desactiver|reactiver|deverrouiller` ; la désactivation supprime les sessions et les invitations ; `loadSession` ignore un compte désactivé ; la connexion répond 403 seulement après un mot de passe correct.
+- **Vérifier** : `npm run verify` (tests `teams.test.ts`, `users.test.ts`).

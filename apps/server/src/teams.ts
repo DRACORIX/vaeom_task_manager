@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { MemberInput, type MyTeam, type TeamDetail, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms } from "@vaeom/shared";
+import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamInvitation, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { type Db, now } from "./db.js";
@@ -96,6 +96,8 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     // Un responsable non admin ne peut ni se retirer « gérer » ni nommer d'autres responsables : seul l'admin le fait.
     if (req.user!.role !== "admin" && b.role === "responsable") throw new HttpError(403, "Seul un administrateur nomme les responsables");
     const prev = memberOf(db, id, userId);
+    // Personne n'entre dans une équipe sans son accord : un responsable invite ; seul l'administrateur ajoute directement.
+    if (!prev && req.user!.role !== "admin") throw new HttpError(403, "Invitez la personne : elle devra accepter");
     if (req.user!.role !== "admin" && prev?.role === "responsable") throw new HttpError(403, "Seul un administrateur modifie un responsable");
     const perms = normalizePerms(b.perms, b.role);
     db.prepare(
@@ -118,6 +120,71 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     return detail(db, id);
   });
 
+  // ── Invitations : un gestionnaire invite, la personne invitée accepte ou refuse ──
+  const INV = `SELECT i.id, i.team_id teamId, t.name teamName, i.user_id userId, u.username, u.first_name, u.last_name, i.role, i.perms, i.created_at createdAt,
+                      b.username b_username, b.first_name b_first, b.last_name b_last
+               FROM team_invitations i JOIN teams t ON t.id=i.team_id JOIN users u ON u.id=i.user_id LEFT JOIN users b ON b.id=i.invited_by`;
+  type InvRow = Omit<TeamInvitation, "displayName" | "invitedBy"> & { first_name: string; last_name: string; b_username: string | null; b_first: string | null; b_last: string | null };
+  const toInv = (r: InvRow): TeamInvitation => ({
+    id: r.id, teamId: r.teamId, teamName: r.teamName, userId: r.userId, username: r.username, displayName: displayName(r),
+    role: r.role, perms: r.perms, createdAt: r.createdAt,
+    invitedBy: r.b_username ? displayName({ username: r.b_username, first_name: r.b_first ?? "", last_name: r.b_last ?? "" }) : "un compte supprimé",
+  });
+  const manageOr404 = (req: FastifyRequest, id: number) => {
+    teamOr404(db, id);
+    if (!canManage(db, req, id)) throw new HttpError(req.user!.role === "admin" || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+  };
+
+  app.get("/api/teams/:id/invitations", async (req) => {
+    const id = IdParam(req.params);
+    manageOr404(req, id);
+    return (db.prepare(`${INV} WHERE i.team_id=? ORDER BY i.created_at DESC`).all(id) as InvRow[]).map(toInv);
+  });
+
+  app.post("/api/teams/:id/invitations", async (req, reply) => {
+    const id = IdParam(req.params);
+    manageOr404(req, id);
+    const b = parse(InvitationInput, req.body);
+    if (req.user!.role !== "admin" && b.role === "responsable") throw new HttpError(403, "Seul un administrateur nomme les responsables");
+    const u = db.prepare("SELECT username, disabled_at FROM users WHERE id=?").get(b.userId) as { username: string; disabled_at: string | null } | undefined;
+    if (!u || u.disabled_at) throw new HttpError(404, "Utilisateur introuvable");
+    if (memberOf(db, id, b.userId)) throw new HttpError(409, "Cette personne est déjà membre");
+    if (db.prepare("SELECT 1 FROM team_invitations WHERE team_id=? AND user_id=?").get(id, b.userId)) throw new HttpError(409, "Invitation déjà envoyée");
+    if ((db.prepare("SELECT count(*) n FROM team_invitations WHERE team_id=?").get(id) as { n: number }).n >= 200) throw new HttpError(400, "200 invitations en attente au plus");
+    const inv = Number(db.prepare("INSERT INTO team_invitations(team_id,user_id,role,perms,invited_by,created_at) VALUES(?,?,?,?,?,?)")
+      .run(id, b.userId, b.role, normalizePerms(b.perms, b.role), req.user!.id, now()).lastInsertRowid);
+    audit(db, req, "equipe.invitation", `${teamOr404(db, id).name} : ${u.username} (${b.role})`);
+    return reply.code(201).send(toInv(db.prepare(`${INV} WHERE i.id=?`).get(inv) as InvRow));
+  });
+
+  app.delete("/api/teams/:id/invitations/:invId", async (req, reply) => {
+    const id = IdParam(req.params);
+    const invId = IdParam({ id: (req.params as { invId: string }).invId });
+    manageOr404(req, id);
+    const r = db.prepare("DELETE FROM team_invitations WHERE id=? AND team_id=?").run(invId, id);
+    if (!r.changes) throw new HttpError(404, "Introuvable");
+    audit(db, req, "equipe.invitation_retiree", teamOr404(db, id).name);
+    return noContent(reply);
+  });
+
+  app.get("/api/invitations/mine", async (req) => (db.prepare(`${INV} WHERE i.user_id=? ORDER BY i.created_at DESC`).all(req.user!.id) as InvRow[]).map(toInv));
+
+  // Répondre : seule la personne invitée le peut (sinon 404, l'invitation reste invisible).
+  app.post("/api/invitations/:id/:answer", async (req, reply) => {
+    const id = IdParam(req.params);
+    const answer = parse(z.enum(["accepter", "refuser"]), (req.params as { answer: string }).answer);
+    const inv = db.prepare("SELECT team_id, role, perms FROM team_invitations WHERE id=? AND user_id=?").get(id, req.user!.id) as { team_id: number; role: "responsable" | "membre"; perms: number } | undefined;
+    if (!inv) throw new HttpError(404, "Introuvable");
+    const team = teamOr404(db, inv.team_id).name;
+    db.prepare("DELETE FROM team_invitations WHERE id=?").run(id);
+    if (answer === "accepter") {
+      db.prepare("INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO NOTHING")
+        .run(inv.team_id, req.user!.id, inv.role, normalizePerms(inv.perms, inv.role), now());
+    }
+    audit(db, req, answer === "accepter" ? "equipe.invitation_acceptee" : "equipe.invitation_refusee", team);
+    return noContent(reply);
+  });
+
   // Annuaire minimal pour ajouter des membres (nom + identifiant, jamais l'e-mail).
   app.get("/api/users/search", async (req) => {
     const q = parse(z.object({ q: z.string().trim().min(1).max(100) }), req.query);
@@ -125,7 +192,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const rows = db
       .prepare(
         `SELECT id, username, first_name, last_name FROM users
-         WHERE username LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\'
+         WHERE disabled_at IS NULL AND (username LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\')
          ORDER BY last_name, first_name LIMIT 20`,
       )
       .all(like, like, like) as { id: number; username: string; first_name: string; last_name: string }[];
