@@ -365,11 +365,26 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
     h1 = Math.ceil(Math.max(minutes(hours[1]), ...all.map((x) => x[1])) / 60);
   }
   const n = h1 - h0;
-  const y = (m: number) => ((m - h0 * 60) / 60) * HOUR_PX;
+  // Hauteur d'une heure : en « heures habituelles », la grille remplit la hauteur de l'écran (sans vide en dessous),
+  // entre 48 et 112 px (× l'échelle de police des grands écrans) ; en 24 h, hauteur fixe et défilement.
+  const [px, setPx] = useState(HOUR_PX);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const fit = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+      const avail = window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - 72 * rem;
+      setPx(Math.round(hours ? Math.min(112 * rem, Math.max(HOUR_PX * rem, avail / n)) : HOUR_PX * rem));
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(document.documentElement);
+    return () => ro.disconnect();
+  }, [hours, n]);
+  const y = (m: number) => ((m - h0 * 60) / 60) * px;
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && !hours) el.scrollTop = Math.max(Math.floor(minutes(work[0]) / 60) - 1, 0) * HOUR_PX;
-  }, [hours, work]);
+    if (el && !hours) el.scrollTop = Math.max(Math.floor(minutes(work[0]) / 60) - 1, 0) * px;
+  }, [hours, work, px]);
   useEffect(() => {
     const id = setInterval(() => setNow(nowTime(tz)), 60_000);
     return () => clearInterval(id);
@@ -408,10 +423,10 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
         </div>
       )}
       <div ref={scroller} className={`relative overflow-y-auto [scrollbar-gutter:stable] ${hours ? "" : "max-h-[calc(100vh-300px)] min-h-96"}`}>
-        <div className="grid" style={{ gridTemplateColumns: cols, height: n * HOUR_PX }}>
+        <div className="grid" style={{ gridTemplateColumns: cols, height: n * px }}>
           <div className="relative">
             {Array.from({ length: n }, (_, i) => (
-              <span key={i} className="absolute right-2 -translate-y-1/2 text-xs text-ink-3 tabular-nums" style={{ top: i ? i * HOUR_PX : 9 }}>{i + h0 ? `${i + h0}:00` : ""}</span>
+              <span key={i} className="absolute right-2 -translate-y-1/2 text-xs text-ink-3 tabular-nums" style={{ top: i ? i * px : 9 }}>{i + h0 ? `${i + h0}:00` : ""}</span>
             ))}
           </div>
           {days.map((x) => {
@@ -423,8 +438,8 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
                   const hr = i + h0;
                   const offHours = !hours && (hr * 60 < minutes(work[0]) || hr * 60 >= minutes(work[1]));
                   return (
-                    <div key={hr} onClick={() => onCreate(x, `${String(hr).padStart(2, "0")}:00`)} title={`Ajouter à ${hr}:00`}
-                      className={`h-12 cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50 ${offHours ? "bg-surface-2/25" : ""}`} />
+                    <div key={hr} onClick={() => onCreate(x, `${String(hr).padStart(2, "0")}:00`)} title={`Ajouter à ${hr}:00`} style={{ height: px }}
+                      className={`cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50 ${offHours ? "bg-surface-2/25" : ""}`} />
                   );
                 })}
                 {(d.absOf.get(x) ?? []).map((a) => {
@@ -436,8 +451,8 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
                   );
                 })}
                 {x < today && <div aria-hidden className="past-hatch pointer-events-none absolute inset-0 z-[1]" />}
-                {isToday && nowMin > h0 * 60 && <div aria-hidden className="past-hatch pointer-events-none absolute inset-x-0 top-0 z-[1]" style={{ height: Math.min(y(nowMin), n * HOUR_PX) }} />}
-                {timed.map(({ e, start, end, lane, lanes: k }) => <Timed key={e.task.id} t={e.task} c={c} top={y(start)} minutes={end - start} lane={lane} lanes={k} />)}
+                {isToday && nowMin > h0 * 60 && <div aria-hidden className="past-hatch pointer-events-none absolute inset-x-0 top-0 z-[1]" style={{ height: Math.min(y(nowMin), n * px) }} />}
+                {timed.map(({ e, start, end, lane, lanes: k }) => <Timed key={e.task.id} t={e.task} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} />)}
                 {isToday && nowMin >= h0 * 60 && nowMin <= h1 * 60 && (
                   <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent" style={{ top: y(nowMin) }}>
                     <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent" />
@@ -453,8 +468,8 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
   );
 }
 
-function Timed({ t, c, top, minutes: dur, lane, lanes: k }: { t: Task; c: Ctx; top: number; minutes: number; lane: number; lanes: number }) {
-  const h = Math.max(22, (dur / 60) * HOUR_PX - 2);
+function Timed({ t, c, top, px, minutes: dur, lane, lanes: k }: { t: Task; c: Ctx; top: number; px: number; minutes: number; lane: number; lanes: number }) {
+  const h = Math.max(22, (dur / 60) * px - 2);
   const team = c.teamName(t.teamId);
   const off = t.status === "fait" || t.cancelled;
   const hover = useTaskHover({ task: t, team, meId: c.meId, onOpen: () => c.onOpen(t) });

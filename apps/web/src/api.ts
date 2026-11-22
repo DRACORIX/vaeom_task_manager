@@ -10,6 +10,13 @@ const qs = (o: Record<string, string | number | undefined>) =>
 let csrf = "";
 export const setCsrf = (t: string) => (csrf = t);
 
+// Appelé quand le serveur répond 401 hors connexion : la session a expiré (inactivité ou durée maximale).
+let unauthorized: () => void = () => {};
+export const onUnauthorized = (cb: () => void) => {
+  unauthorized = cb;
+  return () => { unauthorized = () => {}; };
+};
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -25,6 +32,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   });
   if (r.status === 204) return undefined as T;
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && !url.startsWith("/api/auth/")) unauthorized();
   if (!r.ok) throw new ApiError(r.status, (data as { error?: string }).error ?? `Erreur ${r.status}`);
   return data as T;
 }

@@ -1,8 +1,8 @@
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ComponentType, Suspense, lazy } from "react";
+import { type ComponentType, Suspense, lazy, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
-import { api, setCsrf } from "./api";
+import { api, onUnauthorized, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
 import { Skeleton } from "./components/Skeleton";
 import { Dashboard } from "./pages/Dashboard";
@@ -35,8 +35,19 @@ export function App() {
     },
   });
 
+  // Session expirée (le serveur répond 401) : on vide les données en cache et on revient à la connexion,
+  // sur la même adresse : une fois reconnecté, on retrouve la page où l'on était.
+  const [expired, setExpired] = useState(false);
+  useEffect(() => onUnauthorized(() => {
+    if (!qc.getQueryData(["me"])) return;
+    qc.clear();
+    qc.setQueryData(["me"], null);
+    setExpired(true);
+  }), [qc]);
+
   const onAuth = (m: Me) => {
     setCsrf(m.csrfToken);
+    setExpired(false);
     qc.setQueryData(["me"], m);
   };
 
@@ -46,7 +57,7 @@ export function App() {
       <Suspense fallback={null}>
         <Routes>
           <Route path="/inscription" element={<Register onDone={onAuth} />} />
-          <Route path="*" element={<Login onDone={onAuth} />} />
+          <Route path="*" element={<Login onDone={onAuth} expired={expired} />} />
         </Routes>
       </Suspense>
     );

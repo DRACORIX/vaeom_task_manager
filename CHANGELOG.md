@@ -2,6 +2,21 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.6.1b — 2026-11-22
+**Corrections**
+- Version du pied de menu figée en `0.2.1-dev` : en développement, le serveur relit maintenant `package.json` à chaque appel (`DEV_VERSION_FILE`), sans redémarrage.
+- « C'est passé » → **Déplacer** proposait la date d'origine, si bien que valider ne changeait rien : la date proposée est maintenant le lendemain, à la même heure ; **Valider** reste grisé tant que le créneau est identique.
+- Les confirmations (« Tâche déplacée… », « Marquée faite », retour arrière) ne s'affichent qu'**après** la réponse du serveur, et seulement si la tâche renvoyée porte le changement. La confirmation ne se perd plus quand la carte se referme entre-temps.
+- La déconnexion n'est affichée que si le serveur l'a faite.
+
+**Améliorations**
+- **Session expirée** : retour automatique à l'écran de connexion, avec un message ; on retrouve la même page une fois reconnecté.
+- **Tâches** : colonne **Annulée** (glisser, ou bouton ⊘), pour sortir une tâche abandonnée de « En cours » ; la flèche ← la rétablit.
+- **Grands écrans** : contenu élargi (jusqu'à 110 rem), grille de l'agenda qui remplit la hauteur de l'écran, interface agrandie sur écran 2K/4K (de 1 à 1,5 fois au plus).
+
+**Projet**
+- Historique Git réécrit : un seul auteur (DRACORIX), sans co-auteur.
+
 ## v0.6.0f — 2026-11-20
 **Équipes : invitations**
 - Un responsable ou un administrateur **invite** ; la personne **accepte ou refuse** depuis son tableau de bord. Personne n'entre dans une équipe sans son accord.

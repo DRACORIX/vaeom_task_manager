@@ -121,7 +121,7 @@ export function Labels() {
       {q.isSuccess && q.data.length === 0 && !edit && (
         <div className="card max-w-xl text-ink-2">Aucune étiquette. Exemples utiles : « Client », « Administratif », « À relire ».</div>
       )}
-      <ul className="grid max-w-5xl gap-2 sm:grid-cols-2">
+      <ul className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
         {q.data?.map((l) => (
           <li key={l.id} className="card flex items-center gap-3 p-3" style={cardGradient([l])}>
             <LabelBadge label={l} size="md" />

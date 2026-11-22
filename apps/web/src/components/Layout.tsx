@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import { Brand } from "./Halftone";
 import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
@@ -35,8 +35,15 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const admin = me.role === "admin";
   const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
   const [confirmLogout, setConfirmLogout] = useState(false);
+  // Déconnexion affichée seulement si le serveur l'a faite (ou si la session n'existait déjà plus : 401).
+  const [logoutError, setLogoutError] = useState("");
   const logout = async () => {
-    await api.logout().catch(() => {});
+    try {
+      await api.logout();
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) return setLogoutError(`Déconnexion impossible : ${(e as Error).message}`);
+    }
+    qc.clear();
     qc.setQueryData(["me"], null);
   };
   // « ? » ouvre l'aide depuis n'importe quelle page (hors champ de saisie et hors fenêtre ouverte).
@@ -52,7 +59,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[256px_minmax(0,1fr)]">
+    <div className="min-h-screen md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
       <Backdrop />
       <aside className="relative z-10 flex flex-col gap-5 border-b hairline bg-surface/75 px-6 py-5 md:sticky md:top-0 md:h-screen md:overflow-x-hidden md:overflow-y-auto md:border-r md:border-b-0">
         <Brand />
@@ -98,6 +105,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           {confirmLogout ? (
             <div role="group" aria-label="Confirmer la déconnexion" className="space-y-2 rounded-lg bg-[#f5e1dc] p-2.5">
               <p className="px-1 text-sm text-ink">Se déconnecter ?</p>
+              {logoutError && <p role="alert" className="px-1 text-sm text-danger">{logoutError}</p>}
               <div className="flex gap-1.5">
                 <button className="btn h-8 flex-1 bg-danger px-2 text-sm text-white hover:bg-[#861f18]" onClick={logout}><Check aria-hidden />Oui</button>
                 <button className="btn-ghost h-8 flex-1 px-2 text-sm" autoFocus onClick={() => setConfirmLogout(false)}><X aria-hidden />Annuler</button>
@@ -113,7 +121,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         </div>
       </aside>
       <PastTaskPrompt meId={me.id} />
-      <main key={pathname.split("/")[1]} className="enter relative z-10 mx-auto w-full max-w-[1360px] px-6 py-8 md:px-10">{children}</main>
+      <main key={pathname.split("/")[1]} className="enter relative z-10 mx-auto w-full max-w-[110rem] px-6 py-8 md:px-10">{children}</main>
     </div>
   );
 }

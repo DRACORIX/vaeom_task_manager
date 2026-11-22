@@ -78,9 +78,16 @@ export function Dashboard({ me }: { me: Me }) {
   const [label, setLabel] = useState<string>("toutes");
   const toggle = useMutation({
     mutationFn: (t: Task) => api.patchTask(t.id, { status: t.status === "fait" ? "a_faire" : "fait" }),
-    onSuccess: (_r, t) => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      toast({ message: t.status === "fait" ? "Tâche rouverte" : "Tâche marquée faite", undo: () => api.patchTask(t.id, { status: t.status }).then(() => qc.invalidateQueries({ queryKey: ["tasks"] })) });
+    // Notification seulement si la tâche renvoyée par le serveur a bien le nouveau statut.
+    onSuccess: (r, t) => {
+      void qc.invalidateQueries({ queryKey: ["tasks"] });
+      if (r.status !== (t.status === "fait" ? "a_faire" : "fait")) return toast({ message: "Le serveur n'a pas enregistré le changement : rechargez la page" });
+      toast({
+        message: t.status === "fait" ? "Tâche rouverte" : "Tâche marquée faite",
+        undo: () => api.patchTask(t.id, { status: t.status }).then(
+          (u) => { void qc.invalidateQueries({ queryKey: ["tasks"] }); toast({ message: u.status === t.status ? "Action annulée" : "Retour arrière refusé par le serveur" }); },
+          (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
+      });
     },
   });
   // Durée de la journée de travail (préférence) : sert de référence au « temps prévu ».

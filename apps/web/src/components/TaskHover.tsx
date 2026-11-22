@@ -77,10 +77,40 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
   const [cancelAsk, setCancelAsk] = useState(false);
   const del = useMutation({ mutationFn: () => api.deleteTask(t.id), onSuccess: () => { refresh(); onDone(); toast({ message: "Tâche annulée et supprimée" }); } });
   const [to, setTo] = useState({ date: t.date ?? "", time: t.startTime ?? "" });
+  const [mismatch, setMismatch] = useState("");
   const refresh = () => qc.invalidateQueries({ queryKey: ["tasks"] });
-  const patch = useMutation({ mutationFn: (b: Parameters<typeof api.patchTask>[1]) => api.patchTask(t.id, b), onSuccess: refresh });
-  const act = (b: Parameters<typeof api.patchTask>[1], undo: Parameters<typeof api.patchTask>[1], msg: string) =>
-    patch.mutate(b, { onSuccess: () => { onDone(); toast({ message: msg, undo: () => api.patchTask(t.id, undo).then(refresh) }); } });
+  type Patch = Parameters<typeof api.patchTask>[1];
+  /** La tâche renvoyée par le serveur porte-t-elle bien ce qu'on a demandé ? Sinon, pas de « c'est fait ». */
+  const applied = (r: Task, b: Patch) => Object.entries(b).every(([k, v]) => r[k as keyof Task] === v);
+  // Confirmation dans le rappel de la mutation (et non de l'appel) : il s'exécute même si la carte disparaît
+  // entre-temps (ex. « C'est passé » qui se referme une fois la tâche déplacée).
+  const patch = useMutation({
+    mutationFn: ({ b }: { b: Patch; undo: Patch; msg: (r: Task) => string }) => api.patchTask(t.id, b),
+    onSuccess: (r, { b, undo, msg }) => {
+      void refresh();
+      if (!applied(r, b)) return setMismatch("Le serveur n'a pas enregistré la modification : rechargez la page.");
+      setMismatch("");
+      onDone();
+      toast({
+        message: msg(r),
+        undo: () => api.patchTask(t.id, undo).then(
+          (u) => { void refresh(); toast({ message: applied(u, undo) ? "Action annulée" : "Retour arrière refusé par le serveur" }); },
+          (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
+      });
+    },
+  });
+  const act = (b: Patch, undo: Patch, msg: (r: Task) => string) => patch.mutate({ b, undo, msg });
+  // Tâche passée : on propose demain à la même heure (déplacer au même créneau ne changerait rien).
+  const openMove = () => {
+    const end = t.date ? new Date(`${t.date}T${t.endTime ?? t.startTime ?? "23:59"}`) : null;
+    if (end && end.getTime() < Date.now()) {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      setTo({ date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, time: t.startTime ?? "" });
+    }
+    setMoving(true);
+  };
+  const same = to.date === (t.date ?? "") && (!t.startTime || to.time === t.startTime);
   const done = t.status === "fait";
   const head = labelStyle(t.labels[0] ?? { fill: null, outline: null, pattern: "aucun", patternColor: "#000000", text: "auto" });
   return (
@@ -113,8 +143,10 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
               {t.startTime && <input type="time" step={300} aria-label="Nouvelle heure de début" className="input h-9 w-28" value={to.time} onChange={(e) => setTo({ ...to, time: e.target.value })} />}
             </div>
             <div className="flex gap-1.5">
-              <button className="btn-primary h-8 px-3 text-sm" disabled={!to.date || patch.isPending}
-                onClick={() => act({ date: to.date, ...(t.startTime && to.time ? { startTime: to.time } : {}) }, { date: t.date, startTime: t.startTime, endTime: t.endTime }, `Tâche déplacée au ${longDate(to.date).toLowerCase()}`)}>
+              <button className="btn-primary h-8 px-3 text-sm" disabled={!to.date || same || patch.isPending}
+                title={!to.date ? "Choisissez un jour" : same ? "Choisissez un autre jour ou une autre heure" : undefined}
+                onClick={() => act({ date: to.date, ...(t.startTime && to.time ? { startTime: to.time } : {}) }, { date: t.date, startTime: t.startTime, endTime: t.endTime },
+                  (r) => `Tâche déplacée au ${longDate(r.date!).toLowerCase()}${r.startTime ? ` à ${r.startTime}` : ""}`)}>
                 <Check aria-hidden />Valider
               </button>
               <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setMoving(false)}><X aria-hidden />Annuler</button>
@@ -127,7 +159,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
             <p className="text-ink">Annuler « {t.title} » ?</p>
             <div className="flex flex-wrap gap-1.5">
               <button className="btn-secondary h-8 px-2.5 text-sm" disabled={patch.isPending}
-                onClick={() => act({ cancelled: true }, { cancelled: false }, "Tâche annulée (gardée, barrée)")}><Ban aria-hidden />Garder, barrée</button>
+                onClick={() => act({ cancelled: true }, { cancelled: false }, () => "Tâche annulée (gardée, barrée)")}><Ban aria-hidden />Garder, barrée</button>
               <button className="btn-danger h-8 px-2.5 text-sm" disabled={!t.canDelete || del.isPending} title={t.canDelete ? "Définitif : la tâche et ses rappels disparaissent" : "Droit « Supprimer » requis sur ce calendrier"}
                 onClick={() => del.mutate()}><Trash2 aria-hidden />Supprimer</button>
               <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setCancelAsk(false)}><X aria-hidden />Retour</button>
@@ -136,16 +168,17 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
           </div>
         )}
         <ErrorText error={patch.error ?? del.error} />
+        {mismatch && <p role="alert" className="text-sm text-danger">{mismatch}</p>}
       </div>
       <div className="flex flex-wrap gap-1 border-t hairline px-3 py-2.5">
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canEdit} title={t.canEdit ? undefined : "Droit « Modifier » requis sur ce calendrier"}
-          onClick={() => act({ status: done ? "a_faire" : "fait" }, { status: t.status }, done ? "Tâche rouverte" : "Tâche marquée faite")}>
+          onClick={() => act({ status: done ? "a_faire" : "fait" }, { status: t.status }, () => (done ? "Tâche rouverte" : "Tâche marquée faite"))}>
           {done ? <><RotateCcw aria-hidden />Rouvrir</> : <><Check aria-hidden className="text-ok" />Faite</>}
         </button>
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canReschedule || moving} title={t.canReschedule ? "Changer le jour ou l'heure" : "Droit « Replanifier » requis sur ce calendrier"}
-          onClick={() => setMoving(true)}><MoveRight aria-hidden />Déplacer</button>
+          onClick={openMove}><MoveRight aria-hidden />Déplacer</button>
         <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" disabled={!t.canEdit} title={t.canEdit ? (t.cancelled ? "Rétablir la tâche" : "La garder barrée, ou la supprimer") : "Droit « Modifier » requis sur ce calendrier"}
-          onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, "Tâche rétablie") : setCancelAsk(true))}>
+          onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, () => "Tâche rétablie") : setCancelAsk(true))}>
           {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler la tâche</>}
         </button>
         {extra}

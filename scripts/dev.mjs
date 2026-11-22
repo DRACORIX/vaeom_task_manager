@@ -2,8 +2,7 @@
 // Vérifie d'abord que les ports sont libres (un ancien `npm run dev` oublié est la cause n°1 de « Origine refusée »).
 // À l'arrêt (Ctrl+C), tout l'arbre de processus est tué : aucun port ne reste occupé.
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { URL } from "node:url";
+import { URL, fileURLToPath } from "node:url";
 import net from "node:net";
 import console from "node:console";
 import process from "node:process";
@@ -24,9 +23,8 @@ if (taken.length) {
 }
 
 const win = process.platform === "win32";
-// Version affichée en pied de menu : celle du package.json, suffixée « -dev ».
-const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const env = { ...process.env, APP_VERSION: process.env.APP_VERSION ?? `${version}-dev` };
+// Version affichée en pied de menu : le serveur relit le package.json à chaque appel (voir DEV_VERSION_FILE).
+const env = { ...process.env, DEV_VERSION_FILE: fileURLToPath(new URL("../package.json", import.meta.url)) };
 const procs = ["@vaeom/server", "@vaeom/web"].map((w) =>
   spawn(`npm run dev -w ${w}`, { stdio: "inherit", shell: true, detached: !win, env }),
 );

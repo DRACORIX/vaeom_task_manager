@@ -13,6 +13,8 @@ const Env = z.object({
   UPDATER_TOKEN: z.string().min(32),
   TRUST_PROXY: z.string().default("loopback,uniquelocal"),
   APP_VERSION: z.string().default("0.0.0-dev"),
+  // Développement seulement : package.json relu à chaque appel de /api/version (suffixe « -dev »).
+  DEV_VERSION_FILE: z.string().optional(),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug"]).default("info"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),

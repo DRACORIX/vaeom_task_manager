@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { UpdateStatus } from "@vaeom/shared";
 import { audit } from "./audit.js";
@@ -35,9 +36,20 @@ export async function updateRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return call("/apply", "POST");
   });
 
-  app.get("/api/version", async () => ({ version: cfg.APP_VERSION }));
+  app.get("/api/version", async () => ({ version: devVersion(cfg.DEV_VERSION_FILE) ?? cfg.APP_VERSION }));
 }
 
 function logWarn(app: FastifyInstance, e: unknown) {
   app.log.warn({ err: e instanceof Error ? e.message : String(e) }, "updater injoignable");
+}
+
+/** En développement, la version suit le package.json sans redémarrer ; en production, APP_VERSION fait foi. */
+function devVersion(file: string | undefined) {
+  if (!file) return null;
+  try {
+    const v = (JSON.parse(readFileSync(file, "utf8")) as { version?: unknown }).version;
+    return typeof v === "string" ? `${v}-dev` : null;
+  } catch {
+    return null;
+  }
 }

@@ -12,13 +12,19 @@ import { usePrefs } from "../lib/prefs";
 
 const short = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-const COLS: { key: Task["status"]; label: string; empty: string }[] = [
+/** « annule » n'est pas un statut : c'est l'indicateur `cancelled` du serveur, rangé dans sa propre colonne pour faire le ménage. */
+type Col = Task["status"] | "annule";
+const COLS: { key: Col; label: string; empty: string }[] = [
   { key: "a_faire", label: "À faire", empty: "Rien en attente" },
   { key: "en_cours", label: "En cours", empty: "Rien en cours · glissez une carte ici" },
   { key: "fait", label: "Fait", empty: "Rien de terminé pour l'instant" },
+  { key: "annule", label: "Annulée", empty: "Glissez ici une tâche abandonnée : elle sort de « En cours » et du temps prévu" },
 ];
-const colLabel = (s: Task["status"]) => COLS.find((c) => c.key === s)!.label;
-type Move = { task: Task; to: Task["status"] };
+const colLabel = (c: Col) => COLS.find((x) => x.key === c)!.label;
+const colOf = (t: Pick<Task, "status" | "cancelled">): Col => (t.cancelled ? "annule" : t.status);
+/** Ce qu'il faut envoyer au serveur pour ranger la tâche dans une colonne. */
+const patchFor = (to: Col) => (to === "annule" ? { cancelled: true } : { status: to, cancelled: false });
+type Move = { task: Task; to: Col };
 
 export function Tasks({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -28,10 +34,10 @@ export function Tasks({ me }: { me: Me }) {
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const invalidate = () => qc.invalidateQueries({ queryKey: ["tasks"] });
   const create = useMutation({ mutationFn: api.createTask, onSuccess: invalidate });
-  const patch = useMutation({ mutationFn: ({ id, status }: { id: number; status: Task["status"] }) => api.patchTask(id, { status }), onSuccess: invalidate });
+  const patch = useMutation({ mutationFn: ({ id, to }: { id: number; to: Col }) => api.patchTask(id, patchFor(to)), onSuccess: invalidate });
   const del = useMutation({ mutationFn: api.deleteTask, onSuccess: invalidate });
   const [title, setTitle] = useState("");
-  const [over, setOver] = useState<Task["status"] | null>(null);
+  const [over, setOver] = useState<Col | null>(null);
   const [pending, setPending] = useState<Move | null>(null);
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
@@ -41,22 +47,29 @@ export function Tasks({ me }: { me: Me }) {
     if (!title.trim()) return;
     create.mutate({ title }, { onSuccess: () => setTitle("") });
   };
-  /** Déplacement validé : appel serveur (qui revérifie le droit), puis notification avec retour arrière. */
+  /**
+   * Déplacement validé : appel serveur (qui revérifie le droit). La notification ne s'affiche que si la tâche
+   * renvoyée par le serveur est bien dans la colonne demandée ; sinon, message d'erreur.
+   */
   const move = ({ task, to }: Move) => {
-    const from = task.status;
-    patch.mutate({ id: task.id, status: to }, {
-      onSuccess: () => toast({
-        message: <>Tâche déplacée dans « {colLabel(to)} »</>,
-        undo: () => patch.mutate({ id: task.id, status: from }, { onSuccess: () => toast({ message: <>Retour dans « {colLabel(from)} »</> }) }),
-      }),
+    const from = colOf(task);
+    const restore = from === "annule" ? { status: task.status, cancelled: true } : { status: task.status, cancelled: false };
+    patch.mutate({ id: task.id, to }, {
+      onSuccess: (r) => colOf(r) === to
+        ? toast({
+          message: <>Tâche déplacée dans « {colLabel(to)} »</>,
+          undo: () => api.patchTask(task.id, restore).then((b) => { invalidate(); toast({ message: colOf(b) === from ? <>Retour dans « {colLabel(from)} »</> : "Retour arrière refusé par le serveur" }); },
+            (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
+        })
+        : toast({ message: "Le serveur n'a pas enregistré le déplacement : rechargez la page" }),
     });
   };
   const request = (m: Move) => {
-    if (m.task.status === m.to) return;
+    if (colOf(m.task) === m.to) return;
     if (prefs.confirmMoves) setPending(m);
     else move(m);
   };
-  const onDrop = (e: DragEvent, to: Task["status"]) => {
+  const onDrop = (e: DragEvent, to: Col) => {
     e.preventDefault();
     setOver(null);
     const t = q.data?.find((x) => x.id === Number(e.dataTransfer.getData("text/x-vaeom-task")));
@@ -71,18 +84,18 @@ export function Tasks({ me }: { me: Me }) {
         <button className="btn-primary shrink-0" disabled={create.isPending || !title.trim()} title={title.trim() ? undefined : "Saisissez d'abord un titre"}><Plus aria-hidden />Ajouter</button>
       </form>
       <ErrorText error={q.error ?? create.error ?? patch.error ?? del.error} />
-      <div className="grid items-start gap-5 md:grid-cols-3">
+      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLS.map((c, i) => {
-          const items = (q.data ?? []).filter((t) => t.status === c.key).sort((a, b) => Number(a.cancelled) - Number(b.cancelled) || Number(b.important) - Number(a.important));
+          const items = (q.data ?? []).filter((t) => colOf(t) === c.key).sort((a, b) => Number(b.important) - Number(a.important));
           return (
             <section key={c.key} aria-labelledby={`col-${c.key}`}
               onDragOver={(e) => { e.preventDefault(); setOver(c.key); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }} onDrop={(e) => onDrop(e, c.key)}
-              className={`min-h-48 rounded-xl border p-4 transition-colors duration-200 ${over === c.key ? "border-dashed border-accent bg-accent-soft/25" : "hairline bg-surface/60"}`}>
+              className={`min-h-48 rounded-xl border p-4 transition-colors duration-200 ${over === c.key ? "border-dashed border-accent bg-accent-soft/25" : c.key === "annule" ? "hairline bg-surface-2/40" : "hairline bg-surface/60"}`}>
               <h2 id={`col-${c.key}`} className="mb-3 flex items-baseline justify-between px-1 text-lg">
-                {c.label} <span className="meta font-sans">{items.length}</span>
+                <span className="flex items-center gap-1.5">{c.key === "annule" && <Ban aria-hidden className="size-4 text-ink-3" strokeWidth={1.75} />}{c.label}</span> <span className="meta font-sans">{items.length}</span>
               </h2>
               {items.length === 0 && q.isSuccess && (
-                <div className="flex flex-col items-center gap-2 py-8 text-sm text-ink-3">
+                <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-ink-3">
                   <Halftone shape="disque" cols={11} rows={11} className="size-10 text-dot opacity-40" />
                   {c.empty}
                 </div>
@@ -90,7 +103,7 @@ export function Tasks({ me }: { me: Me }) {
               <ul className="space-y-2.5">
                 {items.map((t) => (
                   <Card key={t.id} t={t} meId={me.id} team={teams.data?.find((x) => x.id === t.teamId)?.name}
-                    prev={COLS[i - 1]} next={COLS[i + 1]} onMove={(to) => request({ task: t, to })} onOpen={() => setDialog({ task: t })}
+                    prev={c.key === "annule" ? { key: t.status, label: `Rétablir dans « ${colLabel(t.status)} »` } : COLS[i - 1]} next={c.key === "annule" || c.key === "fait" ? undefined : COLS[i + 1]} onMove={(to) => request({ task: t, to })} onOpen={() => setDialog({ task: t })}
                     confirmDel={confirmDel === t.id} onAskDelete={() => setConfirmDel(t.id)} onCancelDelete={() => setConfirmDel(null)}
                     onDelete={() => { del.mutate(t.id); setConfirmDel(null); }} />
                 ))}
@@ -109,7 +122,7 @@ export function Tasks({ me }: { me: Me }) {
 }
 
 function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDelete, onCancelDelete, onDelete }: {
-  t: Task; meId: number; team?: string; prev?: (typeof COLS)[number]; next?: (typeof COLS)[number]; onMove: (to: Task["status"]) => void; onOpen: () => void;
+  t: Task; meId: number; team?: string; prev?: { key: Col; label: string }; next?: { key: Col; label: string }; onMove: (to: Col) => void; onOpen: () => void;
   confirmDel: boolean; onAskDelete: () => void; onCancelDelete: () => void; onDelete: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
@@ -129,7 +142,6 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDele
           </span>
           {t.description && <span className="mt-1 line-clamp-2 block text-sm text-ink-2">{t.description}</span>}
         </button>
-        {t.cancelled && <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-xs text-ink-2"><Ban aria-hidden className="mr-1 inline size-3" strokeWidth={1.75} />Annulée</span>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
         {t.date ? (
@@ -154,12 +166,16 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDele
         ) : (
           <span className="ml-auto flex items-center gap-0.5">
             {prev && (
-              <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : `Vers « ${prev.label} »`} aria-label={`Déplacer « ${t.title} » vers ${prev.label}`}
+              <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : prev.key === t.status && t.cancelled ? prev.label : `Vers « ${prev.label} »`} aria-label={`Déplacer « ${t.title} » vers ${prev.label}`}
                 onClick={() => onMove(prev.key)}><ArrowLeft aria-hidden /></button>
             )}
             {next && (
               <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : `Vers « ${next.label} »`} aria-label={`Déplacer « ${t.title} » vers ${next.label}`}
                 onClick={() => onMove(next.key)}><ArrowRight aria-hidden /></button>
+            )}
+            {!t.cancelled && (
+              <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : "Ranger dans « Annulée » (gardée, hors du temps prévu)"} aria-label={`Annuler « ${t.title} »`}
+                onClick={() => onMove("annule")}><Ban aria-hidden /></button>
             )}
             <button className="btn-icon h-7 w-7 hover:text-danger" disabled={!t.canDelete} title={t.canDelete ? "Supprimer" : "Droit « Supprimer » requis"} aria-label={`Supprimer ${t.title}`} onClick={onAskDelete}>
               <Trash2 aria-hidden />
@@ -178,7 +194,7 @@ function ConfirmMove({ m, onConfirm, onCancel }: { m: Move; onConfirm: (dontAsk:
   return (
     <dialog ref={ref} onClose={onCancel} className="m-auto w-[min(440px,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-6 text-ink shadow-xl backdrop:bg-ink/25">
       <h2 className="mb-2">Déplacer la tâche ?</h2>
-      <p className="text-ink-2">« {m.task.title} » passe de <strong className="font-medium text-ink">{colLabel(m.task.status)}</strong> à <strong className="font-medium text-ink">{colLabel(m.to)}</strong>.</p>
+      <p className="text-ink-2">« {m.task.title} » passe de <strong className="font-medium text-ink">{colLabel(colOf(m.task))}</strong> à <strong className="font-medium text-ink">{colLabel(m.to)}</strong>.</p>
       <label className="mt-4 flex items-center gap-2 text-sm text-ink-2">
         <input type="checkbox" className="size-4 accent-accent" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} />Ne plus demander (modifiable dans Compte)
       </label>

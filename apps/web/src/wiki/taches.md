@@ -1,7 +1,7 @@
 <!-- titre: Les tâches | public: tous | ordre: 5 -->
 # Les tâches
 
-La page **Tâches** présente toutes vos tâches en trois colonnes : **À faire**, **En cours**, **Fait**.
+La page **Tâches** présente toutes vos tâches en quatre colonnes : **À faire**, **En cours**, **Fait** et **Annulée**.
 
 ## Ajouter rapidement
 Taper le titre dans « Nouvelle tâche », puis **Ajouter** (ou Entrée). La tâche n'a pas de date : elle est « à planifier ». Donnez-lui une date depuis l'agenda.
@@ -16,7 +16,8 @@ Cliquer sur la carte l'ouvre pour la modifier.
 
 ## Déplacer une tâche
 - **Glisser-déposer** la carte dans une autre colonne (la poignée apparaît au survol) ;
-- ou les flèches `←` `→` en bas de la carte.
+- ou les flèches `←` `→` en bas de la carte ;
+- ou le bouton **⊘** pour la ranger dans **Annulée**.
 
 Une **confirmation** s'affiche (« Déplacer la tâche ? »). Cochez **Ne plus demander** pour la supprimer ; vous la rétablissez dans **Compte → Affichage**.
 
@@ -24,8 +25,14 @@ Après le déplacement, une notification apparaît en bas à droite : « Tâche 
 
 Une carte que vous ne pouvez pas modifier (calendrier d'équipe sans le droit « Modifier ») ne se déplace pas : le curseur l'indique et le survol dit pourquoi.
 
+## Faire le ménage : la colonne « Annulée »
+Une tâche abandonnée n'a rien à faire dans « En cours ». Glissez-la dans **Annulée** (ou bouton **⊘**) : elle reste consultable, barrée, et **sort du temps prévu**. La flèche `←` la **rétablit** dans sa colonne d'origine.
+
 ## Supprimer
-La corbeille demande une confirmation. Pour garder une trace, préférez **Annuler la tâche** (survol dans l'agenda) : elle reste visible, barrée, hors statistiques, et se rétablit en un clic.
+La corbeille demande une confirmation. Pour garder une trace, préférez la colonne **Annulée** (ou **Annuler la tâche** au survol dans l'agenda) : la tâche reste visible, barrée, hors statistiques, et se rétablit en un clic.
+
+## Confirmations
+Une notification (« Tâche déplacée… », « Tâche marquée faite ») ne s'affiche **qu'après la réponse du serveur**, et seulement si la tâche renvoyée porte bien le changement. Sinon, un message d'erreur l'indique : rien n'est annoncé comme fait sans l'être.
 
 ## Importance
 Une tâche **importante** apparaît en rouge hachuré. Pour la marquer, ouvrez-la et cochez **Importante**.
