@@ -268,6 +268,12 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       CREATE UNIQUE INDEX absence_reason_team ON absence_reason_grants(absence_id, team_id) WHERE team_id IS NOT NULL;
       CREATE UNIQUE INDEX absence_reason_user ON absence_reason_grants(absence_id, user_id) WHERE user_id IS NOT NULL;`,
   },
+  {
+    // Sous-administrateurs (ADR-004). Colonne à part : changer le CHECK de users.role imposerait de recréer la table.
+    id: 12,
+    name: "sous-admins",
+    sql: `ALTER TABLE users ADD COLUMN sub_admin INTEGER NOT NULL DEFAULT 0 CHECK(sub_admin IN (0,1));`,
+  },
 ];
 
 export class DowngradeError extends Error {}

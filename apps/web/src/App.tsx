@@ -1,3 +1,4 @@
+import { isStaff } from "@vaeom/shared";
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, Suspense, lazy, useEffect, useState } from "react";
@@ -69,6 +70,7 @@ export function App() {
     return <ForcePassword me={me.data} onDone={() => qc.invalidateQueries({ queryKey: ["me"] })} onLogout={() => { qc.setQueryData(["me"], null); qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" }); }} />;
 
   const admin = me.data.role === "admin";
+  const staff = isStaff(me.data.role); // sous-admin : comptes utilisateurs, équipes, journal (le serveur l'impose)
   return (
     <Layout me={me.data}>
       <Suspense fallback={<Skeleton variant="page" />}>
@@ -82,10 +84,10 @@ export function App() {
         <Route path="/aide/:page?" element={<Help me={me.data} />} />
         <Route path="/equipes" element={<Teams me={me.data} />} />
         <Route path="/compte" element={<Account />} />
-        {admin && <Route path="/admin/utilisateurs" element={<Users me={me.data} />} />}
+        {staff && <Route path="/admin/utilisateurs" element={<Users me={me.data} />} />}
         {admin && <Route path="/admin/parametres" element={<Settings />} />}
         {admin && <Route path="/admin/mises-a-jour" element={<Updates />} />}
-        {admin && <Route path="/admin/audit" element={<Audit />} />}
+        {staff && <Route path="/admin/audit" element={<Audit />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>

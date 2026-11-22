@@ -1,4 +1,4 @@
-import { type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm } from "@vaeom/shared";
+import { type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Crown, MailPlus, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -9,7 +9,7 @@ import { ErrorText, Field, PageHeader } from "../components/Form";
 const DEFAULT_PERMS = PERM.voir | PERM.ajouter;
 
 export function Teams({ me }: { me: Me }) {
-  const admin = me.role === "admin";
+  const admin = isStaff(me.role); // administrateur ou sous-administrateur
   const qc = useQueryClient();
   const all = useQuery({ queryKey: ["teams"], queryFn: api.teams, enabled: admin });
   const mine = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams, enabled: !admin });
@@ -63,14 +63,14 @@ export function Teams({ me }: { me: Me }) {
               </button>
             ))}
           </nav>
-          {current && <TeamPanel key={current} id={current} admin={admin} meId={me.id} onDeleted={() => setSelected(null)} />}
+          {current && <TeamPanel key={current} id={current} admin={admin} chief={me.role === "admin"} meId={me.id} onDeleted={() => setSelected(null)} />}
         </div>
       )}
     </>
   );
 }
 
-function TeamPanel({ id, admin, meId, onDeleted }: { id: number; admin: boolean; meId: number; onDeleted: () => void }) {
+function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: boolean; chief: boolean; meId: number; onDeleted: () => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["team", id], queryFn: () => api.team(id) });
   const set = (t: TeamDetail) => {
@@ -141,7 +141,7 @@ function TeamPanel({ id, admin, meId, onDeleted }: { id: number; admin: boolean;
           </thead>
           <tbody>
             {t.list.map((m) => {
-              const locked = m.role === "responsable" || (!admin && m.userId === meId);
+              const locked = m.role === "responsable" || (!chief && m.userId === meId); // sous-admin : pas ses propres droits
               return (
                 <tr key={m.userId} className="border-b hairline last:border-0">
                   <td className="px-5 py-2.5">

@@ -13,7 +13,7 @@ export function pruneAudit(db: Db, days = 365) {
 }
 
 export async function auditRoutes(app: FastifyInstance, db: Db) {
-  app.get("/api/admin/audit", { config: { role: "admin" } }, async (req) => {
+  app.get("/api/admin/audit", { config: { role: "gestion" } }, async (req) => {
     const limit = Math.min(Math.max(Number((req.query as { limit?: string }).limit ?? 100) || 100, 1), 500);
     if (!Number.isFinite(limit)) throw new HttpError(400, "limit");
     return db.prepare("SELECT id,at,actor,action,ip,detail FROM audit ORDER BY id DESC LIMIT ?").all(limit);

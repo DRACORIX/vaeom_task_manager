@@ -1,3 +1,4 @@
+import { isStaff } from "@vaeom/shared";
 import type { Me } from "@vaeom/shared";
 import { useNavigate, useParams } from "react-router";
 import { Markdown } from "../components/Markdown";
@@ -16,7 +17,7 @@ export const WIKI: WikiPage[] = Object.entries(RAW)
 export function Help({ me }: { me: Me }) {
   const { page = "accueil" } = useParams();
   const navigate = useNavigate();
-  const pages = WIKI.filter((p) => p.audience === "tous" || me.role === "admin");
+  const pages = WIKI.filter((p) => p.audience === "tous" || isStaff(me.role));
   const current = pages.find((p) => p.slug === page) ?? pages[0]!;
   const go = (slug: string) => {
     navigate(`/aide/${slug}`);

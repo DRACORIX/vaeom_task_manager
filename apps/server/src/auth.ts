@@ -6,14 +6,14 @@ import type { Config } from "./config.js";
 import { type Db, tx } from "./db.js";
 import { HttpError, noContent, parse } from "./http.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./passwords.js";
-import { COOKIE, createSession, destroySession, sha256 } from "./security.js";
+import { COOKIE, createSession, destroySession, sha256, roleOf } from "./security.js";
 import { displayName } from "./users.js";
 
 const MAX_FAILS = 10;
 const LOCK_MINUTES = 15;
 const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip: string }) => `login:${req.ip}` };
 
-type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null; disabled_at: string | null; must_change_password: number };
+type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; sub_admin: number; failed_logins: number; locked_until: string | null; disabled_at: string | null; must_change_password: number };
 
 export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/auth/login", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
@@ -44,7 +44,7 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (old) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
     const csrfToken = createSession(db, cfg, req, reply, u.id);
     audit(db, req, "auth.connexion", "", u.username);
-    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken, mustChangePassword: u.must_change_password === 1 };
+    return { id: u.id, username: u.username, displayName: displayName(u), role: roleOf(u), csrfToken, mustChangePassword: u.must_change_password === 1 };
   });
 
   app.post("/api/auth/logout", async (req, reply) => {

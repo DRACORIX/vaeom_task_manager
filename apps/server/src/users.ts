@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { type AdminUser, CreateUserBody, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
+import { type AdminUser, CreateUserBody, RoleInput, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { generatePassword } from "./bootstrap.js";
@@ -8,7 +8,7 @@ import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, parse } from "./http.js";
 import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
-import { createSession } from "./security.js";
+import { createSession, roleOf } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
 
 // Inscription : limitée par IP (anti-création de masse), en plus de la limite globale.
@@ -30,18 +30,23 @@ export const displayName = (u: { first_name: string; last_name: string; username
 
 export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") !== "0";
 
-type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; locked_until: string | null; disabled_at: string | null; must_change_password: number; created_at: string };
+type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; sub_admin: number; locked_until: string | null; disabled_at: string | null; must_change_password: number; created_at: string };
 const toAdminUser = (r: Row): AdminUser => ({
   id: r.id,
   username: r.username,
   displayName: displayName(r),
   email: r.email,
-  role: r.role,
+  role: roleOf(r),
   locked: !!r.locked_until && Date.parse(r.locked_until) > Date.now(),
   disabled: !!r.disabled_at,
   tempPassword: r.must_change_password === 1,
   createdAt: r.created_at,
 });
+
+/** Un sous-administrateur ne gère que les comptes « utilisateur » (ADR-004) ; l'administrateur, tous. */
+function assertCanManage(req: { user?: { role: string } }, u: Row) {
+  if (req.user!.role !== "admin" && roleOf(u) !== "user") throw new HttpError(403, "Compte d'administration : seul un administrateur le gère");
+}
 
 async function insertUser(db: Db, b: { firstName: string; lastName: string; email: string | null }, password: string, temporary: boolean) {
   if (b.email && db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE").get(b.email)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
@@ -77,10 +82,10 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const u = await insertUser(db, b, b.password, false);
     audit(db, req, "compte.inscription", "", u.username);
     const csrfToken = createSession(db, cfg, req, reply, u.id);
-    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken, mustChangePassword: false };
+    return { id: u.id, username: u.username, displayName: displayName(u), role: roleOf(u), csrfToken, mustChangePassword: false };
   });
 
-  app.get("/api/admin/users", { config: { role: "admin" } }, async (req) => {
+  app.get("/api/admin/users", { config: { role: "gestion" } }, async (req) => {
     const q = parse(
       z.object({ q: z.string().trim().max(100).default(""), offset: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(50) }),
       req.query,
@@ -94,7 +99,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return { items: rows.map(toAdminUser), total };
   });
 
-  app.post("/api/admin/users", { config: { role: "admin" } }, async (req, reply) => {
+  app.post("/api/admin/users", { config: { role: "gestion" } }, async (req, reply) => {
     const b = parse(CreateUserBody, req.body);
     const password = generatePassword();
     const u = await insertUser(db, b, password, true);
@@ -104,11 +109,12 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   });
 
   // Désactiver / réactiver un compte. Désactiver ferme ses sessions et retire ses invitations en attente.
-  app.post("/api/admin/users/:id/:action", { config: { role: "admin" } }, async (req) => {
+  app.post("/api/admin/users/:id/:action", { config: { role: "gestion" } }, async (req) => {
     const id = IdParam(req.params);
     const action = parse(z.enum(["desactiver", "reactiver", "deverrouiller"]), (req.params as { action: string }).action);
     const u = db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row | undefined;
     if (!u) throw new HttpError(404, "Introuvable");
+    assertCanManage(req, u);
     if (action === "desactiver") {
       if (id === req.user!.id) throw new HttpError(400, "Vous ne pouvez pas désactiver votre propre compte");
       if (u.role === "admin" && (db.prepare("SELECT count(*) n FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?").get(id) as { n: number }).n === 0) {
@@ -137,10 +143,11 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   // Nouveau mot de passe temporaire, à changer à la prochaine connexion. Pas pour soi (Compte) ni pour l'admin
   // local (clé de récupération) : un admin compromis ne peut pas prendre la main sur le compte de secours.
-  app.post("/api/admin/users/:id/reinitialiser-mdp", { config: { role: "admin", rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (req, reply) => {
+  app.post("/api/admin/users/:id/reinitialiser-mdp", { config: { role: "gestion", rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (req, reply) => {
     const id = IdParam(req.params);
     const u = userOr404(id);
     if (id === req.user!.id) throw new HttpError(400, "Changez votre propre mot de passe dans Compte");
+    assertCanManage(req, u);
     if (isLocalAdmin(id)) throw new HttpError(400, "Administrateur local : réinitialisation par la clé de récupération (commande reset-admin)");
     const password = generatePassword();
     const hash = await hashPassword(password);
@@ -157,9 +164,10 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     audit(db, req, "compte.export");
     return reply.header("Cache-Control", "no-store").send(exportUser(db, req.user!.id));
   });
-  app.get("/api/admin/users/:id/export", { config: { role: "admin", rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req, reply) => {
+  app.get("/api/admin/users/:id/export", { config: { role: "gestion", rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req, reply) => {
     const id = IdParam(req.params);
     const u = userOr404(id);
+    assertCanManage(req, u);
     audit(db, req, "admin.compte_exporte", u.username);
     return reply.header("Cache-Control", "no-store").send(exportUser(db, id));
   });
@@ -179,19 +187,20 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     ).all(id, PERM.modifier, PERM.modifier, JSON.stringify(teams), teams.length) as Row[];
     return { personalTasks, teamTasks, candidates: teams.length ? rows.map((r) => ({ id: r.id, displayName: displayName(r) })) : [] };
   };
-  const deletable = (req: { user?: { id: number } }, u: Row) => {
+  const deletable = (req: { user?: { id: number; role: string } }, u: Row) => {
     if (u.id === req.user!.id) throw new HttpError(400, "Vous ne pouvez pas supprimer votre propre compte");
+    assertCanManage(req, u);
     if (isLocalAdmin(u.id)) throw new HttpError(400, "L'administrateur local ne peut pas être supprimé");
     if (u.role === "admin" && (db.prepare("SELECT count(*) n FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?").get(u.id) as { n: number }).n === 0) {
       throw new HttpError(400, "Il doit rester au moins un administrateur actif");
     }
   };
-  app.get("/api/admin/users/:id/suppression", { config: { role: "admin" } }, async (req) => {
+  app.get("/api/admin/users/:id/suppression", { config: { role: "gestion" } }, async (req) => {
     const u = userOr404(IdParam(req.params));
     deletable(req, u);
     return impact(u.id);
   });
-  app.delete("/api/admin/users/:id", { config: { role: "admin" } }, async (req, reply) => {
+  app.delete("/api/admin/users/:id", { config: { role: "gestion" } }, async (req, reply) => {
     const u = userOr404(IdParam(req.params));
     deletable(req, u);
     const b = parse(DeleteUserBody, req.body ?? {});
@@ -200,6 +209,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const moved = im.teamTasks.reduce((n, x) => n + x.count, 0);
     if (moved > 0) {
       if (!b.transferTo) throw new HttpError(400, "Choisissez qui reprend ses tâches d'équipe");
+      if (req.user!.role !== "admin" && b.transferTo === req.user!.id) throw new HttpError(403, "Un sous-administrateur ne se confie pas les tâches d'un compte supprimé");
       if (!im.candidates.some((c) => c.id === b.transferTo)) throw new HttpError(400, "Cette personne doit être active et avoir le droit « Modifier » dans chaque équipe concernée");
     } else if (b.transferTo) throw new HttpError(400, "Aucune tâche d'équipe à transférer");
     tx(db, () => {
@@ -209,6 +219,21 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const to = b.transferTo ? displayName(userOr404(b.transferTo)) : "";
     audit(db, req, "admin.compte_supprime", `${u.username} : ${im.personalTasks} tâche(s) personnelle(s) supprimée(s)${moved ? `, ${moved} tâche(s) d'équipe confiée(s) à ${to} (sans ses étiquettes personnelles)` : ""}`);
     return reply.code(204).send();
+  });
+
+  // Nommer ou révoquer un sous-administrateur : administrateur seulement. Effet immédiat (le rôle est relu à chaque requête).
+  app.post("/api/admin/users/:id/role", { config: { role: "admin" } }, async (req) => {
+    const id = IdParam(req.params);
+    const b = parse(RoleInput, req.body);
+    const u = userOr404(id);
+    if (id === req.user!.id) throw new HttpError(400, "Vous ne pouvez pas changer votre propre rôle");
+    if (u.role === "admin") throw new HttpError(400, "Un administrateur garde son rôle");
+    const sub = b.role === "sous_admin" ? 1 : 0;
+    if (u.sub_admin !== sub) {
+      db.prepare("UPDATE users SET sub_admin=? WHERE id=?").run(sub, id);
+      audit(db, req, sub ? "admin.sous_admin_nomme" : "admin.sous_admin_revoque", u.username);
+    }
+    return toAdminUser(userOr404(id));
   });
 
   app.get("/api/admin/settings", { config: { role: "admin" } }, async () => ({ registrationOpen: registrationOpen(db), timezone: timezone(db) }));

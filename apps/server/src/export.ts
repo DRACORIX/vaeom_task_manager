@@ -1,3 +1,4 @@
+import { roleOf } from "./security.js";
 import type { Db } from "./db.js";
 import { now } from "./db.js";
 import { timezone } from "./settings.js";
@@ -10,8 +11,8 @@ import { timezone } from "./settings.js";
  */
 export function exportUser(db: Db, userId: number) {
   const all = <T>(sql: string, ...p: (string | number)[]) => db.prepare(sql).all(...p) as T[];
-  const u = db.prepare("SELECT username, first_name, last_name, email, role, created_at FROM users WHERE id=?").get(userId) as
-    { username: string; first_name: string; last_name: string; email: string | null; role: string; created_at: string };
+  const u = db.prepare("SELECT username, first_name, last_name, email, role, sub_admin, created_at FROM users WHERE id=?").get(userId) as
+    { username: string; first_name: string; last_name: string; email: string | null; role: string; sub_admin: number; created_at: string };
   const prefs = db.prepare("SELECT data FROM user_prefs WHERE user_id=?").get(userId) as { data: string } | undefined;
   const labelsOf = db.prepare("SELECT l.name FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id=? ORDER BY l.name");
   const remindersOf = db.prepare(
@@ -37,7 +38,7 @@ export function exportUser(db: Db, userId: number) {
     version: 1,
     exportedAt: now(),
     timezone: timezone(db),
-    profile: { username: u.username, firstName: u.first_name, lastName: u.last_name, email: u.email, role: u.role, createdAt: u.created_at },
+    profile: { username: u.username, firstName: u.first_name, lastName: u.last_name, email: u.email, role: roleOf(u), createdAt: u.created_at },
     preferences: prefs ? (JSON.parse(prefs.data) as unknown) : null,
     labels: all("SELECT name, color, icon, pattern, fill, outline, pattern_color patternColor, text_color text, emoji, created_at createdAt FROM labels WHERE owner_id=? ORDER BY name", userId),
     tasks,

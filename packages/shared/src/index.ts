@@ -35,7 +35,7 @@ export const AdminUser = z.object({
   username: z.string(),
   displayName: z.string(),
   email: z.string().nullable(),
-  role: z.enum(["admin", "user"]),
+  role: z.enum(["admin", "sous_admin", "user"]),
   locked: z.boolean(), // verrou temporaire après trop d'échecs de connexion
   disabled: z.boolean(),
   tempPassword: z.boolean(), // mot de passe temporaire pas encore changé // compte désactivé par un administrateur
@@ -54,8 +54,13 @@ export const DeleteUserBody = z.object({ confirm: z.string().max(64), transferTo
 export type DeleteUserBody = z.infer<typeof DeleteUserBody>;
 export type InstanceSettings = { registrationOpen: boolean; timezone: string };
 
-export const Role = z.enum(["admin", "user"]);
+// ADR-004 : admin (tout), sous_admin (comptes utilisateurs, équipes, journal), user.
+export const Role = z.enum(["admin", "sous_admin", "user"]);
 export type Role = z.infer<typeof Role>;
+/** Gère les comptes utilisateurs, les équipes et lit le journal (admin ou sous-admin). */
+export const isStaff = (r: Role) => r === "admin" || r === "sous_admin";
+export const ROLE_LABEL: Record<Role, string> = { admin: "Administrateur", sous_admin: "Sous-administrateur", user: "Utilisateur" };
+export const RoleInput = z.object({ role: z.enum(["sous_admin", "user"]) }).strict();
 
 // mustChangePassword : mot de passe temporaire (créé ou réinitialisé par un admin) ; le serveur refuse tout le reste tant qu'il n'est pas changé.
 export const Me = z.object({ id: z.number().int(), username: z.string(), displayName: z.string(), role: Role, csrfToken: z.string(), mustChangePassword: z.boolean() });

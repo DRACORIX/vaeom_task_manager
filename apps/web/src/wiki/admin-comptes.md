@@ -47,5 +47,19 @@ Bouton **corbeille**. La fenêtre indique ce que la suppression emporte :
 
 Pour seulement bloquer l'accès sans rien effacer, préférez **Désactiver**.
 
+## Sous-administrateurs
+Un **sous-administrateur** aide l'administrateur au quotidien. Bouton **bouclier** sur la ligne d'un compte (administrateur seulement) : **Nommer sous-administrateur**, ou **Retirer le rôle**. Effet immédiat, sans reconnexion ; journalisé.
+
+| | Administrateur | Sous-administrateur |
+|---|---|---|
+| Créer, réinitialiser, désactiver, exporter, supprimer un compte **utilisateur** | ✓ | ✓ |
+| Les mêmes actions sur un compte **administrateur ou sous-administrateur** | ✓ | grisé |
+| Équipes : créer, supprimer, nommer les responsables | ✓ | ✓ |
+| Lire le **Journal** | ✓ | ✓ |
+| Nommer ou révoquer un sous-administrateur | ✓ | |
+| Paramètres, inscription libre, mises à jour, réponses au support | ✓ | |
+
+Le serveur applique ces règles : un bouton grisé dit pourquoi, et une requête forcée est refusée.
+
 ## Ce que vous ne voyez pas
-En tant qu'administrateur, vous gérez des **comptes**, pas du **contenu** : les tâches des personnes ne vous sont pas visibles.
+En tant qu'administrateur ou sous-administrateur, vous gérez des **comptes**, pas du **contenu** : les tâches des personnes ne vous sont pas visibles.

@@ -1,4 +1,4 @@
-import { type Me, hasPerm } from "@vaeom/shared";
+import { type Me, hasPerm, isStaff } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, Tags, UserRound, Users, X,
@@ -33,6 +33,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
   const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const admin = me.role === "admin";
+  const staff = isStaff(me.role);
   const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
   const [confirmLogout, setConfirmLogout] = useState(false);
   // Déconnexion affichée seulement si le serveur l'a faite (ou si la session n'existait déjà plus : 401).
@@ -77,17 +78,17 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Étiquettes</NavLink>
             <NavLink to="/partages" className={link}><Share2 aria-hidden />Partages</NavLink>
           </Section>
-          {(admin || manages || (myTeams.data?.length ?? 0) > 0) && (
+          {(staff || manages || (myTeams.data?.length ?? 0) > 0) && (
             <Section title="Équipe">
-              <NavLink to="/equipes" className={link}><Network aria-hidden />{admin ? "Équipes" : "Mes équipes"}</NavLink>
+              <NavLink to="/equipes" className={link}><Network aria-hidden />{staff ? "Équipes" : "Mes équipes"}</NavLink>
             </Section>
           )}
-          {admin && (
+          {staff && (
             <Section title="Administration">
               <NavLink to="/admin/utilisateurs" className={link}><Users aria-hidden />Utilisateurs</NavLink>
-              <NavLink to="/admin/parametres" className={link}><Settings2 aria-hidden />Paramètres</NavLink>
+              {admin && <NavLink to="/admin/parametres" className={link}><Settings2 aria-hidden />Paramètres</NavLink>}
               <NavLink to="/admin/audit" className={link}><ScrollText aria-hidden />Journal</NavLink>
-              <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>
+              {admin && <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>}
             </Section>
           )}
           <Section title="Aide">

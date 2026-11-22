@@ -78,6 +78,7 @@ export const api = {
   myInvitations: () => req<TeamInvitation[]>("GET", "/api/invitations/mine"),
   answerInvitation: (id: number, answer: "accepter" | "refuser") => req<void>("POST", `/api/invitations/${id}/${answer}`),
   userAction: (id: number, action: "desactiver" | "reactiver" | "deverrouiller") => req<AdminUser>("POST", `/api/admin/users/${id}/${action}`),
+  setRole: (id: number, role: "sous_admin" | "user") => req<AdminUser>("POST", `/api/admin/users/${id}/role`, { role }),
   resetPassword: (id: number) => req<CreatedUser>("POST", `/api/admin/users/${id}/reinitialiser-mdp`),
   exportUser: (id: number) => req<unknown>("GET", `/api/admin/users/${id}/export`),
   exportMe: () => req<unknown>("GET", "/api/auth/export"),

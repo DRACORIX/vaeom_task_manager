@@ -2,6 +2,14 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.9.0f — 2026-11-22
+**Sous-administrateurs**
+- L'administrateur nomme ou révoque un **sous-administrateur** (bouton bouclier, page Utilisateurs) ; effet immédiat, journalisé. Migration 12.
+- Le sous-administrateur gère les comptes **utilisateurs** (créer, réinitialiser, désactiver, exporter, supprimer), les **équipes** et lit le **Journal**. Il ne touche pas aux comptes d'administration (boutons grisés avec la raison, refus du serveur), ni aux paramètres, mises à jour et réponses au support.
+
+**Corrections**
+- Page Utilisateurs : plus de débordement horizontal quand l'encadré « Inscription libre » n'est pas affiché.
+
 ## v0.8.0f — 2026-11-22
 **Partager mon calendrier**
 - Nouveau menu **Partages** : inviter une personne à voir son calendrier personnel, avec les droits choisis (voir, modifier, replanifier, supprimer). Elle **accepte ou refuse** depuis son tableau de bord ; droits modifiables et accès retirable à tout moment.

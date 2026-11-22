@@ -31,6 +31,9 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
 | Créer, verrouiller, réinitialiser, supprimer un compte | ✓ | ✓ (sauf un admin ou un sous-admin) | |
 | Créer une équipe, nommer ses responsables | ✓ | ✓ | |
 | Lire l'audit | ✓ | ✓ | |
+| Répondre au support (statut des tickets) | ✓ | | |
+
+**v0.9.0** : `sous_admin` est stocké dans `users.sub_admin` (migration 12 : changer le `CHECK` de `users.role` aurait imposé de recréer la table, avec ses suppressions en cascade). Le rôle est calculé à chaque requête (`roleSql`/`roleOf`, `apps/server/src/security.ts`) : nommer ou révoquer prend effet sans reconnexion. Routes : `config.role = "admin"` (administrateur seul) ou `"gestion"` (administrateur ou sous-admin) ; une garde refuse au sous-admin toute action sur un compte admin ou sous-admin (`sub-admin.test.ts`). Équipes : un sous-admin ne s'ajoute pas, ne s'invite pas et ne change pas ses propres droits (sinon il se donnerait accès au contenu) ; il ne modifie ni ne retire un admin ou un sous-admin (il peut l'inviter : accord requis) ; il ne se désigne pas repreneur des tâches d'un compte supprimé. Pouvoirs hérités, assumés : l'export d'un compte contient ses tâches personnelles, et la réinitialisation donne un mot de passe temporaire ; les deux sont journalisés.
 
 ### 2. Équipes
 - `team_members(team_id, user_id, role, max_perms)`, avec `role` ∈ {`responsable`, `membre`}. Une équipe peut avoir plusieurs responsables, et un utilisateur peut n'appartenir à aucune équipe.

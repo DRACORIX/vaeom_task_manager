@@ -1,5 +1,6 @@
+import { roleOf } from "./security.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamInvitation, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms } from "@vaeom/shared";
+import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamInvitation, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms, isStaff } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { type Db, now } from "./db.js";
@@ -12,11 +13,21 @@ type MemberRow = { user_id: number; role: "responsable" | "membre"; perms: numbe
 export const memberOf = (db: Db, teamId: number, userId: number) =>
   db.prepare("SELECT user_id, role, perms FROM team_members WHERE team_id=? AND user_id=?").get(teamId, userId) as MemberRow | undefined;
 
-/** Gérer les membres : admin d'instance, ou membre avec le droit « gérer » (les responsables l'ont). */
+/** Gérer les membres : admin ou sous-admin d'instance, ou membre avec le droit « gérer » (les responsables l'ont). */
 function canManage(db: Db, req: FastifyRequest, teamId: number) {
-  if (req.user!.role === "admin") return true;
+  if (isStaff(req.user!.role)) return true;
   const m = memberOf(db, teamId, req.user!.id);
   return !!m && hasPerm(m.perms, "gerer");
+}
+
+/**
+ * Sous-administrateur (ADR-004) : il ne se donne pas accès au contenu d'une équipe (pas d'ajout ni de changement de ses
+ * propres droits : un autre l'invite) et ne modifie ni ne retire un administrateur ou un sous-administrateur (il peut l'inviter).
+ */
+function guardStaffTarget(req: FastifyRequest, userId: number, target: { role: string; sub_admin: number }) {
+  if (req.user!.role !== "sous_admin") return;
+  if (userId === req.user!.id) throw new HttpError(403, "Vos propres droits d'équipe sont réglés par une autre personne : demandez une invitation");
+  if (roleOf(target) !== "user") throw new HttpError(403, "Compte d'administration : invitez la personne, elle devra accepter");
 }
 
 function teamOr404(db: Db, id: number) {
@@ -39,7 +50,7 @@ function detail(db: Db, id: number): TeamDetail {
 
 export async function teamRoutes(app: FastifyInstance, db: Db) {
   // ── Administration : créer, renommer, supprimer des équipes ──
-  app.get("/api/admin/teams", { config: { role: "admin" } }, async (): Promise<TeamSummary[]> => {
+  app.get("/api/admin/teams", { config: { role: "gestion" } }, async (): Promise<TeamSummary[]> => {
     const teams = db.prepare("SELECT id FROM teams ORDER BY name").all() as { id: number }[];
     return teams.map(({ id }) => {
       const { list: _list, ...s } = detail(db, id);
@@ -47,7 +58,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     });
   });
 
-  app.post("/api/admin/teams", { config: { role: "admin" } }, async (req, reply) => {
+  app.post("/api/admin/teams", { config: { role: "gestion" } }, async (req, reply) => {
     const b = parse(TeamInput, req.body);
     if (db.prepare("SELECT 1 FROM teams WHERE name=?").get(b.name)) throw new HttpError(409, "Une équipe porte déjà ce nom");
     const id = Number(db.prepare("INSERT INTO teams(name,description,created_at) VALUES(?,?,?)").run(b.name, b.description, now()).lastInsertRowid);
@@ -55,7 +66,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     return reply.code(201).send(detail(db, id));
   });
 
-  app.patch("/api/admin/teams/:id", { config: { role: "admin" } }, async (req) => {
+  app.patch("/api/admin/teams/:id", { config: { role: "gestion" } }, async (req) => {
     const id = IdParam(req.params);
     const t = teamOr404(db, id);
     const b = parse(TeamPatch, req.body);
@@ -65,7 +76,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     return detail(db, id);
   });
 
-  app.delete("/api/admin/teams/:id", { config: { role: "admin" } }, async (req, reply) => {
+  app.delete("/api/admin/teams/:id", { config: { role: "gestion" } }, async (req, reply) => {
     const id = IdParam(req.params);
     const t = teamOr404(db, id);
     // Les tâches du calendrier d'équipe reviennent à leurs auteurs (team_id → NULL, ON DELETE SET NULL).
@@ -81,7 +92,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
 
   app.get("/api/teams/:id", async (req) => {
     const id = IdParam(req.params);
-    if (req.user!.role !== "admin" && !memberOf(db, id, req.user!.id)) throw new HttpError(404, "Introuvable");
+    if (!isStaff(req.user!.role) && !memberOf(db, id, req.user!.id)) throw new HttpError(404, "Introuvable");
     return detail(db, id);
   });
 
@@ -89,16 +100,17 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const id = IdParam(req.params);
     const userId = IdParam({ id: (req.params as { userId: string }).userId });
     teamOr404(db, id);
-    if (!canManage(db, req, id)) throw new HttpError(req.user!.role === "admin" || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+    if (!canManage(db, req, id)) throw new HttpError(isStaff(req.user!.role) || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
     const b = parse(MemberInput, req.body);
-    const u = db.prepare("SELECT username FROM users WHERE id=?").get(userId) as { username: string } | undefined;
+    const u = db.prepare("SELECT username, role, sub_admin FROM users WHERE id=?").get(userId) as { username: string; role: string; sub_admin: number } | undefined;
     if (!u) throw new HttpError(404, "Utilisateur introuvable");
+    guardStaffTarget(req, userId, u);
     // Un responsable non admin ne peut ni se retirer « gérer » ni nommer d'autres responsables : seul l'admin le fait.
-    if (req.user!.role !== "admin" && b.role === "responsable") throw new HttpError(403, "Seul un administrateur nomme les responsables");
+    if (!isStaff(req.user!.role) && b.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur nomme les responsables");
     const prev = memberOf(db, id, userId);
     // Personne n'entre dans une équipe sans son accord : un responsable invite ; seul l'administrateur ajoute directement.
-    if (!prev && req.user!.role !== "admin") throw new HttpError(403, "Invitez la personne : elle devra accepter");
-    if (req.user!.role !== "admin" && prev?.role === "responsable") throw new HttpError(403, "Seul un administrateur modifie un responsable");
+    if (!prev && !isStaff(req.user!.role)) throw new HttpError(403, "Invitez la personne : elle devra accepter");
+    if (!isStaff(req.user!.role) && prev?.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur modifie un responsable");
     const perms = normalizePerms(b.perms, b.role);
     db.prepare(
       "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
@@ -111,10 +123,11 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const id = IdParam(req.params);
     const userId = IdParam({ id: (req.params as { userId: string }).userId });
     const t = teamOr404(db, id);
-    if (!canManage(db, req, id)) throw new HttpError(req.user!.role === "admin" || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+    if (!canManage(db, req, id)) throw new HttpError(isStaff(req.user!.role) || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
     const prev = memberOf(db, id, userId);
     if (!prev) throw new HttpError(404, "Introuvable");
-    if (req.user!.role !== "admin" && prev.role === "responsable") throw new HttpError(403, "Seul un administrateur retire un responsable");
+    guardStaffTarget(req, userId, db.prepare("SELECT role, sub_admin FROM users WHERE id=?").get(userId) as { role: string; sub_admin: number });
+    if (!isStaff(req.user!.role) && prev.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur retire un responsable");
     db.prepare("DELETE FROM team_members WHERE team_id=? AND user_id=?").run(id, userId);
     audit(db, req, "equipe.membre_retire", `${t.name} : utilisateur ${userId}`);
     return detail(db, id);
@@ -132,7 +145,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
   });
   const manageOr404 = (req: FastifyRequest, id: number) => {
     teamOr404(db, id);
-    if (!canManage(db, req, id)) throw new HttpError(req.user!.role === "admin" || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+    if (!canManage(db, req, id)) throw new HttpError(isStaff(req.user!.role) || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
   };
 
   app.get("/api/teams/:id/invitations", async (req) => {
@@ -145,9 +158,10 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const id = IdParam(req.params);
     manageOr404(req, id);
     const b = parse(InvitationInput, req.body);
-    if (req.user!.role !== "admin" && b.role === "responsable") throw new HttpError(403, "Seul un administrateur nomme les responsables");
+    if (!isStaff(req.user!.role) && b.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur nomme les responsables");
     const u = db.prepare("SELECT username, disabled_at FROM users WHERE id=?").get(b.userId) as { username: string; disabled_at: string | null } | undefined;
     if (!u || u.disabled_at) throw new HttpError(404, "Utilisateur introuvable");
+    if (req.user!.role === "sous_admin" && b.userId === req.user!.id) throw new HttpError(403, "Un sous-administrateur ne s'invite pas lui-même");
     if (memberOf(db, id, b.userId)) throw new HttpError(409, "Cette personne est déjà membre");
     if (db.prepare("SELECT 1 FROM team_invitations WHERE team_id=? AND user_id=?").get(id, b.userId)) throw new HttpError(409, "Invitation déjà envoyée");
     if ((db.prepare("SELECT count(*) n FROM team_invitations WHERE team_id=?").get(id) as { n: number }).n >= 200) throw new HttpError(400, "200 invitations en attente au plus");

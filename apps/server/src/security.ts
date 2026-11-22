@@ -17,12 +17,17 @@ const TEMP_OK = new Set(["/api/auth/me", "/api/auth/password", "/api/auth/logout
 declare module "fastify" {
   interface FastifyContextConfig {
     public?: boolean;
-    role?: Role;
+    /** admin : administrateur seulement ; gestion : administrateur ou sous-administrateur. */
+    role?: "admin" | "gestion";
   }
   interface FastifyRequest {
     user?: SessionUser;
   }
 }
+
+/** Rôle d'instance calculé en SQL (users.role + users.sub_admin). */
+export const roleSql = (u = "u") => `CASE WHEN ${u}.role='admin' THEN 'admin' WHEN ${u}.sub_admin=1 THEN 'sous_admin' ELSE 'user' END`;
+export const roleOf = (u: { role: string; sub_admin: number }): Role => (u.role === "admin" ? "admin" : u.sub_admin === 1 ? "sous_admin" : "user");
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 export const token = (bytes = 32) => randomBytes(bytes).toString("base64url");
@@ -53,7 +58,7 @@ export function destroySession(db: Db, reply: FastifyReply, sid: string) {
 function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
   const row = db
     .prepare(
-      `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, u.role, s.csrf_token csrfToken, u.must_change_password mcp, s.last_seen_at lastSeen, s.expires_at expires
+      `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, ${roleSql()} role, s.csrf_token csrfToken, u.must_change_password mcp, s.last_seen_at lastSeen, s.expires_at expires
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND u.disabled_at IS NULL`,
     )
     .get(sha256(sid)) as (Omit<SessionUser, "sid" | "mustChangePassword"> & { mcp: number; lastSeen: string; expires: string }) | undefined;
@@ -119,7 +124,8 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
       if (typeof h !== "string" || !safeEqual(h, req.user.csrfToken)) throw new HttpError(403, "Jeton CSRF invalide");
     }
     if (req.user.mustChangePassword && !TEMP_OK.has(req.routeOptions.url)) throw new HttpError(403, "Changez d'abord votre mot de passe temporaire");
-    if (rc.role && req.user.role !== rc.role) throw new HttpError(403, "Accès refusé");
+    if (rc.role === "admin" && req.user.role !== "admin") throw new HttpError(403, "Accès refusé");
+    if (rc.role === "gestion" && req.user.role === "user") throw new HttpError(403, "Accès refusé");
   });
 
   app.setErrorHandler((err, req, reply) => {

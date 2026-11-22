@@ -1,8 +1,8 @@
-import type { AdminUser, CreatedUser, Me } from "@vaeom/shared";
+import { type AdminUser, type CreatedUser, type Me, ROLE_LABEL } from "@vaeom/shared";
 import { useToast } from "../components/Toast";
 import { downloadJson, exportName } from "../lib/download";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Lock, LockOpen, RotateCcw, Search, Trash2, UserPlus, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Lock, LockOpen, RotateCcw, Search, ShieldCheck, ShieldOff, Trash2, UserPlus, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
@@ -18,7 +18,8 @@ export function Users({ me }: { me: Me }) {
     queryFn: () => api.users(search, offset, PAGE),
     placeholderData: keepPreviousData,
   });
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const admin = me.role === "admin";
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: admin });
   const toggle = useMutation({ mutationFn: api.saveSettings, onSuccess: (s) => qc.setQueryData(["settings"], s) });
 
   const [form, setForm] = useState<{ firstName: string; lastName: string; email: string } | null>(null);
@@ -41,7 +42,7 @@ export function Users({ me }: { me: Me }) {
     <>
       <PageHeader
         title="Utilisateurs"
-        intro="Les administrateurs gèrent les comptes ; ils ne voient pas les tâches des personnes."
+        intro={admin ? "Les administrateurs gèrent les comptes ; ils ne voient pas les tâches des personnes." : "Sous-administrateur : vous gérez les comptes utilisateurs (pas ceux d'administration) ; vous ne voyez pas les tâches des personnes."}
         actions={!form && <button className="btn-primary" onClick={() => { setCreated(null); setForm({ firstName: "", lastName: "", email: "" }); }}><UserPlus aria-hidden />Nouveau compte</button>}
       />
 
@@ -64,7 +65,7 @@ export function Users({ me }: { me: Me }) {
 
       {created && <CreatedCard created={created} onClose={() => setCreated(null)} />}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
+      <div className={`grid items-start gap-5 grid-cols-[minmax(0,1fr)] ${admin ? "xl:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
         <div className="card p-0">
           <div className="flex flex-wrap items-center gap-3 border-b hairline p-4">
             <div className="relative w-full max-w-sm">
@@ -100,9 +101,9 @@ export function Users({ me }: { me: Me }) {
                     </td>
                     <td className="px-5 py-2.5 text-ink-2">{u.username}</td>
                     <td className="px-5 py-2.5 text-ink-2">{u.email ?? "—"}</td>
-                    <td className="px-5 py-2.5">{u.role === "admin" ? "Administrateur" : "Utilisateur"}</td>
+                    <td className="px-5 py-2.5">{ROLE_LABEL[u.role]}</td>
                     <td className="px-5 py-2.5 text-ink-2 tabular-nums">{new Date(u.createdAt).toLocaleDateString("fr-FR")}</td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap"><UserActions u={u} self={u.id === me.id} onPassword={(r) => { setForm(null); setCreated({ ...r, reset: true }); }} /></td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap"><UserActions u={u} self={u.id === me.id} admin={admin} onPassword={(r) => { setForm(null); setCreated({ ...r, reset: true }); }} /></td>
                   </tr>
                 ))}
                 {list.isSuccess && total === 0 && (
@@ -120,7 +121,7 @@ export function Users({ me }: { me: Me }) {
           )}
         </div>
 
-        <div className="card space-y-3">
+        {admin && <div className="card space-y-3">
           <h2>Inscription libre</h2>
           <p className="text-sm text-ink-2">Permet à toute personne qui accède au serveur de créer son compte depuis la page de connexion.</p>
           <label className="flex cursor-pointer items-center justify-between gap-3">
@@ -130,7 +131,7 @@ export function Users({ me }: { me: Me }) {
             <span aria-hidden className="relative h-6 w-11 rounded-full bg-control transition-colors duration-300 peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:transition-transform after:duration-300 peer-checked:after:translate-x-5" />
           </label>
           <ErrorText error={toggle.error} />
-        </div>
+        </div>}
       </div>
     </>
   );
@@ -160,7 +161,7 @@ function CreatedCard({ created, onClose }: { created: CreatedUser & { reset?: bo
 }
 
 /** Actions sur un compte : désactiver, réactiver, déverrouiller, mot de passe, export, suppression. Le serveur revérifie tout. */
-function UserActions({ u, self, onPassword }: { u: AdminUser; self: boolean; onPassword: (r: CreatedUser) => void }) {
+function UserActions({ u, self, admin, onPassword }: { u: AdminUser; self: boolean; admin: boolean; onPassword: (r: CreatedUser) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [ask, setAsk] = useState(false);
@@ -168,6 +169,12 @@ function UserActions({ u, self, onPassword }: { u: AdminUser; self: boolean; onP
   const [deleting, setDeleting] = useState(false);
   const reset = useMutation({ mutationFn: () => api.resetPassword(u.id), onSuccess: (r) => { setAskReset(false); onPassword(r); qc.invalidateQueries({ queryKey: ["users"] }); } });
   const exp = useMutation({ mutationFn: () => api.exportUser(u.id), onSuccess: (d) => { downloadJson(d, exportName(u.username)); toast({ message: `Export de ${u.displayName} enregistré dans vos téléchargements` }); } });
+  const role = useMutation({
+    mutationFn: (r: "sous_admin" | "user") => api.setRole(u.id, r),
+    onSuccess: (x) => { qc.invalidateQueries({ queryKey: ["users"] }); toast({ message: `${x.displayName} est maintenant ${ROLE_LABEL[x.role].toLowerCase()}` }); },
+  });
+  // Un sous-admin ne gère pas un compte d'administration : boutons grisés, le serveur refuse de toute façon.
+  const blocked = !admin && u.role !== "user" ? "Compte d'administration : seul un administrateur le gère" : undefined;
   const act = useMutation({
     mutationFn: (a: "desactiver" | "reactiver" | "deverrouiller") => api.userAction(u.id, a),
     onSuccess: () => { setAsk(false); qc.invalidateQueries({ queryKey: ["users"] }); },
@@ -192,21 +199,26 @@ function UserActions({ u, self, onPassword }: { u: AdminUser; self: boolean; onP
     );
   return (
     <span className="inline-flex items-center gap-0.5">
-      {u.locked && (
-        <button className="btn-icon" title="Déverrouiller maintenant (sinon automatique après 15 min)" aria-label={`Déverrouiller ${u.displayName}`} onClick={() => act.mutate("deverrouiller")}><LockOpen aria-hidden /></button>
+      {admin && u.role !== "admin" && (
+        <button className="btn-icon" disabled={self || role.isPending} title={self ? "Vous ne pouvez pas changer votre propre rôle" : u.role === "sous_admin" ? "Retirer le rôle de sous-administrateur" : "Nommer sous-administrateur (comptes utilisateurs, équipes, journal)"}
+          aria-label={u.role === "sous_admin" ? `Retirer le rôle de sous-administrateur à ${u.displayName}` : `Nommer ${u.displayName} sous-administrateur`}
+          onClick={() => role.mutate(u.role === "sous_admin" ? "user" : "sous_admin")}>{u.role === "sous_admin" ? <ShieldOff aria-hidden /> : <ShieldCheck aria-hidden />}</button>
       )}
-      <button className="btn-icon" disabled={self} title={self ? "Votre mot de passe se change dans Compte" : "Nouveau mot de passe temporaire"}
+      {u.locked && (
+        <button className="btn-icon" disabled={!!blocked} title="Déverrouiller maintenant (sinon automatique après 15 min)" aria-label={`Déverrouiller ${u.displayName}`} onClick={() => act.mutate("deverrouiller")}><LockOpen aria-hidden /></button>
+      )}
+      <button className="btn-icon" disabled={self || !!blocked} title={self ? "Votre mot de passe se change dans Compte" : blocked ?? "Nouveau mot de passe temporaire"}
         aria-label={`Réinitialiser le mot de passe de ${u.displayName}`} onClick={() => setAskReset(true)}><KeyRound aria-hidden /></button>
-      <button className="btn-icon" disabled={exp.isPending} title="Exporter ses données (JSON)" aria-label={`Exporter les données de ${u.displayName}`} onClick={() => exp.mutate()}><Download aria-hidden /></button>
+      <button className="btn-icon" disabled={exp.isPending || !!blocked} title={self && blocked ? "Vos données s'exportent dans Compte" : blocked ?? "Exporter ses données (JSON)"} aria-label={`Exporter les données de ${u.displayName}`} onClick={() => exp.mutate()}><Download aria-hidden /></button>
       {u.disabled ? (
-        <button className="btn-ghost h-8 px-2 text-sm" onClick={() => act.mutate("reactiver")}><RotateCcw aria-hidden />Réactiver</button>
+        <button className="btn-ghost h-8 px-2 text-sm" disabled={!!blocked} title={blocked} onClick={() => act.mutate("reactiver")}><RotateCcw aria-hidden />Réactiver</button>
       ) : (
-        <button className="btn-icon hover:text-danger" disabled={self} title={self ? "Vous ne pouvez pas désactiver votre propre compte" : "Désactiver le compte"}
+        <button className="btn-icon hover:text-danger" disabled={self || !!blocked} title={self ? "Vous ne pouvez pas désactiver votre propre compte" : blocked ?? "Désactiver le compte"}
           aria-label={`Désactiver ${u.displayName}`} onClick={() => setAsk(true)}><Ban aria-hidden /></button>
       )}
-      <button className="btn-icon hover:text-danger" disabled={self} title={self ? "Vous ne pouvez pas supprimer votre propre compte" : "Supprimer le compte"}
+      <button className="btn-icon hover:text-danger" disabled={self || !!blocked} title={self ? "Vous ne pouvez pas supprimer votre propre compte" : blocked ?? "Supprimer le compte"}
         aria-label={`Supprimer ${u.displayName}`} onClick={() => setDeleting(true)}><Trash2 aria-hidden /></button>
-      {(act.error ?? exp.error) && !ask && <span className="text-sm text-danger">{((act.error ?? exp.error) as Error).message}</span>}
+      {(act.error ?? exp.error ?? role.error) && !ask && <span className="text-sm text-danger">{((act.error ?? exp.error ?? role.error) as Error).message}</span>}
       {deleting && <DeleteUser u={u} onClose={() => setDeleting(false)} />}
     </span>
   );

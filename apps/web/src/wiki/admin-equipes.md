@@ -1,7 +1,7 @@
 <!-- titre: Gérer les équipes et les droits | public: admin | ordre: 11 -->
 # Gérer les équipes et les droits
 
-**Administration → Équipes.**
+**Équipe → Équipes** (administrateur et sous-administrateur).
 
 ## Créer une équipe
 **Nouvelle équipe** → nom (« Service juridique ») → **Créer**.
