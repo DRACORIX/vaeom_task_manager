@@ -18,15 +18,17 @@ type Row = {
   username: string; first_name: string; last_name: string; perms: number | null;
 };
 
-// Visibilité (ADR-004) : mes tâches, plus celles des calendriers d'équipe où j'ai « voir ». Le rôle admin ne donne aucun accès.
+// Visibilité (ADR-004) : mes tâches, celles des calendriers d'équipe où j'ai « voir », et les tâches personnelles
+// des personnes qui m'ont partagé leur calendrier (partage accepté, « voir »). Le rôle admin ne donne aucun accès.
 // ?1 = utilisateur courant ; les « ? » suivants sont numérotés 2, 3… par SQLite.
 const SELECT = `
-  SELECT t.*, u.username, u.first_name, u.last_name, m.perms
+  SELECT t.*, u.username, u.first_name, u.last_name, coalesce(m.perms, s.perms) perms
   FROM tasks t JOIN users u ON u.id = t.owner_id
   LEFT JOIN team_members m ON m.team_id = t.team_id AND m.user_id = ?1
-  WHERE (t.owner_id = ?1 OR (t.team_id IS NOT NULL AND (m.perms & 1) = 1))`;
+  LEFT JOIN calendar_shares s ON t.team_id IS NULL AND s.owner_id = t.owner_id AND s.grantee_id = ?1 AND s.accepted_at IS NOT NULL
+  WHERE (t.owner_id = ?1 OR (t.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (t.team_id IS NULL AND (s.perms & 1) = 1))`;
 
-/** Droits effectifs : l'auteur a tout ; sinon ceux de son rôle dans l'équipe du calendrier. */
+/** Droits effectifs : l'auteur a tout ; sinon ceux de son rôle dans l'équipe, ou ceux du partage de calendrier. */
 const permsOf = (r: Row, userId: number) => (r.owner_id === userId ? ALL_PERMS : (r.perms ?? 0));
 const MORNING = "09:00"; // ancre des rappels pour une date sans heure
 const addMin = (t: string, m: number) => {
@@ -77,7 +79,7 @@ function checkReminders(c: ReturnType<typeof columns>, list: ReminderData[]) {
   }
 }
 
-const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional() });
+const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional() });
 
 export async function taskRoutes(app: FastifyInstance, db: Db) {
   const load = (id: number, userId: number) => db.prepare(`${SELECT} AND t.id = ?`).get(userId, id) as Row | undefined;
@@ -172,6 +174,16 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (q.team) {
       sql += " AND t.team_id = ?";
       args.push(q.team);
+    }
+    if (q.owner && q.owner !== uid) {
+      // Calendrier personnel partagé avec moi : ses tâches sans équipe (la jointure SELECT vérifie le partage accepté).
+      sql += " AND t.owner_id = ? AND t.team_id IS NULL";
+      args.push(q.owner);
+    } else if (q.owner === uid) {
+      sql += " AND t.owner_id = ?1 AND t.team_id IS NULL";
+    } else {
+      // Par défaut : mes calendriers (le mien et mes équipes), sans les calendriers partagés (pas dans ma charge).
+      sql += " AND (t.owner_id = ?1 OR t.team_id IS NOT NULL)";
     }
     sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC LIMIT 2000";
     return present(db.prepare(sql).all(...args) as Row[], uid, timezone(db));

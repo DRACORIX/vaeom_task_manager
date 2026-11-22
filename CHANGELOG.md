@@ -2,6 +2,17 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.8.0f — 2026-11-22
+**Partager mon calendrier**
+- Nouveau menu **Partages** : inviter une personne à voir son calendrier personnel, avec les droits choisis (voir, modifier, replanifier, supprimer). Elle **accepte ou refuse** depuis son tableau de bord ; droits modifiables et accès retirable à tout moment.
+- Agenda : **Calendrier de …** dans la liste des calendriers. Ces tâches ne comptent pas dans votre charge.
+
+**Absences : motif visible au choix**
+- Dans la fenêtre Absence, **Rendre le motif visible pour** : ses équipes et/ou les personnes avec qui l'on partage son calendrier. Par défaut, toujours « absent » seulement ; la note reste privée. Destinataires vérifiés par le serveur. Migration 11.
+
+**Projet**
+- En développement, la version (nom des sauvegardes de migration) suit le `package.json`.
+
 ## v0.7.1b — 2026-11-22
 **Corrections**
 - Grands écrans : l'agrandissement général (texte, icônes ×1 à ×1,5) est retiré ; seul le calendrier prend la place disponible. Les tâches hautes y montrent plus de détails (étiquettes, début de la description), contenu calé en haut de la case.

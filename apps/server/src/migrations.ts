@@ -243,6 +243,31 @@ export const migrations: { id: number; name: string; sql: string }[] = [
     name: "mot-de-passe-temporaire",
     sql: `ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0 CHECK(must_change_password IN (0,1));`,
   },
+  {
+    // Partage du calendrier personnel avec une personne (invitation à accepter) ; motif d'absence montré au cas par cas.
+    id: 11,
+    name: "partages-motifs",
+    sql: `
+      CREATE TABLE calendar_shares(
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        grantee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        perms INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        accepted_at TEXT,                                           -- NULL = invitation en attente
+        UNIQUE(owner_id, grantee_id),
+        CHECK(owner_id <> grantee_id)
+      );
+      CREATE INDEX calendar_shares_grantee ON calendar_shares(grantee_id);
+      CREATE TABLE absence_reason_grants(
+        absence_id INTEGER NOT NULL REFERENCES absences(id) ON DELETE CASCADE,
+        team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        CHECK((team_id IS NULL) <> (user_id IS NULL))
+      );
+      CREATE UNIQUE INDEX absence_reason_team ON absence_reason_grants(absence_id, team_id) WHERE team_id IS NOT NULL;
+      CREATE UNIQUE INDEX absence_reason_user ON absence_reason_grants(absence_id, user_id) WHERE user_id IS NOT NULL;`,
+  },
 ];
 
 export class DowngradeError extends Error {}

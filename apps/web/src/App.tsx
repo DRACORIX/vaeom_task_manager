@@ -24,6 +24,7 @@ const Tasks = page(() => import("./pages/Tasks"), "Tasks");
 const Register = page(() => import("./pages/Register"), "Register");
 const Updates = page(() => import("./pages/Updates"), "Updates");
 const Users = page(() => import("./pages/Users"), "Users");
+const Shares = page(() => import("./pages/Shares"), "Shares");
 
 export function App() {
   const qc = useQueryClient();
@@ -75,6 +76,7 @@ export function App() {
         <Route path="/" element={<Dashboard me={me.data} />} />
         <Route path="/agenda" element={<Agenda me={me.data} />} />
         <Route path="/etiquettes" element={<Labels />} />
+        <Route path="/partages" element={<Shares />} />
         <Route path="/support" element={<Support me={me.data} />} />
         <Route path="/taches" element={<Tasks me={me.data} />} />
         <Route path="/aide/:page?" element={<Help me={me.data} />} />

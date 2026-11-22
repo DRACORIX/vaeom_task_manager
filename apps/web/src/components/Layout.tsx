@@ -1,7 +1,7 @@
 import { type Me, hasPerm } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Tags, UserRound, Users, X,
+  BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, Tags, UserRound, Users, X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
@@ -75,6 +75,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             <NavLink to="/agenda" className={link}><CalendarDays aria-hidden />Agenda</NavLink>
             <NavLink to="/taches" className={link}><ListTodo aria-hidden />Liste des tâches</NavLink>
             <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Étiquettes</NavLink>
+            <NavLink to="/partages" className={link}><Share2 aria-hidden />Partages</NavLink>
           </Section>
           {(admin || manages || (myTeams.data?.length ?? 0) > 0) && (
             <Section title="Équipe">

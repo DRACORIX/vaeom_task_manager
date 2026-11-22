@@ -81,14 +81,18 @@ export function Agenda({ me }: { me: Me }) {
   const from = days[0]!;
   const to = days.at(-1)!;
   const teamId = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
+  // Calendrier personnel partagé avec moi (« personne:<id> ») : demandé au serveur, qui vérifie le partage.
+  const ownerId = calendar.startsWith("personne:") ? Number(calendar.slice(9)) : undefined;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
-  const tasks = useQuery({ queryKey: ["tasks", from, to], queryFn: () => api.tasks({ from, to }), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  const shares = useQuery({ queryKey: ["shares"], queryFn: api.shares, staleTime: 60_000 });
+  const tasks = useQuery({ queryKey: ["tasks", from, to, ownerId], queryFn: () => api.tasks({ from, to, owner: ownerId }), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
   const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess, placeholderData: keepPreviousData, staleTime: 3_600_000 });
-  const absences = useQuery({ queryKey: ["absences", from, to, teamId], queryFn: () => api.absences(from, to, teamId), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  const absences = useQuery({ queryKey: ["absences", from, to, teamId, ownerId], queryFn: () => api.absences(from, to, teamId, ownerId), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
 
   const shown = (() => {
     const list = tasks.data ?? [];
     if (calendar === "moi") return list.filter((t) => t.teamId === null);
+    if (ownerId) return list;
     if (teamId) return list.filter((t) => t.teamId === teamId);
     return list;
   })();
@@ -166,6 +170,7 @@ export function Agenda({ me }: { me: Me }) {
             <option value="tout">Tous mes calendriers</option>
             <option value="moi">Le mien</option>
             {teams.data?.map((t) => <option key={t.id} value={`equipe:${t.id}`}>Équipe {t.name}</option>)}
+            {shares.data?.received.filter((x) => x.accepted).map((x) => <option key={x.id} value={`personne:${x.ownerId}`}>Calendrier de {x.ownerName}</option>)}
           </select>
           <DisplayMenu timed={timed} />
         </div>

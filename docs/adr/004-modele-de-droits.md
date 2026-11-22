@@ -3,7 +3,7 @@
 ## Statut
 Acceptée (2026-11-19), validée par l'humain le 2026-11-19 (« on go pour la suite »).
 
-**Mise en œuvre au palier 1** : rôles d'instance, équipes, membres avec droits, **calendrier d'équipe** (`tasks.team_id`) et `can()` appliqué aux routes de tâches (`apps/server/src/tasks.ts`, `teams.ts`). Restent pour le palier 5 : les partages tâche par tâche (`task_grants`), la permission « proposer » et la demande d'accès.
+**Mise en œuvre au palier 1** : rôles d'instance, équipes, membres avec droits, **calendrier d'équipe** (`tasks.team_id`) et `can()` appliqué aux routes de tâches (`apps/server/src/tasks.ts`, `teams.ts`). **v0.8.0** : partage du **calendrier personnel** avec une personne (`calendar_shares` : invitation, acceptation, masque borné à voir/modifier/replanifier/supprimer), pris en compte par la même requête de visibilité et `permsOf`. Restent pour le palier 5 : les partages tâche par tâche (`task_grants`), la permission « proposer » et la demande d'accès.
 
 ## Contexte
 CDC §1-2. Une instance compte de 30 à 800 comptes. Contraintes :

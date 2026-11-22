@@ -1,4 +1,4 @@
-<!-- titre: Travailler en équipe | public: tous | ordre: 6 -->
+<!-- titre: Travailler en équipe | public: tous | ordre: 7 -->
 # Travailler en équipe
 
 Une **équipe** (un service, un projet) possède un **calendrier partagé**. On vous y **invite** (administrateur ou responsable) : l'invitation apparaît en haut de votre tableau de bord, avec **Accepter** ou **Refuser**. Rien ne change tant que vous n'avez pas accepté.

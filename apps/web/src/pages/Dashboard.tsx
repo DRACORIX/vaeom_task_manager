@@ -142,6 +142,7 @@ export function Dashboard({ me }: { me: Me }) {
 
       {/* 0. Invitations reçues et rappels du jour, avant tout le reste */}
       <InvitationsBanner />
+      <ShareInvites />
       {(todayRem.data?.length ?? 0) > 0 && <TodayReminders list={todayRem.data!} tz={tz} />}
 
       {/* 1. L'essentiel : quatre chiffres compacts et la journée */}
@@ -310,6 +311,33 @@ function InvitationsBanner() {
         ))}
       </ul>
       <ErrorText error={answer.error} />
+    </section>
+  );
+}
+
+/** Invitations à voir le calendrier personnel de quelqu'un : accepter ou refuser (le serveur vérifie que c'est bien moi). */
+function ShareInvites() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["shares"], queryFn: api.shares, refetchInterval: 5 * 60_000 });
+  const done = () => { void qc.invalidateQueries({ queryKey: ["shares"] }); };
+  const accept = useMutation({ mutationFn: api.acceptShare, onSuccess: done });
+  const refuse = useMutation({ mutationFn: api.deleteShare, onSuccess: done });
+  const pending = q.data?.received.filter((x) => !x.accepted) ?? [];
+  if (!pending.length) return null;
+  return (
+    <section aria-label="Calendriers partagés avec vous" className="pop mb-5 rounded-xl border border-accent/30 bg-accent-soft/50 p-3">
+      <ul className="space-y-1">
+        {pending.map((x) => (
+          <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface/80 px-2.5 py-1.5">
+            <span className="min-w-0 flex-1"><strong className="font-medium">{x.ownerName}</strong> vous propose de voir son calendrier.</span>
+            <span className="flex gap-1">
+              <button className="btn-primary h-8 px-3 text-sm" disabled={accept.isPending} onClick={() => accept.mutate(x.id)}><Check aria-hidden />Accepter</button>
+              <button className="btn-ghost h-8 px-2 text-sm" disabled={refuse.isPending} onClick={() => refuse.mutate(x.id)}>Refuser</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={accept.error ?? refuse.error} />
     </section>
   );
 }

@@ -180,6 +180,9 @@ export const AbsenceInput = z
     endDate: CivilDate,
     period: z.enum(["journee", "matin", "apres_midi"]),
     note: z.string().trim().max(200).default(""),
+    // Motif montré à ces équipes / personnes seulement (la note reste toujours privée). Vérifié par le serveur.
+    reasonTeams: z.array(z.number().int().positive()).max(50).default([]),
+    reasonUsers: z.array(z.number().int().positive()).max(100).default([]),
   })
   .strict()
   .superRefine((a, ctx) => {
@@ -189,7 +192,11 @@ export const AbsenceInput = z
   });
 export type AbsenceInput = z.input<typeof AbsenceInput>;
 /** Pour un collègue, le motif est masqué (donnée personnelle, parfois de santé) : type null, note vide. */
-export type Absence = { id: number; userId: number; userName: string; mine: boolean; type: AbsenceType | null; startDate: string; endDate: string; period: AbsencePeriod; note: string };
+/** type : le motif, seulement s'il est à moi ou partagé avec moi (équipe ou personne) ; sinon null (« absent »). */
+export type Absence = {
+  id: number; userId: number; userName: string; mine: boolean; type: AbsenceType | null; startDate: string; endDate: string; period: AbsencePeriod; note: string;
+  reasonTeams: number[]; reasonUsers: number[]; // à qui je montre le motif (vides si l'absence n'est pas à moi)
+};
 
 // ── Rappels ─────────────────────────────────────────────────────────
 export const Urgency = z.enum(["info", "normal", "urgent"]);
@@ -390,6 +397,15 @@ export const ALL_PERMS = 63;
 export const normalizePerms = (perms: number, role: "responsable" | "membre") => (role === "responsable" ? ALL_PERMS : perms === 0 ? 0 : perms | PERM.voir);
 export const hasPerm = (perms: number, id: TeamPermId) => (perms & PERM[id]) === PERM[id];
 export const TeamRole = z.enum(["responsable", "membre"]);
+
+// ── Partage de calendrier personnel (invitation, droits choisis) ──
+/** Droits possibles sur un calendrier personnel partagé : pas d'ajout ni de gestion. */
+export const SHARE_PERM_IDS = ["voir", "modifier", "replanifier", "supprimer"] as const;
+export const SHARE_MASK = 1 | 4 | 8 | 16;
+export const ShareInput = z.object({ userId: z.number().int().positive(), perms: z.number().int().min(0).max(63) }).strict();
+export const SharePatch = z.object({ perms: z.number().int().min(0).max(63) }).strict();
+export type CalendarShare = { id: number; ownerId: number; ownerName: string; userId: number; userName: string; perms: number; accepted: boolean; createdAt: string };
+export type Shares = { given: CalendarShare[]; received: CalendarShare[] };
 export const TeamInput = z.object({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(500).default("") }).strict();
 export const TeamPatch = z.object({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(500) }).partial().strict();
 export const MemberInput = z.object({ role: TeamRole, perms: z.number().int().min(0).max(ALL_PERMS) }).strict();

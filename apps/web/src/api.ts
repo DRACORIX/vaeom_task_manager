@@ -1,5 +1,5 @@
 import type {
-  Absence, AbsenceInput, AdminUser, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  Absence, AbsenceInput, AdminUser, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -44,7 +44,7 @@ export const api = {
   logout: () => req<void>("POST", "/api/auth/logout"),
   me: () => req<Me>("GET", "/api/auth/me"),
   changePassword: (b: { current: string; next: string }) => req<void>("POST", "/api/auth/password", b),
-  tasks: (range: { from?: string; to?: string; team?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
+  tasks: (range: { from?: string; to?: string; team?: number; owner?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
   patchTask: (id: number, b: TaskPatch) => req<Task>("PATCH", `/api/tasks/${id}`, b),
   deleteTask: (id: number) => req<void>("DELETE", `/api/tasks/${id}`),
@@ -88,7 +88,12 @@ export const api = {
   updateLabel: (id: number, b: LabelInput) => req<Label>("PUT", `/api/labels/${id}`, b),
   prefs: () => req<Preferences>("GET", "/api/auth/preferences"),
   savePrefs: (b: PreferencesPatch) => req<Preferences>("PATCH", "/api/auth/preferences", b),
-  absences: (from: string, to: string, team?: number) => req<Absence[]>("GET", `/api/absences?${qs({ from, to, team })}`),
+  absences: (from: string, to: string, team?: number, owner?: number) => req<Absence[]>("GET", `/api/absences?${qs({ from, to, team, owner })}`),
+  shares: () => req<Shares>("GET", "/api/shares"),
+  share: (b: { userId: number; perms: number }) => req<CalendarShare>("POST", "/api/shares", b),
+  patchShare: (id: number, perms: number) => req<CalendarShare>("PATCH", `/api/shares/${id}`, { perms }),
+  acceptShare: (id: number) => req<CalendarShare>("POST", `/api/shares/${id}/accepter`),
+  deleteShare: (id: number) => req<void>("DELETE", `/api/shares/${id}`),
   createAbsence: (b: AbsenceInput) => req<Absence>("POST", "/api/absences", b),
   updateAbsence: (id: number, b: AbsenceInput) => req<Absence>("PUT", `/api/absences/${id}`, b),
   deleteAbsence: (id: number) => req<void>("DELETE", `/api/absences/${id}`),

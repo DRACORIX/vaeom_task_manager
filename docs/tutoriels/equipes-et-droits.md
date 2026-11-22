@@ -71,3 +71,10 @@ Exemples :
 - **Invitations** : `POST/GET /api/teams/:id/invitations`, `DELETE /api/teams/:id/invitations/:invId` (gestionnaires : admin ou droit « gérer », sinon 403 ou 404) ; `GET /api/invitations/mine` ; `POST /api/invitations/:id/accepter|refuser` (la personne invitée seule, sinon 404). `PUT /api/teams/:id/members/:userId` n'ajoute plus un non-membre que pour l'administrateur ; un responsable reçoit 403 « Invitez la personne ».
 - **Comptes** : `POST /api/admin/users/:id/desactiver|reactiver|deverrouiller` ; la désactivation supprime les sessions et les invitations ; `loadSession` ignore un compte désactivé ; la connexion répond 403 seulement après un mot de passe correct.
 - **Vérifier** : `npm run verify` (tests `teams.test.ts`, `users.test.ts`).
+
+## Version 0.8.0 (2026-11-22) : partage de calendrier personnel, motif d'absence (notes techniques)
+- **Migration 11** : `calendar_shares(owner_id, grantee_id, perms, accepted_at)` unique par paire, propriétaire ≠ invité ; `absence_reason_grants(absence_id, team_id | user_id)` (exactement l'un des deux).
+- **Routes** : `GET/POST /api/shares`, `PATCH /api/shares/:id` (propriétaire), `POST /api/shares/:id/accepter` (invité), `DELETE /api/shares/:id` (l'un ou l'autre ; retire aussi les motifs montrés à l'invité, ses rappels et ses étiquettes sur les tâches personnelles partagées). Droits : `(perms & (voir|modifier|replanifier|supprimer)) | voir`.
+- **Tâches** : `SELECT` joint `calendar_shares` (accepté, tâche sans équipe) ; `GET /api/tasks?owner=<id>` pour un calendrier partagé ; sans `owner`, seules mes tâches et celles de mes équipes (la charge ne compte pas les calendriers partagés).
+- **Absences** : `?owner=<id>` (partage accepté avec « voir », sinon 404). Motif envoyé si absence à moi, ou destinataire `user_id` = moi, ou `team_id` = l'équipe affichée. Entrée `reasonTeams`/`reasonUsers` : mes équipes et mes partages **acceptés** seulement (400 sinon). Destinataires chargés en une requête pour toute la liste.
+- **Vérifier** : `npm run verify` (`shares.test.ts`).

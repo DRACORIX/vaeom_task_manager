@@ -1,5 +1,5 @@
 import { ABSENCE_PERIODS, ABSENCE_TYPES, type Absence, type AbsenceInput } from "@vaeom/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, Trash2, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -8,8 +8,8 @@ import { useToast } from "./Toast";
 
 export const absenceTypeLabel = (t: Absence["type"]) => ABSENCE_TYPES.find((x) => x.id === t)?.label ?? "Absent";
 export const periodLabel = (p: Absence["period"]) => (p === "journee" ? "" : p === "matin" ? " · matin" : " · après-midi");
-/** Libellé d'une absence : le motif pour soi, seulement « absent » pour un collègue (le motif n'est pas envoyé par le serveur). */
-export const absenceText = (a: Absence) => (a.mine ? absenceTypeLabel(a.type) : `${a.userName} · absent`) + periodLabel(a.period);
+/** Libellé d'une absence : le motif s'il est à moi ou partagé avec moi ; sinon « absent » (le serveur ne l'envoie pas). */
+export const absenceText = (a: Absence) => (a.mine ? absenceTypeLabel(a.type) : `${a.userName} · ${a.type ? absenceTypeLabel(a.type).toLowerCase() : "absent"}`) + periodLabel(a.period);
 
 /** Poser ou modifier une absence : congé, RTT, arrêt, temps bloqué… sur une journée, une demi-journée ou une période. */
 export function AbsenceDialog({ absence, date, onClose }: { absence?: Absence; date: string; onClose: () => void }) {
@@ -18,7 +18,13 @@ export function AbsenceDialog({ absence, date, onClose }: { absence?: Absence; d
   const toast = useToast();
   const [f, setF] = useState<AbsenceInput>({
     type: absence?.type ?? "conge", startDate: absence?.startDate ?? date, endDate: absence?.endDate ?? date, period: absence?.period ?? "journee", note: absence?.note ?? "",
+    reasonTeams: absence?.reasonTeams ?? [], reasonUsers: absence?.reasonUsers ?? [],
   });
+  // Destinataires possibles du motif : mes équipes, et les personnes avec qui je partage mon calendrier.
+  const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
+  const shares = useQuery({ queryKey: ["shares"], queryFn: api.shares });
+  const toggle = (k: "reasonTeams" | "reasonUsers", id: number, on: boolean) =>
+    setF((x) => ({ ...x, [k]: on ? [...(x[k] ?? []), id] : (x[k] ?? []).filter((v) => v !== id) }));
   useEffect(() => ref.current?.showModal(), []);
   const set = (p: Partial<AbsenceInput>) => setF((x) => {
     const n = { ...x, ...p };
@@ -53,8 +59,26 @@ export function AbsenceDialog({ absence, date, onClose }: { absence?: Absence; d
                 className={`h-8 rounded-lg border px-3 text-sm transition-colors duration-200 ${f.type === t.id ? "border-ink bg-ink text-paper" : "hairline bg-field text-ink-2 hover:text-ink"}`}>{t.label}</button>
             ))}
           </div>
-          <p className="mt-1.5 text-sm text-ink-3">Vos collègues voient seulement « absent », jamais le motif.</p>
+          <p className="mt-1.5 text-sm text-ink-3">Par défaut, vos collègues voient seulement « absent ».</p>
         </fieldset>
+        {((teams.data?.length ?? 0) > 0 || (shares.data?.given.filter((g) => g.accepted).length ?? 0) > 0) && (
+          <fieldset>
+            <legend className="label">Rendre le motif visible pour</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {teams.data?.map((t) => (
+                <label key={`t${t.id}`} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                  <input type="checkbox" className="size-4 accent-accent" checked={(f.reasonTeams ?? []).includes(t.id)} onChange={(e) => toggle("reasonTeams", t.id, e.target.checked)} />Équipe {t.name}
+                </label>
+              ))}
+              {shares.data?.given.filter((g) => g.accepted).map((g) => (
+                <label key={`u${g.userId}`} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                  <input type="checkbox" className="size-4 accent-accent" checked={(f.reasonUsers ?? []).includes(g.userId)} onChange={(e) => toggle("reasonUsers", g.userId, e.target.checked)} />{g.userName}
+                </label>
+              ))}
+            </div>
+            <p className="mt-1.5 text-sm text-ink-3">Seuls les cochés voient le motif (une équipe : dans le calendrier de l'équipe). La note reste privée.</p>
+          </fieldset>
+        )}
         <fieldset>
           <legend className="label">Durée</legend>
           <div role="radiogroup" aria-label="Durée" className="flex w-fit rounded-lg border hairline bg-surface p-0.5">

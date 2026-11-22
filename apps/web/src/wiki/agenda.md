@@ -92,7 +92,7 @@ Bouton **Absence** (ou touche `a`) : choisir le motif (Congé, RTT, Arrêt malad
 
 - La période apparaît hachurée en gris ; une demi-journée couvre le matin (jusqu'à midi) ou l'après-midi (de midi à la fin de votre journée).
 - Cliquer sur l'absence pour la modifier ou la supprimer.
-- **Vos collègues** voient seulement « Prénom Nom · absent » dans le calendrier de l'équipe, **jamais le motif ni la note**.
+- **Vos collègues** voient seulement « Prénom Nom · absent », **sauf** si vous cochez leur équipe ou leur nom dans **Rendre le motif visible pour** (voir [Partager mon calendrier](partages.md)). La **note** reste toujours privée.
 
 Sur le calendrier d'une équipe, les champs que vous n'avez pas le droit de changer sont grisés : voir [Travailler en équipe](equipe.md).
 
@@ -101,3 +101,6 @@ Les horaires suivent le fuseau de l'entreprise : une réunion à 9 h reste à 9 
 
 ## Grands écrans
 En vue **Semaine** ou **Jour** limitée aux heures habituelles, la grille **remplit la hauteur de l'écran** : plus de place par heure, pas de vide en dessous. Les tâches hautes affichent alors plus de détails (étiquettes, début de la description), sans agrandir le texte.
+
+## Calendrier d'une autre personne
+Si quelqu'un vous a partagé son calendrier (menu **Partages**), choisissez **Calendrier de …** dans la liste des calendriers : vous voyez ses tâches personnelles et ses absences, avec les droits qu'il vous a donnés.

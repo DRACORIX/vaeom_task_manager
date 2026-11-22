@@ -1,4 +1,4 @@
-<!-- titre: Mon compte | public: tous | ordre: 7 -->
+<!-- titre: Mon compte | public: tous | ordre: 8 -->
 # Mon compte
 
 Cliquer sur votre nom en bas du menu.

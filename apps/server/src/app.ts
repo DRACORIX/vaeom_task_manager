@@ -18,6 +18,7 @@ import { labelRoutes } from "./labels.js";
 import { supportRoutes } from "./support.js";
 import { prefsRoutes } from "./prefs.js";
 import { absenceRoutes } from "./absences.js";
+import { shareRoutes } from "./shares.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
@@ -49,6 +50,7 @@ export async function buildApp(cfg: Config, db: Db) {
   await updateRoutes(app, db, cfg);
   await auditRoutes(app, db);
   await userRoutes(app, db, cfg);
+  await shareRoutes(app, db);
   await teamRoutes(app, db);
   await calendarRoutes(app, db);
   await labelRoutes(app, db);
