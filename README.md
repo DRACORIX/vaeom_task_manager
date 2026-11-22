@@ -43,4 +43,4 @@ npm run build
 4. Base locale : `data/vaeom.db`. Pour repartir de zéro : arrêter, supprimer `data/`, relancer.
 
 La page **Mises à jour** affiche une erreur en dev : l'updater n'existe qu'avec Docker.
-Architecture et décisions : [`docs/adr/`](docs/adr/). Instructions pour l'IA : [`CLAUDE.md`](CLAUDE.md).
+Architecture et décisions : [`docs/adr/`](docs/adr/).

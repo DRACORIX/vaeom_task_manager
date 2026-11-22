@@ -13,6 +13,7 @@ data/
 # Pilotage IA et kit : hors dépôt (kit = profil personnel, dépôt destiné à devenir public)
 pilotage/
 .claude/
+CLAUDE.md
 CLAUDE.local.md
 NV_PROJET_IA/
 

@@ -366,7 +366,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
   }
   const n = h1 - h0;
   // Hauteur d'une heure : en « heures habituelles », la grille remplit la hauteur de l'écran (sans vide en dessous),
-  // entre 48 et 112 px (× l'échelle de police des grands écrans) ; en 24 h, hauteur fixe et défilement.
+  // entre 48 et 112 px ; en 24 h, hauteur fixe et défilement. Le texte garde sa taille : seule la grille s'étend.
   const [px, setPx] = useState(HOUR_PX);
   useEffect(() => {
     const el = scroller.current;
@@ -477,7 +477,7 @@ function Timed({ t, c, top, px, minutes: dur, lane, lanes: k }: { t: Task; c: Ct
     <>
       <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}`}
         style={{ top, height: h, left: `calc(${(lane / k) * 100}% + 2px)`, width: `calc(${100 / k}% - 4px)`, ...taskSurface(t.labels) }}
-        className={`legible absolute z-[3] overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
+        className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
         {h < 40 ? (
           <span className="block truncate"><span className="tabular-nums opacity-80">{t.startTime}</span> {t.title}</span>
@@ -485,8 +485,10 @@ function Timed({ t, c, top, px, minutes: dur, lane, lanes: k }: { t: Task; c: Ct
           <>
             <span className="flex items-center gap-1 tabular-nums opacity-80">{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
             <span className="block truncate">{t.title}</span>
-            {h > 64 && t.labels[0] && <span className="mt-0.5 block"><LabelBadge label={t.labels[0]} /></span>}
             {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}
+            {/* Grande case (grand écran, longue tâche) : plus de détails, sans agrandir le texte. */}
+            {h > 64 && t.labels.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{t.labels.slice(0, h > 120 ? 4 : 1).map((l) => <LabelBadge key={l.id} label={l} />)}</span>}
+            {h > 96 && t.description && <span className="mt-1 block text-xs whitespace-pre-line opacity-80" style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: Math.max(1, Math.floor((h - 90) / 16)), overflow: "hidden" }}>{t.description}</span>}
           </>
         )}
         {t.important && <Flame aria-hidden className="absolute top-1 right-1 size-3.5 text-danger" strokeWidth={1.5} />}

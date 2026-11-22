@@ -2,6 +2,14 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.7.1b — 2026-11-22
+**Corrections**
+- Grands écrans : l'agrandissement général (texte, icônes ×1 à ×1,5) est retiré ; seul le calendrier prend la place disponible. Les tâches hautes y montrent plus de détails (étiquettes, début de la description), contenu calé en haut de la case.
+
+**Projet**
+- Branche `main` supprimée : `production` est la branche par défaut, `developpement` la branche de travail. CI sur ces deux branches.
+- Fichiers de travail hors dépôt : `CLAUDE.md` retiré (ADR-003 révisée), ajouté à `.gitignore` et `.dockerignore`.
+
 ## v0.7.0f — 2026-11-22
 **Comptes**
 - **Réinitialiser le mot de passe** depuis Utilisateurs : mot de passe temporaire affiché une fois, sessions fermées, compte déverrouillé. Pas sur soi ni sur l'administrateur local.
@@ -22,7 +30,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Améliorations**
 - **Session expirée** : retour automatique à l'écran de connexion, avec un message ; on retrouve la même page une fois reconnecté.
 - **Tâches** : colonne **Annulée** (glisser, ou bouton ⊘), pour sortir une tâche abandonnée de « En cours » ; la flèche ← la rétablit.
-- **Grands écrans** : contenu élargi (jusqu'à 110 rem), grille de l'agenda qui remplit la hauteur de l'écran, interface agrandie sur écran 2K/4K (de 1 à 1,5 fois au plus).
+- **Grands écrans** : contenu élargi (jusqu'à 110 rem), grille de l'agenda qui remplit la hauteur de l'écran ; les tâches hautes montrent plus de détails (étiquettes, description). Tailles de texte et d'icônes inchangées.
 
 **Projet**
 - Historique Git réécrit : un seul auteur (DRACORIX), sans co-auteur.

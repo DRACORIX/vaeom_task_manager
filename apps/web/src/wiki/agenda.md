@@ -100,4 +100,4 @@ Sur le calendrier d'une équipe, les champs que vous n'avez pas le droit de chan
 Les horaires suivent le fuseau de l'entreprise : une réunion à 9 h reste à 9 h après le passage à l'heure d'été ou d'hiver.
 
 ## Grands écrans
-En vue **Semaine** ou **Jour** limitée aux heures habituelles, la grille **remplit la hauteur de l'écran** : plus de place par heure, pas de vide en dessous. Sur un écran 2K ou 4K, toute l'interface grandit (jusqu'à 1,5 fois) pour rester lisible.
+En vue **Semaine** ou **Jour** limitée aux heures habituelles, la grille **remplit la hauteur de l'écran** : plus de place par heure, pas de vide en dessous. Les tâches hautes affichent alors plus de détails (étiquettes, début de la description), sans agrandir le texte.

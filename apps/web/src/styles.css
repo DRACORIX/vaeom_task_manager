@@ -29,9 +29,6 @@
   --ease-paper: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-/* Grands écrans (2K, 4K) : tout grandit avec la police racine, de 1 (1920 px) à 1,5 au plus. Respecte le réglage du navigateur. */
-html { font-size: clamp(100%, calc(100% + (100vw - 1920px) * 0.00625), 150%); }
-
 :root {
   color-scheme: light;
   --line: rgb(64 44 24 / 0.12);
