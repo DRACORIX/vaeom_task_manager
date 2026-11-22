@@ -1,4 +1,4 @@
-import { type Me, hasPerm, isStaff } from "@vaeom/shared";
+import { type Me, isStaff } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, Tags, UserRound, Users, X,
@@ -33,10 +33,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
-  const myTeams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const admin = me.role === "admin";
   const staff = isStaff(me.role);
-  const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
   const [confirmLogout, setConfirmLogout] = useState(false);
   // Thème choisi dans Compte (préférence enregistrée par le serveur).
   const { prefs, ready } = usePrefs();
@@ -83,11 +81,9 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Étiquettes</NavLink>
             <NavLink to="/partages" className={link}><Share2 aria-hidden />Partages</NavLink>
           </Section>
-          {(staff || manages || (myTeams.data?.length ?? 0) > 0) && (
-            <Section title="Équipe">
-              <NavLink to="/equipes" className={link}><Network aria-hidden />{staff ? "Équipes" : "Mes équipes"}</NavLink>
-            </Section>
-          )}
+          <Section title="Équipe">
+            <NavLink to="/equipes" className={link}><Network aria-hidden />{staff ? "Équipes" : "Mes équipes"}</NavLink>
+          </Section>
           {staff && (
             <Section title="Administration">
               <NavLink to="/admin/utilisateurs" className={link}><Users aria-hidden />Utilisateurs</NavLink>
@@ -106,7 +102,6 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             <UserRound aria-hidden />
             <span className="min-w-0">
               <span className="block truncate">{me.displayName}</span>
-              {me.displayName !== me.username && <span className="block truncate text-sm text-ink-3">{me.username}</span>}
             </span>
           </NavLink>
           {confirmLogout ? (

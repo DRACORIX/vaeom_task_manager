@@ -1,5 +1,5 @@
 import type {
-  Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  NotificationList, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -102,6 +102,10 @@ export const api = {
   updateAbsence: (id: number, b: AbsenceInput) => req<Absence>("PUT", `/api/absences/${id}`, b),
   deleteAbsence: (id: number) => req<void>("DELETE", `/api/absences/${id}`),
   deleteLabel: (id: number) => req<void>("DELETE", `/api/labels/${id}`),
+  addDefaultLabels: () => req<{ added: number }>("POST", "/api/labels/proposees"),
+  notifications: () => req<NotificationList>("GET", "/api/notifications"),
+  readNotification: (id: number) => req<void>("POST", `/api/notifications/${id}/lu`),
+  readAllNotifications: () => req<void>("POST", "/api/notifications/lu"),
   dueReminders: () => req<DueReminder[]>("GET", "/api/reminders/due"),
   upcomingReminders: (days = 30) => req<DueReminder[]>("GET", `/api/reminders/upcoming?${qs({ days })}`),
   reviewTasks: () => req<Task[]>("GET", "/api/tasks/review"),

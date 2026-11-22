@@ -4,6 +4,8 @@
 ## Les étiquettes
 Elles classent vos tâches à votre façon (« Client », « Administratif », « À relire »…). Elles sont **personnelles** : les autres ne peuvent pas les utiliser.
 
+**Dix étiquettes proposées** sont créées avec chaque nouveau compte : Urgent, Important, Facultatif, En attente, Bloqué, À relancer, Client, Réunion, Administratif, Juridique. Modifiez-les ou supprimez-les librement. S'il en manque, **Ajouter les étiquettes proposées** (page Étiquettes) recrée seulement celles qui manquent.
+
 **Tâches → Étiquettes → Nouvelle étiquette**. Une étiquette se compose de couches que vous réglez séparément :
 
 | Réglage | Choix |
@@ -57,7 +59,7 @@ Exemple : une tâche dans 5 mois avec échéance le 20 avril et un rappel **Urge
 - Si la date de la tâche bouge, les rappels « avant le début » et « avant l'échéance » suivent ; ceux à date précise ne bougent pas.
 - Réenregistrer une tâche ne refait pas sonner un rappel déjà marqué **Vu**.
 
-**Où les voir** : la **cloche** à côté de « Tableau de bord » affiche le nombre de rappels, les urgents en premier. Pour chacun :
+**Où les voir** : la **cloche** à côté de « Tableau de bord » affiche le nombre de **notifications non lues et de rappels**. En haut, les **notifications** (invitation à une équipe, partage de calendrier, tâche attribuée et réponses) : cliquer en ouvre l'objet et la marque lue ; **Tout marquer lu**. Une notification qui arrive pendant que l'application est ouverte s'affiche aussi en bas à droite (vérification toutes les 30 secondes). En dessous, les **rappels**, les urgents en premier. Pour chacun :
 - **Vu** : le rappel disparaît ;
 - **Plus tard** : 1 h, demain ou dans 1 semaine.
 

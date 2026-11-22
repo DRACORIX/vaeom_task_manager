@@ -291,7 +291,7 @@ const progress = (t: Task, now: string) => {
 };
 
 /** Invitations à rejoindre une équipe : la personne décide (rien ne se fait sans son accord). */
-function InvitationsBanner() {
+export function InvitationsBanner() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["my-invitations"], queryFn: api.myInvitations, refetchInterval: 5 * 60_000 });
   const answer = useMutation({

@@ -18,6 +18,7 @@ import { labelRoutes } from "./labels.js";
 import { supportRoutes } from "./support.js";
 import { prefsRoutes } from "./prefs.js";
 import { absenceRoutes } from "./absences.js";
+import { notificationRoutes } from "./notifications.js";
 import { shareRoutes } from "./shares.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
@@ -57,6 +58,7 @@ export async function buildApp(cfg: Config, db: Db) {
   await supportRoutes(app, db);
   await prefsRoutes(app, db);
   await absenceRoutes(app, db);
+  await notificationRoutes(app, db);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });

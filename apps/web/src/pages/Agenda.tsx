@@ -1,6 +1,6 @@
 import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Flag, Flame, Plus, Users } from "lucide-react";
+import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Flag, Flame, Plus, UserRound, Users } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
@@ -54,10 +54,12 @@ export function Agenda({ me }: { me: Me }) {
   const { prefs, ready: prefsReady } = usePrefs();
   const [view, setView] = useState<View>(() => load("agenda.vue", "mois"));
   const [cursor, setCursor] = useState<string | null>(null);
-  const [calendar, setCalendar] = useState<string>(() => load("agenda.calendrier", "tout"));
+  const [params, setParams] = useSearchParams();
+  const [calendar, setCalendar] = useState<string>(() => params.get("calendrier") ?? load("agenda.calendrier", "tout"));
+  // Deuxième calendrier affiché en même temps ("" = aucun).
+  const [second, setSecond] = useState<string>(() => (params.get("calendrier") ? "" : load("agenda.calendrier2", "")));
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [absence, setAbsence] = useState<{ absence?: Absence; date: string } | null>(null);
-  const [params, setParams] = useSearchParams();
   // Ouverture directe d'une tâche (depuis un rappel ou le tableau de bord) : /agenda?tache=ID
   const wanted = Number(params.get("tache"));
   const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: !!wanted });
@@ -74,6 +76,7 @@ export function Agenda({ me }: { me: Me }) {
   };
   useEffect(() => save("agenda.vue", view), [view]);
   useEffect(() => save("agenda.calendrier", calendar), [calendar]);
+  useEffect(() => save("agenda.calendrier2", second), [second]);
 
   // Vue semaine : semaine civile ou fenêtre glissante (préférence « weekStart »), week-ends selon la préférence.
   const week = weekDays(day, prefs.weekStart, prefs.weekends, prefs.todayIndex);
@@ -82,25 +85,47 @@ export function Agenda({ me }: { me: Me }) {
   const to = days.at(-1)!;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const shares = useQuery({ queryKey: ["shares"], queryFn: api.shares, staleTime: 60_000 });
-  // Calendrier mémorisé sur ce navigateur mais plus accessible (autre compte, équipe quittée, partage retiré) : « tous ».
-  const rawTeam = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
-  const rawOwner = calendar.startsWith("personne:") ? Number(calendar.slice(9)) : undefined;
-  const stale = (rawTeam !== undefined && teams.isSuccess && !teams.data.some((t) => t.id === rawTeam))
-    || (rawOwner !== undefined && shares.isSuccess && !shares.data.received.some((x) => x.accepted && x.ownerId === rawOwner));
-  if (stale) setCalendar("tout");
-  const teamId = stale ? undefined : rawTeam;
+  // Calendrier mémorisé sur ce navigateur mais plus accessible (autre compte, équipe quittée, partage retiré) : « tous » (ou aucun 2e).
+  const parseCal = (cal: string) => {
+    const team = cal.startsWith("equipe:") ? Number(cal.slice(7)) : undefined;
+    const owner = cal.startsWith("personne:") ? Number(cal.slice(9)) : undefined;
+    const stale = (team !== undefined && teams.isSuccess && !teams.data.some((t) => t.id === team))
+      || (owner !== undefined && shares.isSuccess && !shares.data.received.some((x) => x.accepted && x.ownerId === owner));
+    return { cal, team: stale ? undefined : team, owner: stale ? undefined : owner, stale };
+  };
+  const first = parseCal(calendar);
+  const extra = second && second !== calendar && calendar !== "tout" ? parseCal(second) : null;
+  if (first.stale) setCalendar("tout");
+  if (extra?.stale) setSecond("");
+  const teamId = first.team;
   // Calendrier personnel partagé avec moi (« personne:<id> ») : demandé au serveur, qui vérifie le partage.
-  const ownerId = stale ? undefined : rawOwner;
+  const ownerId = first.owner;
+  const ownerId2 = extra?.owner;
   const tasks = useQuery({ queryKey: ["tasks", from, to, ownerId], queryFn: () => api.tasks({ from, to, owner: ownerId }), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  // Deuxième calendrier : une requête de plus seulement s'il s'agit du calendrier d'une autre personne.
+  const tasks2 = useQuery({ queryKey: ["tasks", from, to, ownerId2], queryFn: () => api.tasks({ from, to, owner: ownerId2 }), enabled: ctx.isSuccess && !!extra && ownerId2 !== ownerId, placeholderData: keepPreviousData });
   const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess, placeholderData: keepPreviousData, staleTime: 3_600_000 });
   const absences = useQuery({ queryKey: ["absences", from, to, teamId, ownerId], queryFn: () => api.absences(from, to, teamId, ownerId), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  const absences2 = useQuery({ queryKey: ["absences", from, to, extra?.team, ownerId2], queryFn: () => api.absences(from, to, extra?.team, ownerId2), enabled: ctx.isSuccess && !!extra, placeholderData: keepPreviousData });
 
-  const shown = (() => {
-    const list = tasks.data ?? [];
-    if (calendar === "moi") return list.filter((t) => t.teamId === null);
-    if (ownerId) return list;
-    if (teamId) return list.filter((t) => t.teamId === teamId);
+  const pick = (c: ReturnType<typeof parseCal>, list: Task[]) => {
+    if (c.cal === "moi") return list.filter((t) => t.teamId === null);
+    if (c.owner) return list;
+    if (c.team) return list.filter((t) => t.teamId === c.team);
     return list;
+  };
+  const shown = (() => {
+    const a = pick(first, tasks.data ?? []);
+    if (!extra) return a;
+    const b = pick(extra, (ownerId2 !== ownerId ? tasks2.data : tasks.data) ?? []);
+    const ids = new Set(a.map((t) => t.id));
+    return [...a, ...b.filter((t) => !ids.has(t.id))];
+  })();
+  const absList = (() => {
+    const a = absences.data ?? [];
+    if (!extra) return a;
+    const ids = new Set(a.map((x) => x.id));
+    return [...a, ...(absences2.data ?? []).filter((x) => !ids.has(x.id))];
   })();
   const d: Days = (() => {
     const byDay = new Map<string, Entry[]>();
@@ -110,7 +135,7 @@ export function Agenda({ me }: { me: Me }) {
       if (t.deadlineDate && t.deadlineDate !== t.date) push(t.deadlineDate, { task: t, kind: "echeance" });
     }
     const absOf = new Map<string, Absence[]>();
-    for (const a of absences.data ?? []) {
+    for (const a of absList) {
       for (let x = a.startDate < from ? from : a.startDate; x <= a.endDate && x <= to; x = addDays(x, 1)) absOf.set(x, [...(absOf.get(x) ?? []), a]);
     }
     return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])) };
@@ -137,6 +162,11 @@ export function Agenda({ me }: { me: Me }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, day, isOpen]);
 
+  const calOptions = (except: string | null) => [
+    { v: "moi", l: "Le mien" },
+    ...(teams.data ?? []).map((t) => ({ v: `equipe:${t.id}`, l: `Équipe ${t.name}` })),
+    ...(shares.data?.received ?? []).filter((x) => x.accepted).map((x) => ({ v: `personne:${x.ownerId}`, l: `Calendrier de ${x.ownerName}` })),
+  ].filter((o) => o.v !== except).map((o) => <option key={o.v} value={o.v}>{o.l}</option>);
   const create = (x: Draft) => setDialog({ draft: { ...x, teamId: teamId ?? null } });
   const openDay = (x: string) => {
     setCursor(x);
@@ -174,14 +204,18 @@ export function Agenda({ me }: { me: Me }) {
           </div>
           <select aria-label="Calendrier affiché" className="input h-8 w-auto py-0 text-sm" value={calendar} onChange={(e) => setCalendar(e.target.value)}>
             <option value="tout">Tous mes calendriers</option>
-            <option value="moi">Le mien</option>
-            {teams.data?.map((t) => <option key={t.id} value={`equipe:${t.id}`}>Équipe {t.name}</option>)}
-            {shares.data?.received.filter((x) => x.accepted).map((x) => <option key={x.id} value={`personne:${x.ownerId}`}>Calendrier de {x.ownerName}</option>)}
+            {calOptions(null)}
           </select>
+          {calendar !== "tout" && (
+            <select aria-label="Deuxième calendrier affiché en même temps" title="Afficher un deuxième calendrier en même temps" className="input h-8 w-auto py-0 text-sm" value={extra ? second : ""} onChange={(e) => setSecond(e.target.value)}>
+              <option value="">+ Ajouter un calendrier</option>
+              {calOptions(calendar)}
+            </select>
+          )}
           <DisplayMenu timed={timed} />
         </div>
       </header>
-      <ErrorText error={ctx.error ?? tasks.error ?? holidays.error ?? absences.error} />
+      <ErrorText error={ctx.error ?? tasks.error ?? tasks2.error ?? holidays.error ?? absences.error ?? absences2.error} />
 
       {loading && <Skeleton variant={timed ? "grille" : "mois"} />}
       {!loading && view === "trimestre" && <Quarter day={day} {...grid} />}
@@ -223,13 +257,27 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
           {t.status === "fait" && <Check aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />}
           {!dl && t.startTime && <span className="shrink-0 tabular-nums opacity-80">{t.startTime}</span>}
           {dl && t.deadlineTime && <span className="shrink-0 tabular-nums opacity-80">{t.deadlineTime}</span>}
-          <span className="truncate">{t.title}</span>
+          <span className="min-w-[2.5rem] flex-1 truncate">{t.title}</span>
+          {!compact && t.assignment && <Assignee t={t} meId={c.meId} short />}
           {!compact && team && <Users aria-hidden className="ml-auto size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
           {!compact && t.important && <Flame aria-hidden className="size-3.5 shrink-0 text-danger" strokeWidth={1.5} />}
           {!compact && t.reminders.length > 0 && <Bell aria-hidden className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
         </button>
       {hover.card}
     </>
+  );
+}
+
+/** Personne à qui la tâche d'équipe est attribuée : icône + nom (« vous » si c'est moi), état si pas encore acceptée. */
+function Assignee({ t, meId, short = false }: { t: Task; meId: number; short?: boolean }) {
+  const a = t.assignment!;
+  const name = a.assigneeId === meId ? "Vous" : a.assigneeName;
+  const pending = a.state !== "acceptee";
+  const label = `Attribuée à ${a.assigneeId === meId ? "vous" : a.assigneeName}${pending ? (a.state === "en_attente" ? " (en attente)" : " (à accepter)") : ""}`;
+  return short ? (
+    <span title={label} className="ml-auto flex min-w-0 items-center gap-0.5 text-xs opacity-80"><UserRound aria-label={label} className="size-3.5 shrink-0" strokeWidth={1.75} /><span className="max-w-16 truncate">{name.split(" ")[0]}</span></span>
+  ) : (
+    <span title={label} className="flex min-w-0 items-center gap-1 text-xs"><UserRound aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} /><span className="truncate">{name}{pending && <span className="opacity-80">{a.state === "en_attente" ? " · en attente" : " · à accepter"}</span>}</span></span>
   );
 }
 
@@ -491,11 +539,12 @@ function Timed({ t, c, top, px, minutes: dur, lane, lanes: k }: { t: Task; c: Ct
         className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
         {h < 40 ? (
-          <span className="block truncate"><span className="tabular-nums opacity-80">{t.startTime}</span> {t.title}</span>
+          <span className="flex min-w-0 items-center gap-1"><span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignment && <Assignee t={t} meId={c.meId} short />}</span>
         ) : (
           <>
             <span className="flex items-center gap-1 tabular-nums opacity-80">{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
             <span className="block truncate">{t.title}</span>
+            {t.assignment && <Assignee t={t} meId={c.meId} />}
             {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}
             {/* Grande case (grand écran, longue tâche) : plus de détails, sans agrandir le texte. */}
             {h > 64 && t.labels.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{t.labels.slice(0, h > 120 ? 4 : 1).map((l) => <LabelBadge key={l.id} label={l} />)}</span>}

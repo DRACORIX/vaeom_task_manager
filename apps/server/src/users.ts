@@ -6,6 +6,7 @@ import { audit } from "./audit.js";
 import { generatePassword } from "./bootstrap.js";
 import type { Config } from "./config.js";
 import { type Db, now, tx } from "./db.js";
+import { seedLabels } from "./labels.js";
 import { HttpError, IdParam, parse } from "./http.js";
 import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
@@ -53,10 +54,14 @@ async function insertUser(db: Db, b: { firstName: string; lastName: string; emai
   if (b.email && db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE").get(b.email)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
   const hash = await hashPassword(password);
   const username = makeUsername(db, b.firstName, b.lastName);
-  const id = Number(
-    db.prepare("INSERT INTO users(username,password_hash,role,created_at,first_name,last_name,email,must_change_password) VALUES(?,?,'user',?,?,?,?,?)")
-      .run(username, hash, now(), b.firstName, b.lastName, b.email, temporary ? 1 : 0).lastInsertRowid,
-  );
+  const id = tx(db, () => {
+    const id = Number(
+      db.prepare("INSERT INTO users(username,password_hash,role,created_at,first_name,last_name,email,must_change_password) VALUES(?,?,'user',?,?,?,?,?)")
+        .run(username, hash, now(), b.firstName, b.lastName, b.email, temporary ? 1 : 0).lastInsertRowid,
+    );
+    seedLabels(db, id); // étiquettes proposées dès le départ
+    return id;
+  });
   return db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row;
 }
 

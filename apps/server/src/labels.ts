@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { type DueReminder, type Label, LabelInput } from "@vaeom/shared";
+import { DEFAULT_LABELS, type DueReminder, type Label, LabelInput } from "@vaeom/shared";
 import { z } from "zod";
-import { type Db, now } from "./db.js";
+import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { timezone } from "./settings.js";
 import { nextOccurrence, toInstant, todayIn } from "./time.js";
@@ -12,6 +12,23 @@ export const toLabel = (r: LabelRow): Label => ({
   id: r.id, name: r.name, icon: r.icon, emoji: r.emoji, fill: r.fill, outline: r.outline,
   pattern: r.pattern, patternColor: r.pattern_color ?? r.color, text: r.text_color, color: r.color,
 });
+
+/**
+ * Étiquettes proposées (Urgent, Important, Facultatif…) : ajoute celles dont le nom manque, dans la limite de 100.
+ * Appelé à la création d'un compte et depuis la page Étiquettes. Rend le nombre d'étiquettes ajoutées.
+ */
+export function seedLabels(db: Db, userId: number) {
+  let added = 0;
+  for (const raw of DEFAULT_LABELS) {
+    const b = LabelInput.parse(raw);
+    if (db.prepare("SELECT 1 FROM labels WHERE owner_id=? AND name=?").get(userId, b.name)) continue;
+    if ((db.prepare("SELECT count(*) n FROM labels WHERE owner_id=?").get(userId) as { n: number }).n >= 100) break;
+    db.prepare("INSERT INTO labels(owner_id,name,color,icon,emoji,fill,outline,pattern,pattern_color,text_color,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run(userId, b.name, b.fill ?? b.outline ?? b.patternColor, b.icon, b.emoji, b.fill, b.outline, b.pattern, b.patternColor, b.text, now());
+    added++;
+  }
+  return added;
+}
 
 /** Étiquettes personnelles (fond, contour, forme, texte, icône ou emoji) et rappels de l'utilisateur courant. Tout est revalidé ici. */
 export async function labelRoutes(app: FastifyInstance, db: Db) {
@@ -33,6 +50,8 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
     );
     return reply.code(201).send(mine(id, req.user!.id));
   });
+
+  app.post("/api/labels/proposees", async (req) => ({ added: tx(db, () => seedLabels(db, req.user!.id)) }));
 
   app.put("/api/labels/:id", async (req) => {
     const id = IdParam(req.params);

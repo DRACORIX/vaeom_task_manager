@@ -1,9 +1,11 @@
 import { type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, MailPlus, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
+import { CalendarDays, Crown, MailPlus, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
+import { Link } from "react-router";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
+import { InvitationsBanner } from "./Dashboard";
 
 // Droits proposés à l'ajout d'un membre : voir + ajouter (modifiable ensuite).
 const DEFAULT_PERMS = PERM.voir | PERM.ajouter;
@@ -13,8 +15,9 @@ export function Teams({ me }: { me: Me }) {
   const qc = useQueryClient();
   const all = useQuery({ queryKey: ["teams"], queryFn: api.teams, enabled: admin });
   const mine = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams, enabled: !admin });
-  const list = admin ? (all.data ?? []).map((t) => ({ id: t.id, name: t.name, sub: `${t.members} membre${t.members > 1 ? "s" : ""}` }))
-    : (mine.data ?? []).filter((t) => hasPerm(t.perms, "gerer")).map((t) => ({ id: t.id, name: t.name, sub: t.role === "responsable" ? "Responsable" : "Gestion des membres" }));
+  // Administration : toutes les équipes. Sinon : toutes celles dont je suis membre (gérées ou non).
+  const list = admin ? (all.data ?? []).map((t) => ({ id: t.id, name: t.name, sub: `${t.members} membre${t.members > 1 ? "s" : ""}`, manage: true }))
+    : (mine.data ?? []).map((t) => ({ id: t.id, name: t.name, manage: hasPerm(t.perms, "gerer"), sub: t.role === "responsable" ? "Responsable" : hasPerm(t.perms, "gerer") ? "Membre · gestion des membres" : "Membre" }));
   const [selected, setSelected] = useState<number | null>(null);
   const current = selected ?? list[0]?.id ?? null;
 
@@ -37,8 +40,8 @@ export function Teams({ me }: { me: Me }) {
   return (
     <>
       <PageHeader
-        title="Équipes"
-        intro="Regroupez les comptes par service et réglez ce que chacun peut faire sur le calendrier de l'équipe."
+        title={admin ? "Équipes" : "Mes équipes"}
+        intro={admin ? "Regroupez les comptes par service et réglez ce que chacun peut faire sur le calendrier de l'équipe." : "Les équipes dont vous êtes membre, leurs membres et vos droits sur leur calendrier."}
         actions={admin && !creating && <button className="btn-primary" onClick={() => setCreating(true)}><Plus aria-hidden />Nouvelle équipe</button>}
       />
       {creating && (
@@ -49,9 +52,10 @@ export function Teams({ me }: { me: Me }) {
           <div className="w-full"><ErrorText error={create.error} /></div>
         </form>
       )}
+      <InvitationsBanner />
       <ErrorText error={all.error ?? mine.error} />
       {list.length === 0 && (all.isSuccess || mine.isSuccess) ? (
-        <div className="card max-w-2xl text-ink-2">{admin ? "Aucune équipe pour l'instant : créez la première." : "Vous ne gérez aucune équipe."}</div>
+        <div className="card max-w-2xl text-ink-2">{admin ? "Aucune équipe pour l'instant : créez la première." : <>Vous ne gérez aucune équipe et n'êtes rattaché(e) à aucune équipe pour l'instant.<span className="mt-1 block text-sm text-ink-3">Quand un responsable ou un administrateur vous invite, l'invitation apparaît ici, sur le tableau de bord et dans la cloche des notifications.</span></>}</div>
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
           <nav aria-label="Équipes" className="card p-2">
@@ -63,14 +67,14 @@ export function Teams({ me }: { me: Me }) {
               </button>
             ))}
           </nav>
-          {current && <TeamPanel key={current} id={current} admin={admin} chief={me.role === "admin"} meId={me.id} onDeleted={() => setSelected(null)} />}
+          {current && <TeamPanel key={current} id={current} admin={admin} manage={list.find((t) => t.id === current)?.manage ?? false} chief={me.role === "admin"} meId={me.id} onDeleted={() => setSelected(null)} />}
         </div>
       )}
     </>
   );
 }
 
-function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: boolean; chief: boolean; meId: number; onDeleted: () => void }) {
+function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: number; admin: boolean; manage: boolean; chief: boolean; meId: number; onDeleted: () => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["team", id], queryFn: () => api.team(id) });
   const set = (t: TeamDetail) => {
@@ -80,7 +84,7 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
   };
   const member = useMutation({ mutationFn: (m: { userId: number; role: "responsable" | "membre"; perms: number }) => api.setMember(id, m.userId, m), onSuccess: set });
   const remove = useMutation({ mutationFn: (userId: number) => api.removeMember(id, userId), onSuccess: set });
-  const invitations = useQuery({ queryKey: ["team-invitations", id], queryFn: () => api.teamInvitations(id) });
+  const invitations = useQuery({ queryKey: ["team-invitations", id], queryFn: () => api.teamInvitations(id), enabled: manage });
   const refreshInv = () => qc.invalidateQueries({ queryKey: ["team-invitations", id] });
   const invite = useMutation({ mutationFn: (b: { userId: number; role: "responsable" | "membre" }) => api.invite(id, { ...b, perms: b.role === "responsable" ? 63 : DEFAULT_PERMS }), onSuccess: refreshInv });
   const revoke = useMutation({ mutationFn: (invId: number) => api.revokeInvitation(id, invId), onSuccess: refreshInv });
@@ -103,6 +107,9 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
           <h2 id="team-title">{t.name}</h2>
           <p className="text-sm text-ink-2">{t.members} membre{t.members > 1 ? "s" : ""}{t.managers.length ? ` · responsable : ${t.managers.join(", ")}` : " · aucun responsable"}</p>
         </div>
+        {t.list.some((m) => m.userId === meId) && (
+          <Link to={`/agenda?calendrier=equipe:${id}`} className="btn-secondary"><CalendarDays aria-hidden />Calendrier de l'équipe</Link>
+        )}
         {admin && !confirmDelete && <button className="btn-danger" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Supprimer l'équipe</button>}
         {confirmDelete && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 p-2 text-sm">
@@ -112,7 +119,7 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
           </div>
         )}
       </div>
-      <AddMember existing={[...t.list.map((m) => m.userId), ...(invitations.data ?? []).map((i) => i.userId)]} admin={admin} onAdd={(userId, role) => invite.mutate({ userId, role })} />
+      {manage && <AddMember existing={[...t.list.map((m) => m.userId), ...(invitations.data ?? []).map((i) => i.userId)]} admin={admin} onAdd={(userId, role) => invite.mutate({ userId, role })} />}
       <ErrorText error={member.error ?? remove.error ?? del.error ?? invite.error ?? revoke.error} />
       {(invitations.data?.length ?? 0) > 0 && (
         <div className="px-5">
@@ -141,7 +148,7 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
           </thead>
           <tbody>
             {t.list.map((m) => {
-              const locked = m.role === "responsable" || (!chief && m.userId === meId); // sous-admin : pas ses propres droits
+              const locked = !manage || m.role === "responsable" || (!chief && m.userId === meId); // sous-admin : pas ses propres droits ; simple membre : lecture seule
               return (
                 <tr key={m.userId} className="border-b hairline last:border-0">
                   <td className="px-5 py-2.5">
@@ -154,6 +161,7 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
                     <td key={p.id} className="px-2 py-2.5 text-center">
                       <input type="checkbox" className="size-4 accent-accent disabled:opacity-60" aria-label={`${p.label} pour ${m.displayName}`}
                         checked={hasPerm(m.perms, p.id)} disabled={locked || member.isPending || (p.id === "voir" && m.perms !== PERM.voir && m.perms !== 0)}
+                        title={!manage ? "Seul un responsable ou un administrateur change les droits" : undefined}
                         onChange={() => toggle(m, p.bit)} />
                     </td>
                   ))}
@@ -164,7 +172,7 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
                         <Crown aria-hidden />
                       </button>
                     )}
-                    {(admin || m.role !== "responsable") && (
+                    {manage && (admin || m.role !== "responsable") && (
                       <button className="btn-icon hover:text-danger" title="Retirer de l'équipe" aria-label={`Retirer ${m.displayName}`} onClick={() => remove.mutate(m.userId)}>
                         <UserMinus aria-hidden />
                       </button>
@@ -178,6 +186,7 @@ function TeamPanel({ id, admin, chief, meId, onDeleted }: { id: number; admin: b
         </table>
       </div>
       <p className="px-5 pb-5 text-sm text-ink-3">
+        {!manage && <>Vous consultez cette équipe en tant que membre : seuls ses responsables et les administrateurs changent les membres et les droits. </>}
         Une personne invitée rejoint l'équipe quand elle accepte (sur son tableau de bord). Les droits portent sur le <strong className="font-medium text-ink-2">calendrier de l'équipe</strong>. Les tâches personnelles restent privées : ni l'administrateur ni le responsable ne les voient.
       </p>
     </section>

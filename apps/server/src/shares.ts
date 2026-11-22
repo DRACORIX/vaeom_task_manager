@@ -4,6 +4,7 @@ import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { displayName } from "./users.js";
+import { markRead, notify } from "./notifications.js";
 
 type Row = {
   id: number; owner_id: number; grantee_id: number; perms: number; created_at: string; accepted_at: string | null;
@@ -47,7 +48,11 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     if (!g) throw new HttpError(404, "Personne introuvable");
     if (db.prepare("SELECT 1 FROM calendar_shares WHERE owner_id=? AND grantee_id=?").get(uid, b.userId)) throw new HttpError(409, "Déjà partagé avec cette personne : modifiez ses droits");
     if ((db.prepare("SELECT count(*) n FROM calendar_shares WHERE owner_id=?").get(uid) as { n: number }).n >= 100) throw new HttpError(400, "100 partages au maximum");
-    const id = Number(db.prepare("INSERT INTO calendar_shares(owner_id,grantee_id,perms,created_at) VALUES(?,?,?,?)").run(uid, b.userId, sharePerms(b.perms), now()).lastInsertRowid);
+    const id = tx(db, () => {
+      const id = Number(db.prepare("INSERT INTO calendar_shares(owner_id,grantee_id,perms,created_at) VALUES(?,?,?,?)").run(uid, b.userId, sharePerms(b.perms), now()).lastInsertRowid);
+      notify(db, b.userId, "partage", { actor: uid });
+      return id;
+    });
     audit(db, req, "partage.invitation", g.username);
     return reply.code(201).send(present(get(id)!));
   });
@@ -68,6 +73,7 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     const r = get(id);
     if (!r || r.grantee_id !== req.user!.id) throw new HttpError(404, "Introuvable");
     db.prepare("UPDATE calendar_shares SET accepted_at=coalesce(accepted_at, ?) WHERE id=?").run(now(), id);
+    markRead(db, r.grantee_id, { kind: "partage", actor: r.owner_id });
     audit(db, req, "partage.accepte", r.o_username);
     return present(get(id)!);
   });
@@ -81,6 +87,7 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     if (!r || (r.owner_id !== uid && r.grantee_id !== uid)) throw new HttpError(404, "Introuvable");
     tx(db, () => {
       db.prepare("DELETE FROM calendar_shares WHERE id=?").run(id);
+      db.prepare("DELETE FROM notifications WHERE user_id=? AND actor_id=? AND kind='partage'").run(r.grantee_id, r.owner_id);
       db.prepare("DELETE FROM absence_reason_grants WHERE user_id=? AND absence_id IN (SELECT id FROM absences WHERE user_id=?)").run(r.grantee_id, r.owner_id);
       // Ce que l'invité avait posé sur les tâches personnelles partagées : ses rappels et ses étiquettes.
       const owned = "SELECT id FROM tasks WHERE owner_id=? AND team_id IS NULL";

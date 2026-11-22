@@ -23,7 +23,7 @@ Saisir votre **identifiant** (ou votre **e-mail** si vous l'avez renseigné) et 
 ## Se repérer
 | Zone | Contenu |
 |---|---|
-| Menu de gauche | **Tableau de bord** (et la cloche des rappels), puis les catégories Tâches, Équipe, Administration (administrateurs) et Aide |
+| Menu de gauche | **Tableau de bord** (et la cloche des notifications et rappels), puis les catégories Tâches, Équipe, Administration (administrateurs) et Aide |
 | En bas du menu | Votre nom (accès à **Compte**), Déconnexion (en rouge, avec confirmation) |
 | Page principale | Le tableau de bord de la semaine |
 

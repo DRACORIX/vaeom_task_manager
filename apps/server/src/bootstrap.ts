@@ -1,3 +1,4 @@
+import { seedLabels } from "./labels.js";
 import { randomInt } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,6 +58,7 @@ export async function ensureAdmin(db: Db, dataDir: string): Promise<boolean> {
     if (db.prepare("SELECT 1 FROM users LIMIT 1").get()) return false;
     const id = db.prepare("INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,'admin',?)").run(s.username, pwdHash, now()).lastInsertRowid;
     setSetting(db, "admin_local_id", String(id));
+    seedLabels(db, Number(id));
     setSetting(db, "recovery_key_hash", keyHash);
     auditCli(db, "installation.admin_cree", s.username);
     return true;

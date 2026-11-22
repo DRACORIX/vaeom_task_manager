@@ -1,10 +1,11 @@
-import { INK, LABEL_ICONS, LABEL_PATTERNS, LABEL_TEXT, type Label, type LabelInput, WHITE, contrastRatio, isSingleEmoji, labelTextColor } from "@vaeom/shared";
+import { DEFAULT_LABELS, INK, LABEL_ICONS, LABEL_PATTERNS, LABEL_TEXT, type Label, type LabelInput, WHITE, contrastRatio, isSingleEmoji, labelTextColor } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, Clock, Pencil, Plus, Save, Trash2, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bell, Clock, Pencil, Plus, Save, Sparkles, Trash2, TriangleAlert, UserRound, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { api } from "../api";
 import { ColorPicker } from "../components/ColorPicker";
 import { ErrorText, Field, PageHeader } from "../components/Form";
+import { useToast } from "../components/Toast";
 import { ICONS, LabelBadge, LabelIcon, cardGradient, labelStyle, patternImage } from "../components/LabelBadge";
 
 type Draft = { name: string; icon: Label["icon"]; emoji: string; fill: string | null; outline: string | null; pattern: Label["pattern"]; patternColor: string; text: Label["text"] };
@@ -29,6 +30,16 @@ export function Labels() {
     },
   });
   const del = useMutation({ mutationFn: api.deleteLabel, onSuccess: refresh });
+  // Étiquettes proposées (Urgent, Important, Facultatif…) : le serveur ajoute celles dont le nom manque et dit combien.
+  const toast = useToast();
+  const missing = q.isSuccess ? DEFAULT_LABELS.filter((l) => !q.data.some((x) => x.name === l.name)).length : 0;
+  const seed = useMutation({
+    mutationFn: api.addDefaultLabels,
+    onSuccess: (r) => {
+      refresh();
+      toast({ message: r.added ? `${r.added} étiquette${r.added > 1 ? "s" : ""} ajoutée${r.added > 1 ? "s" : ""}` : "Aucune étiquette ajoutée : vous les avez déjà (ou la limite de 100 est atteinte)" });
+    },
+  });
   const [confirm, setConfirm] = useState<number | null>(null);
   const d = edit?.d;
   const set = (p: Partial<Draft>) => setEdit((x) => x && { ...x, d: { ...x.d, ...p } });
@@ -43,7 +54,17 @@ export function Labels() {
   return (
     <>
       <PageHeader title="Étiquettes" intro="Classez vos tâches à votre façon : fond, contour, forme, couleur du texte et icône. Elles sont personnelles."
-        actions={!edit && <button className="btn-primary" onClick={() => setEdit({ id: null, d: EMPTY })}><Plus aria-hidden />Nouvelle étiquette</button>} />
+        actions={!edit && (
+          <>
+            {missing > 0 && (
+              <button className="btn-secondary" disabled={seed.isPending} title={DEFAULT_LABELS.map((l) => l.name).join(", ")} onClick={() => seed.mutate()}>
+                <Sparkles aria-hidden />Ajouter les étiquettes proposées ({missing})
+              </button>
+            )}
+            <button className="btn-primary" onClick={() => setEdit({ id: null, d: EMPTY })}><Plus aria-hidden />Nouvelle étiquette</button>
+          </>
+        )} />
+      <ErrorText error={seed.error} />
 
       {edit && d && (
         <form onSubmit={submit} className="card mb-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>

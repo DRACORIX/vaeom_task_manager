@@ -288,6 +288,26 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN prop_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
       CREATE INDEX tasks_assignee ON tasks(assignee_id);`,
   },
+  {
+    // Notifications reçues (invitation, partage, attribution et réponses) ; date d'attribution d'une tâche.
+    id: 14,
+    name: "notifications",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN assigned_at TEXT;
+      UPDATE tasks SET assigned_at = updated_at WHERE assignee_id IS NOT NULL;
+      CREATE TABLE notifications(
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('invitation','partage','attribution','acceptee','date_acceptee','attente','refusee','proposition','replanifiee')),
+        actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+        team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        read_at TEXT
+      );
+      CREATE INDEX notifications_user ON notifications(user_id, id);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

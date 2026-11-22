@@ -34,6 +34,7 @@ Ces choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos 
 | Fond à motif | La première étiquette de la tâche (voir [Étiquettes et rappels](etiquettes-rappels.md)) |
 | Drapeau, cadre en pointillés | Échéance d'une tâche |
 | Petite icône de groupe | Tâche du calendrier d'une équipe |
+| Icône de personne et un nom | Tâche d'équipe attribuée à cette personne (« Vous » : à vous) ; « à accepter » ou « en attente » tant qu'elle n'est pas acceptée |
 | Petite cloche | Vous avez posé un rappel |
 | Deux blocs côte à côte | Deux tâches au même moment |
 | Texte barré, coche | Tâche faite |
@@ -45,6 +46,8 @@ La liste en haut propose :
 - **Tous mes calendriers** ;
 - **Le mien** ;
 - une **équipe** en particulier.
+
+**Deux calendriers à la fois** : après avoir choisi un calendrier, une deuxième liste **+ Ajouter un calendrier** permet d'en afficher un second en même temps (par exemple **Le mien** et **Équipe Compta**, ou une équipe et le **Calendrier de …** d'une collègue). Revenir à « Ajouter un calendrier » le retire.
 
 ## Ajouter une tâche
 - Bouton **Nouvelle tâche** ou touche `n`.

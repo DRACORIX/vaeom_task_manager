@@ -8,6 +8,10 @@ import { useToast } from "./Toast";
 const when = (date: string, start: string | null, end: string | null) =>
   `${new Date(`${date}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}${start ? ` · ${start}${end ? `–${end}` : ""}` : ""}`;
 
+/** « le 22 nov. à 21:30 » : moment de l'attribution (enregistré par le serveur). */
+export const assignedOn = (iso: string | null) =>
+  iso ? ` le ${new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} à ${new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : "";
+
 const DONE: Record<AssignInput["action"], string> = {
   accepter: "Accepté",
   attente: "Mis en attente",
@@ -43,7 +47,7 @@ export function AssignBox({ task, meId, compact = false }: { task: Task; meId: n
     <div className={`space-y-2 rounded-lg border hairline p-3 text-sm ${a.myTurn ? "border-accent/40 bg-accent-soft/40" : "bg-surface-2/40"}`}>
       <p>
         {forMe ? <>Attribuée <strong className="font-medium">à vous</strong></> : <>Attribuée à <strong className="font-medium">{a.assigneeName}</strong></>}
-        {a.byId !== a.assigneeId && <> par {a.byId === meId ? "vous" : a.byName}</>} · <span className="text-ink-2">{state}</span>
+        {a.byId !== a.assigneeId && <> par {a.byId === meId ? "vous" : a.byName}</>}{assignedOn(a.assignedAt)} · <span className="text-ink-2">{state}</span>
       </p>
       {a.proposal && (
         <p className="flex items-center gap-1.5"><CalendarClock aria-hidden className="size-4 shrink-0 text-accent" strokeWidth={1.5} />

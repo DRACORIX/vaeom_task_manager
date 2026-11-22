@@ -1,4 +1,5 @@
 import { sweepAssignments } from "./assignments.js";
+import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
   ALL_PERMS, type AssignAction, AssignInput, type Assignment, CivilDate, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
@@ -17,7 +18,7 @@ type Row = {
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
   estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; created_at: string; updated_at: string;
   username: string; first_name: string; last_name: string; perms: number | null;
-  assignee_id: number | null; assigned_by: number | null; assign_state: Assignment["state"] | null;
+  assignee_id: number | null; assigned_by: number | null; assign_state: Assignment["state"] | null; assigned_at: string | null;
   prop_date: string | null; prop_start: string | null; prop_end: string | null; prop_by: number | null;
   a_username: string | null; a_first: string | null; a_last: string | null;
   g_username: string | null; g_first: string | null; g_last: string | null;
@@ -59,7 +60,7 @@ function assignmentOf(r: Row, uid: number): Assignment | null {
   if (uid === r.assignee_id && r.assignee_id !== other) actions.push("refuser");
   return {
     assigneeId: r.assignee_id, assigneeName: nameOf(r.a_username, r.a_first, r.a_last),
-    byId: r.assigned_by, byName: nameOf(r.g_username, r.g_first, r.g_last), state: r.assign_state,
+    byId: r.assigned_by, byName: nameOf(r.g_username, r.g_first, r.g_last), assignedAt: r.assigned_at, state: r.assign_state,
     proposal: pending ? { date: r.prop_date!, startTime: r.prop_start, endTime: r.prop_end, byId: r.prop_by, byName: r.prop_by === r.assignee_id ? nameOf(r.a_username, r.a_first, r.a_last) : nameOf(r.g_username, r.g_first, r.g_last) } : null,
     myTurn, actions,
   };
@@ -143,8 +144,14 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   };
   /** Attribuer (ou retirer) : à soi = acceptée d'office ; à un autre = proposée, il répond. Toute contre-proposition est effacée. */
   const setAssignee = (taskId: number, assigneeId: number | null, by: number) => {
-    db.prepare("UPDATE tasks SET assignee_id=?, assigned_by=?, assign_state=?, prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?")
-      .run(assigneeId, assigneeId ? by : null, assigneeId ? (assigneeId === by ? "acceptee" : "proposee") : null, taskId);
+    db.prepare("UPDATE tasks SET assignee_id=?, assigned_by=?, assigned_at=?, assign_state=?, prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?")
+      .run(assigneeId, assigneeId ? by : null, assigneeId ? now() : null, assigneeId ? (assigneeId === by ? "acceptee" : "proposee") : null, taskId);
+    // La personne attribuée est prévenue (notification), avec la date prévue s'il y en a une.
+    if (assigneeId && assigneeId !== by) {
+      const t = db.prepare("SELECT due_date, start_at, end_at FROM tasks WHERE id=?").get(taskId) as { due_date: string | null; start_at: string | null; end_at: string | null };
+      const tz = timezone(db);
+      notify(db, assigneeId, "attribution", { actor: by, taskId, detail: whenText(t.due_date, t.start_at ? toLocal(t.start_at, tz).time : null, t.end_at ? toLocal(t.end_at, tz).time : null) });
+    }
   };
 
   /** Remplace mes étiquettes sur la tâche (celles des autres restent) et mes rappels. */
@@ -304,6 +311,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     }
     const problem = timingProblem(next);
     if (problem) throw new HttpError(400, problem);
+    // Replanification réelle (une valeur change), pas seulement un formulaire renvoyé tel quel.
+    const moved = (["date", "startTime", "endTime"] as const).some((k) => next[k] !== cur[k]);
     if (p.labelIds) ownLabels(uid, p.labelIds);
     const c = columns(next, tz);
     const reminders = p.reminders ? normalize(p.reminders, tz) : null;
@@ -327,12 +336,17 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       // Changement de calendrier : l'attribution ne suit que si la personne est membre du nouveau calendrier.
       else if (nextTeam !== r.team_id && r.assignee_id && (!nextTeam || !memberOf(db, nextTeam, r.assignee_id))) setAssignee(id, null, uid);
       // Replanifiée par un autre que la personne attribuée : la nouvelle date lui est proposée.
-      else if (timingChanged && r.assignee_id && r.assignee_id !== uid)
+      else if (moved && r.assignee_id && r.assignee_id !== uid) {
         db.prepare("UPDATE tasks SET assign_state='proposee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?").run(id);
+        notify(db, r.assignee_id, "replanifiee", { actor: uid, taskId: id, detail: whenText(next.date, next.startTime, next.endTime) || "sans date" });
+      }
       if (status === "fait" && r.assignee_id === uid && r.assign_state !== "acceptee") db.prepare("UPDATE tasks SET assign_state='acceptee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?").run(id);
       if (timingChanged) recompute(id, c, tz);
       if (reminders) setReminders(id, uid, reminders, c, tz);
       sweepAssignments(db); // changement de calendrier : attribution gardée seulement si la personne y est membre active avec « voir »
+      if ("status" in p || moved) markRead(db, uid, { taskId: id });
+      // Tâche retirée à quelqu'un : ses notifications d'attribution non lues ne la lui proposent plus.
+      if (assigneeChanged && r.assignee_id) db.prepare("DELETE FROM notifications WHERE user_id=? AND task_id=? AND read_at IS NULL").run(r.assignee_id, id);
     });
     return present([load(id, uid)!], uid, tz)[0];
   });
@@ -349,7 +363,13 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!a) throw new HttpError(400, "Cette tâche n'est attribuée à personne");
     if (!a.actions.includes(b.action)) throw new HttpError(403, b.action === "accepter" ? "Ce n'est pas à vous de répondre" : "Action réservée aux personnes concernées");
     const tz = timezone(db);
+    const other = uid === r.assignee_id ? (r.assigned_by ?? r.owner_id) : r.assignee_id;
     tx(db, () => {
+      markRead(db, uid, { taskId: id });
+      if (b.action === "accepter") notify(db, other, r.prop_date ? "date_acceptee" : "acceptee", { actor: uid, taskId: id, detail: r.prop_date ? whenText(r.prop_date, r.prop_start, r.prop_end) : "" });
+      else if (b.action === "attente") notify(db, other, "attente", { actor: uid, taskId: id });
+      else if (b.action === "refuser") notify(db, other, "refusee", { actor: uid, taskId: id });
+      else notify(db, other, "proposition", { actor: uid, taskId: id, detail: whenText(b.date, b.startTime ?? null, b.endTime ?? null) });
       if (b.action === "accepter" && r.prop_date) {
         // Date proposée par l'autre partie : elle devient celle de la tâche (durée conservée si seule l'heure de début est donnée).
         const cur = present([r], uid, tz)[0]!;

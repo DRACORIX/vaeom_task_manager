@@ -1,4 +1,5 @@
 import { sweepAssignments } from "./assignments.js";
+import { markRead, notify } from "./notifications.js";
 import { roleOf } from "./security.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamInvitation, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms, isStaff } from "@vaeom/shared";
@@ -171,8 +172,13 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     if (memberOf(db, id, b.userId)) throw new HttpError(409, "Cette personne est déjà membre");
     if (db.prepare("SELECT 1 FROM team_invitations WHERE team_id=? AND user_id=?").get(id, b.userId)) throw new HttpError(409, "Invitation déjà envoyée");
     if ((db.prepare("SELECT count(*) n FROM team_invitations WHERE team_id=?").get(id) as { n: number }).n >= 200) throw new HttpError(400, "200 invitations en attente au plus");
-    const inv = Number(db.prepare("INSERT INTO team_invitations(team_id,user_id,role,perms,invited_by,created_at) VALUES(?,?,?,?,?,?)")
-      .run(id, b.userId, b.role, normalizePerms(b.perms, b.role), req.user!.id, now()).lastInsertRowid);
+    const inv = tx(db, () => {
+      const inv = Number(db.prepare("INSERT INTO team_invitations(team_id,user_id,role,perms,invited_by,created_at) VALUES(?,?,?,?,?,?)")
+        .run(id, b.userId, b.role, normalizePerms(b.perms, b.role), req.user!.id, now()).lastInsertRowid);
+      // Nom de l'équipe figé dans la notification : un renommage ultérieur n'est pas montré à qui n'en fait pas partie.
+      notify(db, b.userId, "invitation", { actor: req.user!.id, teamId: id, detail: `${b.role}|${teamOr404(db, id).name}` });
+      return inv;
+    });
     audit(db, req, "equipe.invitation", `${teamOr404(db, id).name} : ${u.username} (${b.role})`);
     return reply.code(201).send(toInv(db.prepare(`${INV} WHERE i.id=?`).get(inv) as InvRow));
   });
@@ -181,8 +187,11 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const id = IdParam(req.params);
     const invId = IdParam({ id: (req.params as { invId: string }).invId });
     manageOr404(req, id);
-    const r = db.prepare("DELETE FROM team_invitations WHERE id=? AND team_id=?").run(invId, id);
-    if (!r.changes) throw new HttpError(404, "Introuvable");
+    const inv = db.prepare("SELECT user_id FROM team_invitations WHERE id=? AND team_id=?").get(invId, id) as { user_id: number } | undefined;
+    if (!inv) throw new HttpError(404, "Introuvable");
+    db.prepare("DELETE FROM team_invitations WHERE id=?").run(invId);
+    // Invitation retirée : sa notification disparaît aussi.
+    db.prepare("DELETE FROM notifications WHERE user_id=? AND team_id=? AND kind='invitation'").run(inv.user_id, id);
     audit(db, req, "equipe.invitation_retiree", teamOr404(db, id).name);
     return noContent(reply);
   });
@@ -201,6 +210,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
       db.prepare("INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO NOTHING")
         .run(inv.team_id, req.user!.id, inv.role, normalizePerms(inv.perms, inv.role), now());
     }
+    markRead(db, req.user!.id, { teamId: inv.team_id, kind: "invitation" });
     audit(db, req, answer === "accepter" ? "equipe.invitation_acceptee" : "equipe.invitation_refusee", team);
     return noContent(reply);
   });

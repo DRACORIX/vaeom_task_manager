@@ -2,6 +2,25 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.11.0f — 2026-11-22
+**Notifications**
+- La **cloche** regroupe désormais les **notifications** et les rappels : invitation à une équipe, partage de calendrier, **tâche attribuée** (par qui, pour quand) et chaque réponse (acceptée, en attente, autre date proposée, refusée, date acceptée, date changée). Cliquer ouvre l'objet et marque la notification lue ; **Tout marquer lu**. Migration 14.
+- **En direct** : une notification qui arrive pendant que l'application est ouverte s'affiche en bas à droite (vérifiée toutes les 30 s) et met à jour le tableau de bord.
+- Le serveur rédige les textes, garde 60 jours (200 au plus), remplace une notification non lue répétée au lieu d'en empiler, et ne montre jamais une tâche que la personne ne voit plus.
+
+**Équipes**
+- **Mes équipes** est toujours dans le menu. Un simple membre y voit ses équipes, leurs membres et les droits (lecture seule), et un bouton **Calendrier de l'équipe**. Sans équipe : « Vous ne gérez aucune équipe et n'êtes rattaché(e) à aucune équipe ». Les invitations en attente s'y affichent aussi.
+- Tâche attribuée : dans l'agenda, **icône de personne + nom** (« Vous ») et « à accepter » tant que ce n'est pas fait ; au survol et dans la tâche : **par qui et quand** elle a été attribuée.
+
+**Agenda**
+- **Deux calendriers à la fois** : liste **+ Ajouter un calendrier** à côté du calendrier choisi.
+
+**Étiquettes**
+- **10 étiquettes proposées** à la création d'un compte (Urgent, Important, Facultatif, En attente, Bloqué, À relancer, Client, Réunion, Administratif, Juridique) ; bouton **Ajouter les étiquettes proposées** pour les comptes existants (seulement celles qui manquent).
+
+**Interface**
+- Bouton du profil (bas du menu) : prénom et nom seulement.
+
 ## v0.10.0f — 2026-11-22
 **Tâches d'équipe attribuées**
 - **Attribuer à** un membre de l'équipe (ou à soi) en créant ou modifiant une tâche d'équipe ; un membre peut attribuer au responsable et inversement.

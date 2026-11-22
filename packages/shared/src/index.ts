@@ -351,6 +351,7 @@ export type Assignment = {
   assigneeName: string;
   byId: number | null;
   byName: string;
+  assignedAt: string | null; // instant ISO de l'attribution (décidé par le serveur)
   state: AssignState;
   proposal: { date: string; startTime: string | null; endTime: string | null; byId: number | null; byName: string } | null;
   myTurn: boolean; // c'est à moi de répondre
@@ -566,3 +567,24 @@ export const AuditEntry = z.object({
   detail: z.string(),
 });
 export type AuditEntry = z.infer<typeof AuditEntry>;
+
+// ── Notifications ───────────────────────────────────────────────────
+export const NOTIF_KINDS = ["invitation", "partage", "attribution", "acceptee", "date_acceptee", "attente", "refusee", "proposition", "replanifiee"] as const;
+export type NotifKind = (typeof NOTIF_KINDS)[number];
+/** Notification rédigée par le serveur (texte, lien) ; « lue » enregistrée par le serveur. */
+export type AppNotification = { id: number; kind: NotifKind; text: string; link: string; taskId: number | null; createdAt: string; read: boolean };
+export type NotificationList = { items: AppNotification[]; unread: number };
+
+// ── Étiquettes proposées à la création d'un compte (et à ajouter depuis la page Étiquettes) ──
+export const DEFAULT_LABELS: LabelInput[] = [
+  { name: "Urgent", icon: "triangle-alert", emoji: null, fill: "#B42318", outline: null, pattern: "aucun", patternColor: "#B42318", text: "auto" },
+  { name: "Important", icon: "star", emoji: null, fill: "#F2C94C", outline: null, pattern: "aucun", patternColor: "#F2C94C", text: "auto" },
+  { name: "Facultatif", icon: "bookmark", emoji: null, fill: "#EEEAE3", outline: "#8A8178", pattern: "aucun", patternColor: "#8A8178", text: "auto" },
+  { name: "En attente", icon: "clock", emoji: null, fill: "#E8E1D5", outline: null, pattern: "hachures", patternColor: "#A39A8E", text: "auto" },
+  { name: "Bloqué", icon: "lock", emoji: null, fill: "#F5D9D5", outline: "#B42318", pattern: "aucun", patternColor: "#B42318", text: "auto" },
+  { name: "À relancer", icon: "phone", emoji: null, fill: "#CADBEF", outline: null, pattern: "aucun", patternColor: "#3368A0", text: "auto" },
+  { name: "Client", icon: "briefcase", emoji: null, fill: "#D7E8D0", outline: null, pattern: "aucun", patternColor: "#4F7A43", text: "auto" },
+  { name: "Réunion", icon: "users", emoji: null, fill: "#E3D7F0", outline: null, pattern: "aucun", patternColor: "#6B4C8F", text: "auto" },
+  { name: "Administratif", icon: "file-text", emoji: null, fill: "#EFE3C8", outline: null, pattern: "aucun", patternColor: "#8A6A2E", text: "auto" },
+  { name: "Juridique", icon: "scale", emoji: null, fill: "#D6E4E8", outline: null, pattern: "aucun", patternColor: "#2F6170", text: "auto" },
+];
