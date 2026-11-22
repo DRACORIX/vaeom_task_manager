@@ -1,5 +1,5 @@
 import type {
-  Absence, AbsenceInput, AdminUser, AdminUserPage, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  Absence, AbsenceInput, AdminUser, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -78,6 +78,11 @@ export const api = {
   myInvitations: () => req<TeamInvitation[]>("GET", "/api/invitations/mine"),
   answerInvitation: (id: number, answer: "accepter" | "refuser") => req<void>("POST", `/api/invitations/${id}/${answer}`),
   userAction: (id: number, action: "desactiver" | "reactiver" | "deverrouiller") => req<AdminUser>("POST", `/api/admin/users/${id}/${action}`),
+  resetPassword: (id: number) => req<CreatedUser>("POST", `/api/admin/users/${id}/reinitialiser-mdp`),
+  exportUser: (id: number) => req<unknown>("GET", `/api/admin/users/${id}/export`),
+  exportMe: () => req<unknown>("GET", "/api/auth/export"),
+  deletionImpact: (id: number) => req<DeletionImpact>("GET", `/api/admin/users/${id}/suppression`),
+  deleteUser: (id: number, b: DeleteUserBody) => req<void>("DELETE", `/api/admin/users/${id}`, b),
   labels: () => req<Label[]>("GET", "/api/labels"),
   createLabel: (b: LabelInput) => req<Label>("POST", "/api/labels", b),
   updateLabel: (id: number, b: LabelInput) => req<Label>("PUT", `/api/labels/${id}`, b),

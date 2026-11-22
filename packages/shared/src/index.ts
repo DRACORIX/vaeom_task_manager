@@ -37,18 +37,28 @@ export const AdminUser = z.object({
   email: z.string().nullable(),
   role: z.enum(["admin", "user"]),
   locked: z.boolean(), // verrou temporaire après trop d'échecs de connexion
-  disabled: z.boolean(), // compte désactivé par un administrateur
+  disabled: z.boolean(),
+  tempPassword: z.boolean(), // mot de passe temporaire pas encore changé // compte désactivé par un administrateur
   createdAt: z.string(),
 });
 export type AdminUser = z.infer<typeof AdminUser>;
 export type AdminUserPage = { items: AdminUser[]; total: number };
 export type CreatedUser = { user: AdminUser; password: string };
+/** Ce que la suppression d'un compte emporte, et à qui confier ses tâches d'équipe. */
+export type DeletionImpact = {
+  personalTasks: number;
+  teamTasks: { teamId: number; team: string; count: number }[];
+  candidates: { id: number; displayName: string }[];
+};
+export const DeleteUserBody = z.object({ confirm: z.string().max(64), transferTo: z.number().int().positive().optional() }).strict();
+export type DeleteUserBody = z.infer<typeof DeleteUserBody>;
 export type InstanceSettings = { registrationOpen: boolean; timezone: string };
 
 export const Role = z.enum(["admin", "user"]);
 export type Role = z.infer<typeof Role>;
 
-export const Me = z.object({ id: z.number().int(), username: z.string(), displayName: z.string(), role: Role, csrfToken: z.string() });
+// mustChangePassword : mot de passe temporaire (créé ou réinitialisé par un admin) ; le serveur refuse tout le reste tant qu'il n'est pas changé.
+export const Me = z.object({ id: z.number().int(), username: z.string(), displayName: z.string(), role: Role, csrfToken: z.string(), mustChangePassword: z.boolean() });
 export type Me = z.infer<typeof Me>;
 
 export const TaskStatus = z.enum(["a_faire", "en_cours", "fait"]);

@@ -27,7 +27,10 @@ Thème actuel : Sable. Le choix du thème arrive dans une prochaine version.
 Vos **autres sessions** (autre navigateur, autre poste) sont fermées. Celle en cours reste ouverte.
 
 ## Mot de passe oublié
-Demandez à un administrateur. Il vous donnera un **mot de passe temporaire**, à changer dès la connexion.
+Demandez à un administrateur. Il vous donnera un **mot de passe temporaire**. À la connexion, l'écran **Choisissez votre mot de passe** s'affiche : saisissez le temporaire, puis votre nouveau mot de passe (différent). Rien d'autre n'est accessible avant.
+
+## Mes données
+**Exporter mes données** télécharge un fichier JSON avec tout ce que Vaeom conserve sur vous : profil, préférences, étiquettes, tâches (avec rappels), absences, demandes de support.
 
 ## Sessions
 - Vous êtes déconnecté automatiquement après **60 minutes sans activité**, et au plus tard **12 heures** après la connexion.

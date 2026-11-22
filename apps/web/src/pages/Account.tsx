@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Palette, Save } from "lucide-react";
+import { Check, Palette, Save, Download } from "lucide-react";
 import type { Profile } from "@vaeom/shared";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
+import { useToast } from "../components/Toast";
+import { downloadJson, exportName } from "../lib/download";
 import { ErrorText, Field, PageHeader } from "../components/Form";
 import { PasswordFields, passwordReady } from "../components/PasswordFields";
 import { PreferencesForm } from "../components/PreferencesForm";
@@ -18,6 +20,7 @@ export function Account() {
           <h2 id="h-affichage">Affichage</h2>
           <PreferencesForm />
         </section>
+        <ExportCard />
         <section className="card space-y-2 lg:col-span-2" aria-labelledby="h-theme">
           <h2 id="h-theme" className="flex items-center gap-2"><Palette aria-hidden className="size-5 text-ink-2" strokeWidth={1.5} />Thème</h2>
           <p className="text-sm text-ink-2">Thème actuel : <strong className="font-medium text-ink">Sable</strong>. Le choix du thème (Pastel, Océan, Marine sombre…) arrive dans une prochaine version.</p>
@@ -84,5 +87,25 @@ function PasswordCard() {
       <p className="text-sm text-ink-3">Changer de mot de passe ferme vos autres sessions ouvertes.</p>
       <button className="btn-primary" disabled={!ready || m.isPending}><Save aria-hidden />Enregistrer</button>
     </form>
+  );
+}
+
+/** Export RGPD : toutes mes données, en un fichier JSON, produit par le serveur. */
+function ExportCard() {
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: api.exportMe,
+    onSuccess: (data) => {
+      downloadJson(data, exportName((data as { profile: { username: string } }).profile.username));
+      toast({ message: "Export prêt : fichier enregistré dans vos téléchargements" });
+    },
+  });
+  return (
+    <section className="card space-y-3 lg:col-span-2" aria-labelledby="h-export">
+      <h2 id="h-export" className="flex items-center gap-2"><Download aria-hidden className="size-5 text-ink-2" strokeWidth={1.5} />Mes données</h2>
+      <p className="text-sm text-ink-2">Téléchargez tout ce que Vaeom conserve sur vous : profil, préférences, étiquettes, tâches (avec rappels), absences, demandes de support. Format JSON, lisible par d'autres outils.</p>
+      <ErrorText error={m.error} />
+      <button className="btn-secondary" disabled={m.isPending} onClick={() => m.mutate()}><Download aria-hidden />{m.isPending ? "Préparation…" : "Exporter mes données"}</button>
+    </section>
   );
 }

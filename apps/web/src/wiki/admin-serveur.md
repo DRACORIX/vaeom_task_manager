@@ -17,7 +17,7 @@ alias vaeom='sudo docker compose exec app /nodejs/bin/node /app/server.mjs'
 | Autre compte : mot de passe perdu ou compte bloqué | `vaeom reset-mdp <identifiant>` |
 
 - `reset-admin` donne un nouveau mot de passe **et** une nouvelle clé de récupération : l'ancienne clé ne fonctionne plus.
-- `reset-mdp` donne un mot de passe temporaire, débloque le compte et ferme ses sessions.
+- `reset-mdp` donne un mot de passe temporaire (à changer à la connexion), débloque le compte et ferme ses sessions. Un administrateur peut aussi le faire depuis **Utilisateurs** (bouton clé).
 
 Tout est inscrit au journal.
 

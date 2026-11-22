@@ -13,7 +13,7 @@ const MAX_FAILS = 10;
 const LOCK_MINUTES = 15;
 const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip: string }) => `login:${req.ip}` };
 
-type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null; disabled_at: string | null };
+type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; failed_logins: number; locked_until: string | null; disabled_at: string | null; must_change_password: number };
 
 export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/auth/login", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
@@ -44,7 +44,7 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (old) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
     const csrfToken = createSession(db, cfg, req, reply, u.id);
     audit(db, req, "auth.connexion", "", u.username);
-    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken };
+    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken, mustChangePassword: u.must_change_password === 1 };
   });
 
   app.post("/api/auth/logout", async (req, reply) => {
@@ -62,9 +62,10 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const body = parse(z.object({ current: z.string().max(128), next: Password }).strict(), req.body);
     const u = db.prepare("SELECT password_hash FROM users WHERE id=?").get(req.user!.id) as { password_hash: string };
     if (!(await verifyPassword(body.current, u.password_hash))) throw new HttpError(403, "Mot de passe actuel incorrect");
+    if (body.next === body.current) throw new HttpError(400, "Le nouveau mot de passe doit être différent de l'actuel");
     const hash = await hashPassword(body.next);
     tx(db, () => {
-      db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hash, req.user!.id);
+      db.prepare("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?").run(hash, req.user!.id);
       db.prepare("DELETE FROM sessions WHERE user_id=? AND id_hash<>?").run(req.user!.id, sha256(req.user!.sid));
     });
     audit(db, req, "auth.mdp_change");

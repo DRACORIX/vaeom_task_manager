@@ -10,7 +10,9 @@ import { HttpError } from "./http.js";
 export const COOKIE = "__Host-vaeom_sid";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export type SessionUser = { id: number; username: string; displayName: string; role: Role; csrfToken: string; sid: string };
+export type SessionUser = { id: number; username: string; displayName: string; role: Role; csrfToken: string; mustChangePassword: boolean; sid: string };
+// Seules routes permises avec un mot de passe temporaire : se voir, le changer, se déconnecter.
+const TEMP_OK = new Set(["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/version"]);
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -51,10 +53,10 @@ export function destroySession(db: Db, reply: FastifyReply, sid: string) {
 function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
   const row = db
     .prepare(
-      `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, u.role, s.csrf_token csrfToken, s.last_seen_at lastSeen, s.expires_at expires
+      `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, u.role, s.csrf_token csrfToken, u.must_change_password mcp, s.last_seen_at lastSeen, s.expires_at expires
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND u.disabled_at IS NULL`,
     )
-    .get(sha256(sid)) as (Omit<SessionUser, "sid"> & { lastSeen: string; expires: string }) | undefined;
+    .get(sha256(sid)) as (Omit<SessionUser, "sid" | "mustChangePassword"> & { mcp: number; lastSeen: string; expires: string }) | undefined;
   if (!row) return null;
   const t = Date.now();
   if (Date.parse(row.expires) < t || Date.parse(row.lastSeen) + cfg.SESSION_IDLE_MINUTES * 60e3 < t) {
@@ -62,7 +64,7 @@ function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
     return null;
   }
   if (t - Date.parse(row.lastSeen) > 60e3) db.prepare("UPDATE sessions SET last_seen_at=? WHERE id_hash=?").run(now(), sha256(sid));
-  return { id: row.id, username: row.username, displayName: row.displayName || row.username, role: row.role, csrfToken: row.csrfToken, sid };
+  return { id: row.id, username: row.username, displayName: row.displayName || row.username, role: row.role, csrfToken: row.csrfToken, mustChangePassword: row.mcp === 1, sid };
 }
 
 export async function security(app: FastifyInstance, db: Db, cfg: Config) {
@@ -116,6 +118,7 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
       const h = req.headers["x-csrf-token"];
       if (typeof h !== "string" || !safeEqual(h, req.user.csrfToken)) throw new HttpError(403, "Jeton CSRF invalide");
     }
+    if (req.user.mustChangePassword && !TEMP_OK.has(req.routeOptions.url)) throw new HttpError(403, "Changez d'abord votre mot de passe temporaire");
     if (rc.role && req.user.role !== rc.role) throw new HttpError(403, "Accès refusé");
   });
 

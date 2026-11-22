@@ -29,8 +29,23 @@ Dans la liste, à droite de chaque compte :
 
 Toutes ces actions sont inscrites au **Journal**.
 
-## Mot de passe oublié
-Réinitialisation et suppression d'un compte depuis l'interface : prévues dans une prochaine version. En attendant, l'administrateur système le fait sur le serveur : voir [Serveur : secours et sauvegardes](admin-serveur.md).
+## Mot de passe oublié : réinitialiser
+Bouton **clé** sur la ligne du compte, puis **Réinitialiser** : un **mot de passe temporaire** s'affiche une seule fois (bouton **Copier**). Les sessions de la personne sont fermées et le compte est déverrouillé. À sa connexion, elle doit **choisir un nouveau mot de passe** avant tout le reste. La mention **temporaire** reste à côté de son nom jusque-là.
+
+Impossible sur votre propre compte (passez par **Compte**) et sur l'**administrateur local** (clé de récupération, commande `reset-admin` : voir [Serveur : secours et sauvegardes](admin-serveur.md)).
+
+## Exporter les données d'un compte
+Bouton **flèche vers le bas** : fichier JSON avec le profil, les préférences, les étiquettes, les tâches dont la personne est l'auteur (avec rappels), ses absences et ses demandes de support. Jamais de mot de passe ni de donnée d'une autre personne. L'export est inscrit au **Journal**.
+
+## Supprimer un compte
+Bouton **corbeille**. La fenêtre indique ce que la suppression emporte :
+- ses **tâches personnelles** sont supprimées ;
+- ses **tâches d'équipe** sont **confiées** à une personne de votre choix, active et ayant le droit **Modifier** dans **chacune** des équipes concernées (elle en devient l'auteur ; sinon, ajoutez d'abord quelqu'un ou donnez-lui ce droit). Les tâches confiées perdent les étiquettes personnelles de la personne supprimée ;
+- ses étiquettes, rappels, absences et préférences disparaissent ; ses demandes de support restent, sans son nom.
+
+**Exporter ses données d'abord** est proposé dans la fenêtre. Pour confirmer, saisissez son **identifiant**. Impossible sur votre propre compte, sur l'administrateur local et sur le dernier administrateur actif. Journalisé.
+
+Pour seulement bloquer l'accès sans rien effacer, préférez **Désactiver**.
 
 ## Ce que vous ne voyez pas
 En tant qu'administrateur, vous gérez des **comptes**, pas du **contenu** : les tâches des personnes ne vous sont pas visibles.

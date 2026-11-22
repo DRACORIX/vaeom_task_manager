@@ -1,7 +1,9 @@
 import type { AdminUser, CreatedUser, Me } from "@vaeom/shared";
+import { useToast } from "../components/Toast";
+import { downloadJson, exportName } from "../lib/download";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, ChevronLeft, ChevronRight, Copy, Lock, LockOpen, RotateCcw, Search, UserPlus, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { Ban, Check, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Lock, LockOpen, RotateCcw, Search, Trash2, UserPlus, X } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
 
@@ -20,7 +22,7 @@ export function Users({ me }: { me: Me }) {
   const toggle = useMutation({ mutationFn: api.saveSettings, onSuccess: (s) => qc.setQueryData(["settings"], s) });
 
   const [form, setForm] = useState<{ firstName: string; lastName: string; email: string } | null>(null);
-  const [created, setCreated] = useState<CreatedUser | null>(null);
+  const [created, setCreated] = useState<(CreatedUser & { reset?: boolean }) | null>(null);
   const create = useMutation({
     mutationFn: api.createUser,
     onSuccess: (r) => {
@@ -92,6 +94,7 @@ export function Users({ me }: { me: Me }) {
                       <span className="flex items-center gap-2">
                         {u.displayName}
                         {u.disabled && <span title="Désactivé par un administrateur : connexion impossible" className="inline-flex items-center gap-1 rounded bg-[#f5e1dc] px-1.5 text-sm text-danger"><Ban aria-hidden className="size-3.5" strokeWidth={1.5} />désactivé</span>}
+                        {u.tempPassword && !u.disabled && <span title="Mot de passe temporaire : la personne le changera à sa prochaine connexion" className="inline-flex items-center gap-1 text-sm text-ink-3"><KeyRound aria-hidden className="size-3.5" strokeWidth={1.5} />temporaire</span>}
                         {u.locked && <span title="Verrouillé 15 min après trop d'échecs de connexion" className="inline-flex items-center gap-1 text-sm text-danger"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />verrouillé</span>}
                       </span>
                     </td>
@@ -99,7 +102,7 @@ export function Users({ me }: { me: Me }) {
                     <td className="px-5 py-2.5 text-ink-2">{u.email ?? "—"}</td>
                     <td className="px-5 py-2.5">{u.role === "admin" ? "Administrateur" : "Utilisateur"}</td>
                     <td className="px-5 py-2.5 text-ink-2 tabular-nums">{new Date(u.createdAt).toLocaleDateString("fr-FR")}</td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap"><UserActions u={u} self={u.id === me.id} /></td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap"><UserActions u={u} self={u.id === me.id} onPassword={(r) => { setForm(null); setCreated({ ...r, reset: true }); }} /></td>
                   </tr>
                 ))}
                 {list.isSuccess && total === 0 && (
@@ -133,7 +136,7 @@ export function Users({ me }: { me: Me }) {
   );
 }
 
-function CreatedCard({ created, onClose }: { created: CreatedUser; onClose: () => void }) {
+function CreatedCard({ created, onClose }: { created: CreatedUser & { reset?: boolean }; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const text = `Identifiant : ${created.user.username}\nMot de passe temporaire : ${created.password}`;
   const copy = async () => {
@@ -142,12 +145,12 @@ function CreatedCard({ created, onClose }: { created: CreatedUser; onClose: () =
   };
   return (
     <div role="status" className="card mb-6 max-w-3xl space-y-3 border-l-4 border-l-accent">
-      <h2>Compte créé : {created.user.displayName}</h2>
+      <h2>{created.reset ? "Mot de passe réinitialisé" : "Compte créé"} : {created.user.displayName}</h2>
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
         <dt className="text-ink-2">Identifiant</dt><dd>{created.user.username}</dd>
         <dt className="text-ink-2">Mot de passe temporaire</dt><dd className="tabular-nums">{created.password}</dd>
       </dl>
-      <p className="text-sm text-ink-2">Affiché une seule fois. Transmettez-le en main propre ou par téléphone, jamais par e-mail ; la personne le change ensuite dans Compte.</p>
+      <p className="text-sm text-ink-2">Affiché une seule fois. Transmettez-le en main propre ou par téléphone, jamais par e-mail ; la personne devra le changer à sa prochaine connexion{created.reset ? " (ses sessions ouvertes ont été fermées)" : ""}.</p>
       <div className="flex gap-2">
         <button className="btn-secondary" onClick={copy}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? "Copié" : "Copier"}</button>
         <button className="btn-ghost" onClick={onClose}><X aria-hidden />Fermer</button>
@@ -156,14 +159,28 @@ function CreatedCard({ created, onClose }: { created: CreatedUser; onClose: () =
   );
 }
 
-/** Actions sur un compte : désactiver (avec confirmation), réactiver, déverrouiller. Le serveur revérifie tout. */
-function UserActions({ u, self }: { u: AdminUser; self: boolean }) {
+/** Actions sur un compte : désactiver, réactiver, déverrouiller, mot de passe, export, suppression. Le serveur revérifie tout. */
+function UserActions({ u, self, onPassword }: { u: AdminUser; self: boolean; onPassword: (r: CreatedUser) => void }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const [ask, setAsk] = useState(false);
+  const [askReset, setAskReset] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const reset = useMutation({ mutationFn: () => api.resetPassword(u.id), onSuccess: (r) => { setAskReset(false); onPassword(r); qc.invalidateQueries({ queryKey: ["users"] }); } });
+  const exp = useMutation({ mutationFn: () => api.exportUser(u.id), onSuccess: (d) => { downloadJson(d, exportName(u.username)); toast({ message: `Export de ${u.displayName} enregistré dans vos téléchargements` }); } });
   const act = useMutation({
     mutationFn: (a: "desactiver" | "reactiver" | "deverrouiller") => api.userAction(u.id, a),
     onSuccess: () => { setAsk(false); qc.invalidateQueries({ queryKey: ["users"] }); },
   });
+  if (askReset)
+    return (
+      <span role="group" aria-label={`Réinitialiser le mot de passe de ${u.displayName}`} className="pop inline-flex items-center gap-1.5 rounded-lg bg-accent-soft/60 p-1 pl-2 text-sm text-ink">
+        Nouveau mot de passe temporaire ? Ses sessions seront fermées.
+        <button className="btn-primary h-7 px-2 text-xs" disabled={reset.isPending} onClick={() => reset.mutate()}><KeyRound aria-hidden />Réinitialiser</button>
+        <button className="btn-ghost h-7 px-2 text-xs" onClick={() => setAskReset(false)}><X aria-hidden />Annuler</button>
+        {reset.error && <span className="text-danger">{(reset.error as Error).message}</span>}
+      </span>
+    );
   if (ask)
     return (
       <span role="group" aria-label={`Désactiver ${u.displayName}`} className="pop inline-flex items-center gap-1.5 rounded-lg bg-[#f5e1dc] p-1 pl-2 text-sm text-ink">
@@ -178,13 +195,73 @@ function UserActions({ u, self }: { u: AdminUser; self: boolean }) {
       {u.locked && (
         <button className="btn-icon" title="Déverrouiller maintenant (sinon automatique après 15 min)" aria-label={`Déverrouiller ${u.displayName}`} onClick={() => act.mutate("deverrouiller")}><LockOpen aria-hidden /></button>
       )}
+      <button className="btn-icon" disabled={self} title={self ? "Votre mot de passe se change dans Compte" : "Nouveau mot de passe temporaire"}
+        aria-label={`Réinitialiser le mot de passe de ${u.displayName}`} onClick={() => setAskReset(true)}><KeyRound aria-hidden /></button>
+      <button className="btn-icon" disabled={exp.isPending} title="Exporter ses données (JSON)" aria-label={`Exporter les données de ${u.displayName}`} onClick={() => exp.mutate()}><Download aria-hidden /></button>
       {u.disabled ? (
         <button className="btn-ghost h-8 px-2 text-sm" onClick={() => act.mutate("reactiver")}><RotateCcw aria-hidden />Réactiver</button>
       ) : (
         <button className="btn-icon hover:text-danger" disabled={self} title={self ? "Vous ne pouvez pas désactiver votre propre compte" : "Désactiver le compte"}
           aria-label={`Désactiver ${u.displayName}`} onClick={() => setAsk(true)}><Ban aria-hidden /></button>
       )}
-      {act.error && !ask && <span className="text-sm text-danger">{(act.error as Error).message}</span>}
+      <button className="btn-icon hover:text-danger" disabled={self} title={self ? "Vous ne pouvez pas supprimer votre propre compte" : "Supprimer le compte"}
+        aria-label={`Supprimer ${u.displayName}`} onClick={() => setDeleting(true)}><Trash2 aria-hidden /></button>
+      {(act.error ?? exp.error) && !ask && <span className="text-sm text-danger">{((act.error ?? exp.error) as Error).message}</span>}
+      {deleting && <DeleteUser u={u} onClose={() => setDeleting(false)} />}
     </span>
+  );
+}
+
+/**
+ * Suppression définitive. Le serveur indique ce qu'elle emporte et qui peut reprendre les tâches d'équipe ;
+ * il exige l'identifiant en confirmation. Rien n'est annoncé supprimé avant sa réponse.
+ */
+function DeleteUser({ u, onClose }: { u: AdminUser; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const ref = useRef<HTMLDialogElement>(null);
+  const [confirm, setConfirm] = useState("");
+  const [to, setTo] = useState<number | null>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  const im = useQuery({ queryKey: ["deletion", u.id], queryFn: () => api.deletionImpact(u.id) });
+  const exp = useMutation({ mutationFn: () => api.exportUser(u.id), onSuccess: (d) => downloadJson(d, exportName(u.username)) });
+  const del = useMutation({
+    mutationFn: () => api.deleteUser(u.id, { confirm, ...(to ? { transferTo: to } : {}) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); onClose(); toast({ message: `Compte de ${u.displayName} supprimé` }); },
+  });
+  const team = im.data?.teamTasks.reduce((n, x) => n + x.count, 0) ?? 0;
+  const ok = im.isSuccess && confirm === u.username && (team === 0 || to !== null);
+  const why = !im.isSuccess ? "Chargement…" : team > 0 && to === null ? "Choisissez qui reprend ses tâches d'équipe" : confirm !== u.username ? `Saisissez « ${u.username} » pour confirmer` : undefined;
+  return (
+    <dialog ref={ref} onClose={onClose} className="m-auto w-[min(34rem,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-6 text-left whitespace-normal text-ink shadow-xl backdrop:bg-ink/25">
+      <h2 className="mb-1">Supprimer le compte de {u.displayName} ?</h2>
+      <p className="mb-4 text-sm text-ink-2">Définitif : le compte, ses étiquettes, rappels, absences et préférences disparaissent. Ses demandes de support restent, sans son nom.</p>
+      {im.error && <ErrorText error={im.error} />}
+      {im.data && (
+        <div className="space-y-3 text-sm">
+          <p><strong className="font-medium">{im.data.personalTasks}</strong> tâche{im.data.personalTasks > 1 ? "s" : ""} personnelle{im.data.personalTasks > 1 ? "s" : ""} {im.data.personalTasks > 1 ? "seront supprimées" : "sera supprimée"}.</p>
+          {team > 0 && (
+            <div className="space-y-2 rounded-lg border hairline bg-field p-3">
+              <p>{team} tâche{team > 1 ? "s" : ""} d'équipe ({im.data.teamTasks.map((x) => `${x.team} : ${x.count}`).join(", ")}) à confier à une personne qui a le droit « Modifier » dans chaque équipe. Elles perdent ses étiquettes personnelles.</p>
+              {im.data.candidates.length ? (
+                <select className="input" value={to ?? ""} onChange={(e) => setTo(e.target.value ? Number(e.target.value) : null)} aria-label="Personne qui reprend les tâches d'équipe">
+                  <option value="">Choisir une personne…</option>
+                  {im.data.candidates.map((c) => <option key={c.id} value={c.id}>{c.displayName}</option>)}
+                </select>
+              ) : (
+                <p className="text-danger">Personne d'autre n'a le droit « Modifier » dans toutes ces équipes : ajoutez d'abord quelqu'un, ou donnez-lui ce droit.</p>
+              )}
+            </div>
+          )}
+          <button className="btn-secondary h-8 px-3 text-sm" disabled={exp.isPending} onClick={() => exp.mutate()}><Download aria-hidden />{exp.isSuccess ? "Export enregistré" : "Exporter ses données d'abord"}</button>
+          <Field label={`Pour confirmer, saisissez « ${u.username} »`} autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        </div>
+      )}
+      <ErrorText error={del.error ?? exp.error} />
+      <div className="mt-5 flex gap-2">
+        <button className="btn-danger" disabled={!ok || del.isPending} title={why} onClick={() => del.mutate()}><Trash2 aria-hidden />Supprimer définitivement</button>
+        <button className="btn-ghost" autoFocus onClick={onClose}><X aria-hidden />Annuler</button>
+      </div>
+    </dialog>
   );
 }

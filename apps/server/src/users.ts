@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
-import { type AdminUser, CreateUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
+import { type AdminUser, CreateUserBody, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { generatePassword } from "./bootstrap.js";
 import type { Config } from "./config.js";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, parse } from "./http.js";
+import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
 import { createSession } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
@@ -29,7 +30,7 @@ export const displayName = (u: { first_name: string; last_name: string; username
 
 export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") !== "0";
 
-type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; locked_until: string | null; disabled_at: string | null; created_at: string };
+type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; locked_until: string | null; disabled_at: string | null; must_change_password: number; created_at: string };
 const toAdminUser = (r: Row): AdminUser => ({
   id: r.id,
   username: r.username,
@@ -38,16 +39,17 @@ const toAdminUser = (r: Row): AdminUser => ({
   role: r.role,
   locked: !!r.locked_until && Date.parse(r.locked_until) > Date.now(),
   disabled: !!r.disabled_at,
+  tempPassword: r.must_change_password === 1,
   createdAt: r.created_at,
 });
 
-async function insertUser(db: Db, b: { firstName: string; lastName: string; email: string | null }, password: string) {
+async function insertUser(db: Db, b: { firstName: string; lastName: string; email: string | null }, password: string, temporary: boolean) {
   if (b.email && db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE").get(b.email)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
   const hash = await hashPassword(password);
   const username = makeUsername(db, b.firstName, b.lastName);
   const id = Number(
-    db.prepare("INSERT INTO users(username,password_hash,role,created_at,first_name,last_name,email) VALUES(?,?,'user',?,?,?,?)")
-      .run(username, hash, now(), b.firstName, b.lastName, b.email).lastInsertRowid,
+    db.prepare("INSERT INTO users(username,password_hash,role,created_at,first_name,last_name,email,must_change_password) VALUES(?,?,'user',?,?,?,?,?)")
+      .run(username, hash, now(), b.firstName, b.lastName, b.email, temporary ? 1 : 0).lastInsertRowid,
   );
   return db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row;
 }
@@ -72,10 +74,10 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/auth/register", { config: { public: true, rateLimit: registerLimit } }, async (req, reply) => {
     if (!registrationOpen(db)) throw new HttpError(403, "Inscription fermée : demandez un compte à un administrateur");
     const b = parse(RegisterBody, req.body);
-    const u = await insertUser(db, b, b.password);
+    const u = await insertUser(db, b, b.password, false);
     audit(db, req, "compte.inscription", "", u.username);
     const csrfToken = createSession(db, cfg, req, reply, u.id);
-    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken };
+    return { id: u.id, username: u.username, displayName: displayName(u), role: u.role, csrfToken, mustChangePassword: false };
   });
 
   app.get("/api/admin/users", { config: { role: "admin" } }, async (req) => {
@@ -95,7 +97,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/admin/users", { config: { role: "admin" } }, async (req, reply) => {
     const b = parse(CreateUserBody, req.body);
     const password = generatePassword();
-    const u = await insertUser(db, b, password);
+    const u = await insertUser(db, b, password, true);
     audit(db, req, "admin.compte_cree", u.username);
     // Mot de passe temporaire renvoyé une seule fois ; seul son haché est conservé.
     return reply.code(201).header("Cache-Control", "no-store").send({ user: toAdminUser(u), password });
@@ -124,6 +126,89 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     }
     audit(db, req, `admin.compte_${action === "desactiver" ? "desactive" : action === "reactiver" ? "reactive" : "deverrouille"}`, u.username);
     return toAdminUser(db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row);
+  });
+
+  const userOr404 = (id: number) => {
+    const u = db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row | undefined;
+    if (!u) throw new HttpError(404, "Introuvable");
+    return u;
+  };
+  const isLocalAdmin = (id: number) => getSetting(db, "admin_local_id") === String(id);
+
+  // Nouveau mot de passe temporaire, à changer à la prochaine connexion. Pas pour soi (Compte) ni pour l'admin
+  // local (clé de récupération) : un admin compromis ne peut pas prendre la main sur le compte de secours.
+  app.post("/api/admin/users/:id/reinitialiser-mdp", { config: { role: "admin", rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (req, reply) => {
+    const id = IdParam(req.params);
+    const u = userOr404(id);
+    if (id === req.user!.id) throw new HttpError(400, "Changez votre propre mot de passe dans Compte");
+    if (isLocalAdmin(id)) throw new HttpError(400, "Administrateur local : réinitialisation par la clé de récupération (commande reset-admin)");
+    const password = generatePassword();
+    const hash = await hashPassword(password);
+    tx(db, () => {
+      db.prepare("UPDATE users SET password_hash=?, must_change_password=1, failed_logins=0, locked_until=NULL WHERE id=?").run(hash, id);
+      db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
+    });
+    audit(db, req, "admin.mdp_reinitialise", u.username);
+    return reply.header("Cache-Control", "no-store").send({ user: toAdminUser(userOr404(id)), password });
+  });
+
+  // Export RGPD : par la personne elle-même, ou par un administrateur (journalisé).
+  app.get("/api/auth/export", { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req, reply) => {
+    audit(db, req, "compte.export");
+    return reply.header("Cache-Control", "no-store").send(exportUser(db, req.user!.id));
+  });
+  app.get("/api/admin/users/:id/export", { config: { role: "admin", rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req, reply) => {
+    const id = IdParam(req.params);
+    const u = userOr404(id);
+    audit(db, req, "admin.compte_exporte", u.username);
+    return reply.header("Cache-Control", "no-store").send(exportUser(db, id));
+  });
+
+  // Suppression : ce qu'elle emporte, et qui peut reprendre les tâches d'équipe. Le repreneur en devient l'auteur (tous les droits) :
+  // il doit donc être actif et avoir déjà le droit « modifier » dans chacune des équipes concernées (pas d'élévation de droits).
+  const impact = (id: number): DeletionImpact => {
+    const personalTasks = (db.prepare("SELECT count(*) n FROM tasks WHERE owner_id=? AND team_id IS NULL").get(id) as { n: number }).n;
+    const teamTasks = db.prepare(
+      "SELECT t.team_id teamId, tm.name team, count(*) count FROM tasks t JOIN teams tm ON tm.id=t.team_id WHERE t.owner_id=? GROUP BY t.team_id ORDER BY tm.name",
+    ).all(id) as DeletionImpact["teamTasks"];
+    const teams = teamTasks.map((x) => x.teamId);
+    const rows = db.prepare(
+      `SELECT u.* FROM users u WHERE u.id<>? AND u.disabled_at IS NULL
+         AND (SELECT count(DISTINCT m.team_id) FROM team_members m WHERE m.user_id=u.id AND (m.perms & ?) = ? AND m.team_id IN (SELECT value FROM json_each(?))) = ?
+       ORDER BY u.last_name, u.first_name, u.username LIMIT 500`,
+    ).all(id, PERM.modifier, PERM.modifier, JSON.stringify(teams), teams.length) as Row[];
+    return { personalTasks, teamTasks, candidates: teams.length ? rows.map((r) => ({ id: r.id, displayName: displayName(r) })) : [] };
+  };
+  const deletable = (req: { user?: { id: number } }, u: Row) => {
+    if (u.id === req.user!.id) throw new HttpError(400, "Vous ne pouvez pas supprimer votre propre compte");
+    if (isLocalAdmin(u.id)) throw new HttpError(400, "L'administrateur local ne peut pas être supprimé");
+    if (u.role === "admin" && (db.prepare("SELECT count(*) n FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?").get(u.id) as { n: number }).n === 0) {
+      throw new HttpError(400, "Il doit rester au moins un administrateur actif");
+    }
+  };
+  app.get("/api/admin/users/:id/suppression", { config: { role: "admin" } }, async (req) => {
+    const u = userOr404(IdParam(req.params));
+    deletable(req, u);
+    return impact(u.id);
+  });
+  app.delete("/api/admin/users/:id", { config: { role: "admin" } }, async (req, reply) => {
+    const u = userOr404(IdParam(req.params));
+    deletable(req, u);
+    const b = parse(DeleteUserBody, req.body ?? {});
+    if (b.confirm !== u.username) throw new HttpError(400, `Pour confirmer, saisissez l'identifiant « ${u.username} »`);
+    const im = impact(u.id);
+    const moved = im.teamTasks.reduce((n, x) => n + x.count, 0);
+    if (moved > 0) {
+      if (!b.transferTo) throw new HttpError(400, "Choisissez qui reprend ses tâches d'équipe");
+      if (!im.candidates.some((c) => c.id === b.transferTo)) throw new HttpError(400, "Cette personne doit être active et avoir le droit « Modifier » dans chaque équipe concernée");
+    } else if (b.transferTo) throw new HttpError(400, "Aucune tâche d'équipe à transférer");
+    tx(db, () => {
+      if (moved) db.prepare("UPDATE tasks SET owner_id=?, updated_at=? WHERE owner_id=? AND team_id IS NOT NULL").run(b.transferTo!, now(), u.id);
+      db.prepare("DELETE FROM users WHERE id=?").run(u.id); // le reste suit (ON DELETE CASCADE) ; tickets : auteur effacé
+    });
+    const to = b.transferTo ? displayName(userOr404(b.transferTo)) : "";
+    audit(db, req, "admin.compte_supprime", `${u.username} : ${im.personalTasks} tâche(s) personnelle(s) supprimée(s)${moved ? `, ${moved} tâche(s) d'équipe confiée(s) à ${to} (sans ses étiquettes personnelles)` : ""}`);
+    return reply.code(204).send();
   });
 
   app.get("/api/admin/settings", { config: { role: "admin" } }, async () => ({ registrationOpen: registrationOpen(db), timezone: timezone(db) }));

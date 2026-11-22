@@ -43,8 +43,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) return setLogoutError(`Déconnexion impossible : ${(e as Error).message}`);
     }
-    qc.clear();
     qc.setQueryData(["me"], null);
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" }); // après : la page reste abonnée à « me »
   };
   // « ? » ouvre l'aide depuis n'importe quelle page (hors champ de saisie et hors fenêtre ouverte).
   useEffect(() => {

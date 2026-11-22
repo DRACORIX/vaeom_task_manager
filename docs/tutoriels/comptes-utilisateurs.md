@@ -37,9 +37,14 @@ Si le lien « Créer un compte » n'apparaît pas, l'inscription libre est ferm�
 2. Saisir le prénom, le nom et éventuellement l'e-mail, puis **Créer**.
 3. L'écran affiche l'**identifiant** et un **mot de passe temporaire**. Il ne sera plus jamais affiché. **Copier** les place dans le presse-papiers.
 4. Transmettre ces informations **en main propre ou par téléphone**, jamais par e-mail ou messagerie.
-5. La personne se connecte, puis change le mot de passe dans **Compte**.
+5. La personne se connecte : l'écran **Choisissez votre mot de passe** l'oblige à le remplacer avant tout le reste (le serveur refuse les autres requêtes : 403).
 
-Si le mot de passe temporaire est perdu avant transmission, un administrateur système le régénère sur le serveur avec `reset-mdp <identifiant>` ([guide d'administration](administration-systeme.md), §3.2).
+Si le mot de passe temporaire est perdu, l'administrateur en génère un nouveau : bouton **clé** sur la ligne du compte (ou, sur le serveur, `reset-mdp <identifiant>` : [guide d'administration](administration-systeme.md), §3.2).
+
+## 2 bis. Réinitialiser, exporter, supprimer (administrateur)
+- **Réinitialiser le mot de passe** (clé) : nouveau temporaire affiché une fois, sessions fermées, compte déverrouillé. Pas sur soi ni sur l'administrateur local.
+- **Exporter** (flèche) : JSON complet du compte, journalisé. Chacun peut aussi exporter ses propres données dans **Compte → Mes données**.
+- **Supprimer** (corbeille) : tâches personnelles supprimées, tâches d'équipe confiées à un membre actif ayant « Modifier » dans chaque équipe concernée, confirmation par l'identifiant. Pas sur soi, l'administrateur local ni le dernier administrateur actif.
 
 ## 3. Ouvrir ou fermer l'inscription libre
 **Administration → Utilisateurs**, encadré **Inscription libre** : un interrupteur Ouverte / Fermée. Chaque changement est inscrit au journal.
@@ -67,3 +72,11 @@ Les administrateurs gèrent les **comptes**, pas le **contenu** : ils ne voient 
 | « Trop de requêtes » | Plus de 5 inscriptions en une heure depuis la même adresse | Attendre une heure |
 | « Identifiants invalides » | Erreur d'identifiant ou de mot de passe (le message ne précise pas lequel, par sécurité) | Vérifier ; au bout de 10 échecs, le compte est verrouillé 15 min (l'administrateur peut le **déverrouiller** dans Utilisateurs) |
 | « Compte désactivé : contactez un administrateur » | L'administrateur a désactivé le compte | L'administrateur le **réactive** dans Utilisateurs |
+| « Changez d'abord votre mot de passe temporaire » | Mot de passe donné par un administrateur, pas encore remplacé | Se reconnecter : l'écran de changement s'affiche |
+| « Cette personne doit être active et avoir le droit « Modifier » dans chaque équipe concernée » | Suppression : la personne choisie ne peut pas reprendre toutes les tâches d'équipe | En choisir une autre, ou lui donner d'abord ce droit |
+
+## Version 0.7.0 (2026-11-22) : notes techniques
+- **Migration 10** : `users.must_change_password` (0/1). Mis à 1 par la création de compte par un admin, la réinitialisation (interface ou `reset-mdp`) ; remis à 0 par `POST /api/auth/password` (qui refuse un nouveau mot de passe identique). Tant qu'il vaut 1, le hook `onRequest` n'autorise que `/api/auth/me`, `/api/auth/password`, `/api/auth/logout`, `/api/version` (403 sinon) ; `Me.mustChangePassword` sert seulement à l'affichage.
+- **Routes admin** : `POST /api/admin/users/:id/reinitialiser-mdp` (no-store, 20/h), `GET /api/admin/users/:id/export`, `GET /api/admin/users/:id/suppression` (impact + personnes pouvant reprendre), `DELETE /api/admin/users/:id` (corps `{ confirm, transferTo? }` strict). Export de soi : `GET /api/auth/export` (10/h). Tout est journalisé.
+- **Suppression** : transaction ; tâches d'équipe réattribuées puis `DELETE FROM users` (cascades) ; tickets conservés, auteur effacé.
+- **Vérifier** : `npm run verify` (`account-lifecycle.test.ts`).

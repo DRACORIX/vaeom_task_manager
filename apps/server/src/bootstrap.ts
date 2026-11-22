@@ -105,7 +105,7 @@ export async function resetUserPassword(db: Db, username: string): Promise<Reset
   const password = generatePassword();
   const hash = await hashPassword(password);
   tx(db, () => {
-    db.prepare("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL WHERE id=?").run(hash, u.id);
+    db.prepare("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL, must_change_password=1 WHERE id=?").run(hash, u.id);
     db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);
     auditCli(db, "installation.mdp_reinitialise", u.username);
   });
@@ -116,7 +116,7 @@ export async function resetUserPassword(db: Db, username: string): Promise<Reset
       "",
       `  Mot de passe temporaire : ${password}`,
       "",
-      "Le transmettre à la personne par un canal sûr (en main propre, téléphone) ; elle le change ensuite dans Compte.",
+      "Le transmettre à la personne par un canal sûr (en main propre, téléphone) ; elle devra le changer à sa prochaine connexion.",
       "",
     ].join("\n"),
   };

@@ -237,6 +237,12 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       );
       CREATE INDEX team_invitations_user ON team_invitations(user_id);`,
   },
+  {
+    // Mot de passe temporaire (donné par un admin) à changer à la première connexion.
+    id: 10,
+    name: "mot-de-passe-temporaire",
+    sql: `ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0 CHECK(must_change_password IN (0,1));`,
+  },
 ];
 
 export class DowngradeError extends Error {}

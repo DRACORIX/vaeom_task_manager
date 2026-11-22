@@ -10,7 +10,7 @@ describe("XSS", () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify([{ id: 1, title: payload, description: payload, status: "a_faire", important: false, date: null, startTime: null, endTime: null, deadlineDate: null, deadlineTime: null, estimateMinutes: null, teamId: null, ownerId: 1, ownerName: "x", labels: [], reminders: [], canEdit: true, canReschedule: true, canDelete: true, cancelled: false, doneAt: null, createdAt: "", updatedAt: "" }]), { status: 200 }));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <Tasks me={{ id: 1, username: "x", displayName: "x", role: "user", csrfToken: "t" }} />
+        <Tasks me={{ id: 1, username: "x", displayName: "x", role: "user", csrfToken: "t", mustChangePassword: false }} />
       </QueryClientProvider>,
     );
     expect((await screen.findAllByText(payload)).length).toBe(2);

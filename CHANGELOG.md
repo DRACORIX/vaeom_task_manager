@@ -2,6 +2,16 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.7.0f — 2026-11-22
+**Comptes**
+- **Réinitialiser le mot de passe** depuis Utilisateurs : mot de passe temporaire affiché une fois, sessions fermées, compte déverrouillé. Pas sur soi ni sur l'administrateur local.
+- **Mot de passe temporaire à changer** : après une création ou une réinitialisation par un admin, la personne choisit son mot de passe avant tout le reste (imposé par le serveur). Mention « temporaire » dans la liste. Migration 10.
+- **Supprimer un compte** : tâches personnelles supprimées, tâches d'équipe confiées à un membre actif ayant le droit « Modifier » dans chaque équipe concernée (pas d'élévation de droits), confirmation par l'identifiant, export proposé avant. Journalisé.
+- **Exporter les données** (RGPD) : chacun dans Compte → Mes données ; l'administrateur pour un compte (journalisé). JSON sans secret ni donnée d'autrui.
+
+**Corrections**
+- Déconnexion : l'écran ne revenait pas à la connexion alors que le serveur avait bien fermé la session (régression de la v0.6.1, jamais publiée).
+
 ## v0.6.1b — 2026-11-22
 **Corrections**
 - Version du pied de menu figée en `0.2.1-dev` : en développement, le serveur relit maintenant `package.json` à chaque appel (`DEV_VERSION_FILE`), sans redémarrage.

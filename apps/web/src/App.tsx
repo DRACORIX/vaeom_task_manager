@@ -6,6 +6,7 @@ import { api, onUnauthorized, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
 import { Skeleton } from "./components/Skeleton";
 import { Dashboard } from "./pages/Dashboard";
+import { ForcePassword } from "./pages/ForcePassword";
 import { Login } from "./pages/Login";
 
 // Pages chargées à la demande : le premier affichage ne télécharge que le tableau de bord (moins de JS à analyser).
@@ -40,8 +41,8 @@ export function App() {
   const [expired, setExpired] = useState(false);
   useEffect(() => onUnauthorized(() => {
     if (!qc.getQueryData(["me"])) return;
-    qc.clear();
     qc.setQueryData(["me"], null);
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" }); // après : la page reste abonnée à « me »
     setExpired(true);
   }), [qc]);
 
@@ -61,6 +62,10 @@ export function App() {
         </Routes>
       </Suspense>
     );
+
+  // Mot de passe temporaire : rien d'autre tant qu'il n'est pas changé (le serveur l'impose de son côté).
+  if (me.data.mustChangePassword)
+    return <ForcePassword me={me.data} onDone={() => qc.invalidateQueries({ queryKey: ["me"] })} onLogout={() => { qc.setQueryData(["me"], null); qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" }); }} />;
 
   const admin = me.data.role === "admin";
   return (
