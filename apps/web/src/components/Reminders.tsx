@@ -57,7 +57,7 @@ export function Reminders() {
         title="Rappels" onClick={toggle}>
         {list.length ? <BellRing aria-hidden /> : <Bell aria-hidden />}
         {list.length > 0 && (
-          <span className={`absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[0.6875rem] text-white tabular-nums ${urgent ? "bg-danger" : "bg-accent"}`}>
+          <span className={`absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[0.6875rem] tabular-nums ${urgent ? "bg-danger text-on-danger" : "bg-accent text-on-accent"}`}>
             {list.length}
           </span>
         )}

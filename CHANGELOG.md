@@ -2,6 +2,23 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.10.0f — 2026-11-22
+**Tâches d'équipe attribuées**
+- **Attribuer à** un membre de l'équipe (ou à soi) en créant ou modifiant une tâche d'équipe ; un membre peut attribuer au responsable et inversement.
+- La personne répond depuis **À décider** (tableau de bord) ou la fenêtre de la tâche : **Accepter**, **En attente**, **Proposer une autre date**, **Refuser**. Une date proposée n'est appliquée qu'une fois acceptée par l'autre personne. Migration 13.
+- La personne attribuée peut marquer la tâche faite sans le droit « Modifier » ; une tâche acceptée puis replanifiée par un autre lui est reproposée.
+
+**Thème au choix**
+- **Compte → Thème** : Sable, Océan, Pastel ou **Marine sombre**. Préférence enregistrée par le serveur (suit la personne sur tous ses appareils) ; confirmation seulement après sa réponse. Contrastes WCAG AA vérifiés pour chaque thème par les tests.
+
+**Tableau de bord : bilan de la semaine**
+- « À faire cette semaine » et « Faites cette semaine » sont calculés par le serveur et **repartent de zéro chaque lundi** : une semaine à 100 % n'apparaît plus comme faite la semaine suivante ; les tâches en retard restent à faire.
+- Les chiffres et listes portent sur **mes** tâches (les miennes et celles qui me sont attribuées), pas celles des collègues de l'équipe.
+
+**Corrections**
+- Agenda : un calendrier mémorisé sur le navigateur mais plus accessible (autre compte, équipe quittée, partage retiré) revient à « Tous mes calendriers » au lieu d’afficher « Calendrier introuvable ».
+- Attributions remises en cohérence quand une équipe est supprimée, un membre retiré ou désactivé, un compte supprimé.
+
 ## v0.9.0f — 2026-11-22
 **Sous-administrateurs**
 - L'administrateur nomme ou révoque un **sous-administrateur** (bouton bouclier, page Utilisateurs) ; effet immédiat, journalisé. Migration 12.

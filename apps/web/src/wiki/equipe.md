@@ -16,7 +16,18 @@ Une **équipe** (un service, un projet) possède un **calendrier partagé**. On 
 Vous gardez toujours **tous les droits** sur les tâches que **vous** avez créées.
 
 ## Ajouter une tâche à l'équipe
-**Nouvelle tâche** → **Calendrier : Équipe X**. Le choix n'apparaît que si vous avez le droit « Ajouter des tâches ».
+**Nouvelle tâche** → **Calendrier : Équipe X** (ou **Le mien (privé)** pour une tâche personnelle). Le choix n'apparaît que si vous avez le droit « Ajouter des tâches », donné par défaut à chaque membre.
+
+## Attribuer une tâche à quelqu'un
+Dans une tâche d'équipe, **Attribuer à** : choisissez un membre de l'équipe (ou vous-même). Le jour et l'heure indiqués lui sont **proposés**. Un membre peut attribuer une tâche au responsable, et inversement.
+
+La personne voit la tâche dans **À décider** sur son tableau de bord et choisit :
+- **Accepter** : la tâche entre dans sa charge de travail ;
+- **En attente** : ni oui ni non pour l'instant ;
+- **Proposer une autre date** : jour, et heures si besoin. Rien ne change tant que l'autre personne n'a pas **accepté cette date** ; elle peut aussi en proposer une autre à son tour ;
+- **Refuser** : la tâche reste dans l'équipe, sans personne attribuée.
+
+La personne attribuée peut marquer la tâche **faite** même sans le droit « Modifier ». Si quelqu'un d'autre replanifie une tâche déjà acceptée, la nouvelle date lui est reproposée. Changer la personne attribuée demande le droit « Modifier ».
 
 ## Si vous êtes responsable
 Le menu affiche **Mes équipes**. Vous pouvez :

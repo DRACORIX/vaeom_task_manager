@@ -6,6 +6,8 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { ApiError, api } from "../api";
+import { usePrefs } from "../lib/prefs";
+import { applyTheme } from "../lib/theme";
 import { Brand } from "./Halftone";
 import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
@@ -36,6 +38,9 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const staff = isStaff(me.role);
   const manages = (myTeams.data ?? []).some((t) => hasPerm(t.perms, "gerer"));
   const [confirmLogout, setConfirmLogout] = useState(false);
+  // Thème choisi dans Compte (préférence enregistrée par le serveur).
+  const { prefs, ready } = usePrefs();
+  useEffect(() => { if (ready) applyTheme(prefs.theme); }, [ready, prefs.theme]);
   // Déconnexion affichée seulement si le serveur l'a faite (ou si la session n'existait déjà plus : 401).
   const [logoutError, setLogoutError] = useState("");
   const logout = async () => {
@@ -105,16 +110,16 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             </span>
           </NavLink>
           {confirmLogout ? (
-            <div role="group" aria-label="Confirmer la déconnexion" className="space-y-2 rounded-lg bg-[#f5e1dc] p-2.5">
+            <div role="group" aria-label="Confirmer la déconnexion" className="space-y-2 rounded-lg bg-danger-soft p-2.5">
               <p className="px-1 text-sm text-ink">Se déconnecter ?</p>
               {logoutError && <p role="alert" className="px-1 text-sm text-danger">{logoutError}</p>}
               <div className="flex gap-1.5">
-                <button className="btn h-8 flex-1 bg-danger px-2 text-sm text-white hover:bg-[#861f18]" onClick={logout}><Check aria-hidden />Oui</button>
+                <button className="btn h-8 flex-1 bg-danger px-2 text-sm text-on-danger hover:bg-danger-hover" onClick={logout}><Check aria-hidden />Oui</button>
                 <button className="btn-ghost h-8 flex-1 px-2 text-sm" autoFocus onClick={() => setConfirmLogout(false)}><X aria-hidden />Annuler</button>
               </div>
             </div>
           ) : (
-            <button className="btn h-9 w-full justify-start px-3 text-[0.9375rem] text-danger hover:bg-[#f5e1dc]" onClick={() => setConfirmLogout(true)}>
+            <button className="btn h-9 w-full justify-start px-3 text-[0.9375rem] text-danger hover:bg-danger-soft" onClick={() => setConfirmLogout(true)}>
               <LogOut aria-hidden />Déconnexion
             </button>
           )}
@@ -132,10 +137,10 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
 function Backdrop() {
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-      <div className="absolute inset-0 bg-[linear-gradient(160deg,rgb(251_248_242/0.9)_0%,transparent_35%,transparent_65%,rgb(246_211_179/0.18)_100%)]" />
-      <div className="absolute -top-40 -right-32 size-[520px] rounded-full bg-[radial-gradient(circle,rgb(224_119_58/0.14)_1.1px,transparent_1.6px)] bg-[length:9px_9px] [mask-image:radial-gradient(circle,black_20%,transparent_70%)]" />
-      <div className="absolute -bottom-48 left-[20%] size-[460px] rounded-full border border-[rgb(64_44_24/0.06)]" />
-      <div className="absolute -bottom-24 left-[calc(20%+60px)] size-[340px] rounded-full border border-[rgb(64_44_24/0.05)]" />
+      <div className="absolute inset-0 bg-[linear-gradient(160deg,color-mix(in_srgb,var(--color-surface)_90%,transparent)_0%,transparent_35%,transparent_65%,color-mix(in_srgb,var(--color-accent-soft)_18%,transparent)_100%)]" />
+      <div className="absolute -top-40 -right-32 size-[520px] rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-dot)_14%,transparent)_1.1px,transparent_1.6px)] bg-[length:9px_9px] [mask-image:radial-gradient(circle,black_20%,transparent_70%)]" />
+      <div className="absolute -bottom-48 left-[20%] size-[460px] rounded-full border border-[color-mix(in_srgb,var(--color-shadow)_6%,transparent)]" />
+      <div className="absolute -bottom-24 left-[calc(20%+60px)] size-[340px] rounded-full border border-[color-mix(in_srgb,var(--color-shadow)_5%,transparent)]" />
     </div>
   );
 }

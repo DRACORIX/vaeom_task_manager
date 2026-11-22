@@ -274,6 +274,20 @@ export const migrations: { id: number; name: string; sql: string }[] = [
     name: "sous-admins",
     sql: `ALTER TABLE users ADD COLUMN sub_admin INTEGER NOT NULL DEFAULT 0 CHECK(sub_admin IN (0,1));`,
   },
+  {
+    // Tâches d'équipe attribuées à un membre ; contre-proposition de date en cours (prop_*), à accepter par l'autre partie.
+    id: 13,
+    name: "attribution",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+      ALTER TABLE tasks ADD COLUMN assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+      ALTER TABLE tasks ADD COLUMN assign_state TEXT CHECK(assign_state IN ('proposee','acceptee','en_attente'));
+      ALTER TABLE tasks ADD COLUMN prop_date TEXT;
+      ALTER TABLE tasks ADD COLUMN prop_start TEXT;
+      ALTER TABLE tasks ADD COLUMN prop_end TEXT;
+      ALTER TABLE tasks ADD COLUMN prop_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+      CREATE INDEX tasks_assignee ON tasks(assignee_id);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

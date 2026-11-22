@@ -54,14 +54,14 @@ export function HealthAlert({ planned, size = "md" }: { planned: string; size?: 
     <>
       <button ref={btn} type="button" aria-label={`Journée surchargée (${planned} prévues) : conseils santé`} aria-expanded={!!pos}
         onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={(e) => !card.current?.contains(e.relatedTarget as Node) && hide()} onClick={() => (pos ? setPos(null) : show())}
-        className={`inline-flex shrink-0 items-center justify-center rounded-full text-[#7A1F2E] hover:bg-[#7A1F2E]/10 ${size === "sm" ? "size-5" : "size-7"}`}>
+        className={`inline-flex shrink-0 items-center justify-center rounded-full text-alert hover:bg-alert/10 ${size === "sm" ? "size-5" : "size-7"}`}>
         <TriangleAlert aria-hidden className={size === "sm" ? "size-3.5" : "size-[18px]"} strokeWidth={2} />
       </button>
       {pos && createPortal(
         <div ref={card} role="dialog" aria-label="Journée surchargée : prendre soin de sa santé" style={{ top: pos.top, left: pos.left }}
           onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
           className="enter fixed z-[80] w-[340px] max-w-[calc(100vw-16px)] rounded-xl border hairline bg-surface p-4 text-left text-sm text-ink shadow-xl">
-          <p className="flex items-center gap-2 font-medium text-[#7A1F2E]"><TriangleAlert aria-hidden className="size-4" strokeWidth={2} />Journée surchargée : {planned} prévues</p>
+          <p className="flex items-center gap-2 font-medium text-alert"><TriangleAlert aria-hidden className="size-4" strokeWidth={2} />Journée surchargée : {planned} prévues</p>
           <p className="mt-1 text-ink-2">Pensez à alléger ou à replanifier. Et d'ici là, prenez soin de vous :</p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-ink-2">{TIPS.map((t) => <li key={t}>{t}</li>)}</ul>
           <p className="mt-3 text-xs font-medium uppercase tracking-wide text-ink-3">Recommandations officielles</p>

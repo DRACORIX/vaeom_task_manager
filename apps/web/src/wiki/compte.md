@@ -17,7 +17,7 @@ Les réglages proposés après l'inscription, modifiables ici à tout moment :
 Ils sont enregistrés dans votre compte, donc identiques sur tous vos postes.
 
 ## Thème
-Thème actuel : Sable. Le choix du thème arrive dans une prochaine version.
+Quatre thèmes : **Sable** (clair, papier chaud, par défaut), **Océan** (clair, bleu), **Pastel** (clair, lavande) et **Marine sombre**. Cliquez sur un thème : il s’applique tout de suite et « Thème … enregistré » confirme que le serveur l’a gardé ; il vous suit sur tous vos appareils. Tous respectent les contrastes de lisibilité WCAG AA.
 
 ## Changer de mot de passe
 1. Saisir le mot de passe **actuel**.

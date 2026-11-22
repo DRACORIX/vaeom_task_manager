@@ -1,3 +1,4 @@
+import { sweepAssignments } from "./assignments.js";
 import type { FastifyInstance } from "fastify";
 import { type AdminUser, CreateUserBody, RoleInput, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
 import { z } from "zod";
@@ -122,6 +123,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       }
       tx(db, () => {
         db.prepare("UPDATE users SET disabled_at=coalesce(disabled_at, ?) WHERE id=?").run(now(), id);
+        sweepAssignments(db);
         db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
         db.prepare("DELETE FROM team_invitations WHERE user_id=?").run(id);
       });
@@ -215,6 +217,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     tx(db, () => {
       if (moved) db.prepare("UPDATE tasks SET owner_id=?, updated_at=? WHERE owner_id=? AND team_id IS NOT NULL").run(b.transferTo!, now(), u.id);
       db.prepare("DELETE FROM users WHERE id=?").run(u.id); // le reste suit (ON DELETE CASCADE) ; tickets : auteur effacé
+      sweepAssignments(db);
     });
     const to = b.transferTo ? displayName(userOr404(b.transferTo)) : "";
     audit(db, req, "admin.compte_supprime", `${u.username} : ${im.personalTasks} tâche(s) personnelle(s) supprimée(s)${moved ? `, ${moved} tâche(s) d'équipe confiée(s) à ${to} (sans ses étiquettes personnelles)` : ""}`);

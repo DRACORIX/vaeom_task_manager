@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Palette, Save, Download } from "lucide-react";
-import type { Profile } from "@vaeom/shared";
+import { type Profile, THEMES } from "@vaeom/shared";
+import { usePrefs } from "../lib/prefs";
+import { applyTheme } from "../lib/theme";
 import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { useToast } from "../components/Toast";
@@ -21,10 +23,7 @@ export function Account() {
           <PreferencesForm />
         </section>
         <ExportCard />
-        <section className="card space-y-2 lg:col-span-2" aria-labelledby="h-theme">
-          <h2 id="h-theme" className="flex items-center gap-2"><Palette aria-hidden className="size-5 text-ink-2" strokeWidth={1.5} />Thème</h2>
-          <p className="text-sm text-ink-2">Thème actuel : <strong className="font-medium text-ink">Sable</strong>. Le choix du thème (Pastel, Océan, Marine sombre…) arrive dans une prochaine version.</p>
-        </section>
+        <ThemeCard />
       </div>
     </>
   );
@@ -106,6 +105,44 @@ function ExportCard() {
       <p className="text-sm text-ink-2">Téléchargez tout ce que Vaeom conserve sur vous : profil, préférences, étiquettes, tâches (avec rappels), absences, demandes de support. Format JSON, lisible par d'autres outils.</p>
       <ErrorText error={m.error} />
       <button className="btn-secondary" disabled={m.isPending} onClick={() => m.mutate()}><Download aria-hidden />{m.isPending ? "Préparation…" : "Exporter mes données"}</button>
+    </section>
+  );
+}
+
+/** Thème : aperçu immédiat ; « enregistré » seulement quand le serveur a confirmé (sinon retour au thème précédent). */
+function ThemeCard() {
+  const { prefs, save, error } = usePrefs();
+  const toast = useToast();
+  const choose = (id: (typeof THEMES)[number]["id"]) => {
+    const prev = prefs.theme;
+    applyTheme(id);
+    save({ theme: id }, {
+      onSuccess: (p) => { applyTheme(p.theme); toast({ message: p.theme === id ? `Thème « ${THEMES.find((t) => t.id === id)!.label} » enregistré` : "Le serveur n'a pas enregistré le thème" }); },
+      onError: () => applyTheme(prev),
+    });
+  };
+  return (
+    <section className="card space-y-3 lg:col-span-2" aria-labelledby="h-theme">
+      <h2 id="h-theme" className="flex items-center gap-2"><Palette aria-hidden className="size-5 text-ink-2" strokeWidth={1.5} />Thème</h2>
+      <div role="radiogroup" aria-labelledby="h-theme" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {THEMES.map((t) => {
+          const on = prefs.theme === t.id;
+          return (
+            <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => !on && choose(t.id)}
+              className={`flex items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-200 ${on ? "border-accent bg-accent-soft/40" : "hairline hover:bg-surface-2"}`}>
+              <span aria-hidden className="flex h-10 w-14 shrink-0 overflow-hidden rounded-md border hairline">
+                {t.swatch.map((c) => <span key={c} className="flex-1" style={{ background: c }} />)}
+              </span>
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 font-medium">{t.label}{on && <Check aria-hidden className="size-4 text-accent" />}</span>
+                <span className="block text-sm text-ink-3">{t.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-sm text-ink-3">Le thème vous suit sur tous vos appareils. Tous respectent les contrastes de lisibilité (WCAG AA).</p>
+      <ErrorText error={error} />
     </section>
   );
 }

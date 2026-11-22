@@ -80,11 +80,17 @@ export function Agenda({ me }: { me: Me }) {
   const days = view === "semaine" ? week : visibleDays(view, day);
   const from = days[0]!;
   const to = days.at(-1)!;
-  const teamId = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
-  // Calendrier personnel partagé avec moi (« personne:<id> ») : demandé au serveur, qui vérifie le partage.
-  const ownerId = calendar.startsWith("personne:") ? Number(calendar.slice(9)) : undefined;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const shares = useQuery({ queryKey: ["shares"], queryFn: api.shares, staleTime: 60_000 });
+  // Calendrier mémorisé sur ce navigateur mais plus accessible (autre compte, équipe quittée, partage retiré) : « tous ».
+  const rawTeam = calendar.startsWith("equipe:") ? Number(calendar.slice(7)) : undefined;
+  const rawOwner = calendar.startsWith("personne:") ? Number(calendar.slice(9)) : undefined;
+  const stale = (rawTeam !== undefined && teams.isSuccess && !teams.data.some((t) => t.id === rawTeam))
+    || (rawOwner !== undefined && shares.isSuccess && !shares.data.received.some((x) => x.accepted && x.ownerId === rawOwner));
+  if (stale) setCalendar("tout");
+  const teamId = stale ? undefined : rawTeam;
+  // Calendrier personnel partagé avec moi (« personne:<id> ») : demandé au serveur, qui vérifie le partage.
+  const ownerId = stale ? undefined : rawOwner;
   const tasks = useQuery({ queryKey: ["tasks", from, to, ownerId], queryFn: () => api.tasks({ from, to, owner: ownerId }), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
   const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess, placeholderData: keepPreviousData, staleTime: 3_600_000 });
   const absences = useQuery({ queryKey: ["absences", from, to, teamId, ownerId], queryFn: () => api.absences(from, to, teamId, ownerId), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
@@ -287,7 +293,7 @@ function MonthColumn({ month, today, weekends, d, c, onDay, onCreate }: GridProp
             <li key={r.d} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]" : r.d < today ? "past-hatch" : isWeekend(r.d) || d.holidayOf.has(r.d) ? "bg-surface-2/30" : ""}`}>
               <button onClick={() => onDay(r.d)} aria-label={`Voir le ${longDate(r.d)}`} className="w-12 shrink-0 text-left">
                 <span className={`block text-xs ${r.d === today ? "font-medium text-accent" : "text-ink-3"}`}>{r.d === today ? "Auj." : dayName(r.d)}</span>
-                <span className={`grid size-7 place-items-center rounded-full tabular-nums ${r.d === today ? "bg-accent text-white" : r.d < today ? "text-ink-3" : "text-ink"}`}>{dayNum(r.d)}</span>
+                <span className={`grid size-7 place-items-center rounded-full tabular-nums ${r.d === today ? "bg-accent text-on-accent" : r.d < today ? "text-ink-3" : "text-ink"}`}>{dayNum(r.d)}</span>
               </button>
               <div className="min-w-0 flex-1 space-y-1 pt-0.5" onClick={() => onCreate(r.d)}>
                 {d.holidayOf.get(r.d) && <HolidayTag h={d.holidayOf.get(r.d)!} />}
@@ -323,11 +329,11 @@ function MonthView({ day, today, weekends, d, c, onDay, onCreate }: GridProps & 
             return (
               <div key={x} onClick={() => onCreate(x)} title="Cliquer pour ajouter une tâche ce jour-là"
                 className={`group flex min-h-28 cursor-pointer flex-col gap-1 border-r hairline p-1.5 transition-colors duration-200 last:border-r-0 hover:bg-surface-2/40
-                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_rgb(168_65_14/0.45)]" : x < today ? "past-hatch" : isWeekend(x) || h ? "bg-surface-2/35" : ""}`}>
+                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]" : x < today ? "past-hatch" : isWeekend(x) || h ? "bg-surface-2/35" : ""}`}>
                 <div className="flex items-center justify-between gap-1 px-1">
                   <button onClick={(e) => { e.stopPropagation(); onDay(x); }} aria-label={`Voir le ${longDate(x)}`}
                     className={`grid size-7 place-items-center rounded-full text-sm tabular-nums transition-colors duration-200
-                      ${isToday ? "bg-accent text-white" : off || x < today ? "text-ink-3 hover:bg-surface-2" : "text-ink hover:bg-surface-2"}`}>
+                      ${isToday ? "bg-accent text-on-accent" : off || x < today ? "text-ink-3 hover:bg-surface-2" : "text-ink hover:bg-surface-2"}`}>
                     {dayNum(x)}
                   </button>
                   {isToday && <span className="text-xs font-medium text-accent">Aujourd'hui</span>}
@@ -408,7 +414,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
           <button key={x} onClick={() => onDay(x)}
             className={`flex items-baseline gap-2 border-l hairline px-3 py-2 text-left ${x === today ? "bg-accent-soft/45" : x < today ? "past-hatch" : isWeekend(x) ? "bg-surface-2/35" : ""}`}>
             <span className={`text-sm ${x === today ? "font-medium text-accent" : x < today ? "text-ink-3" : "text-ink-2"}`}>{dayName(x)}</span>
-            <span className={`grid size-7 place-items-center rounded-full tabular-nums ${x === today ? "bg-accent text-white" : x < today ? "text-ink-3" : "text-ink"}`}>{dayNum(x)}</span>
+            <span className={`grid size-7 place-items-center rounded-full tabular-nums ${x === today ? "bg-accent text-on-accent" : x < today ? "text-ink-3" : "text-ink"}`}>{dayNum(x)}</span>
           </button>
         ))}
       </div>
@@ -450,7 +456,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
                 {(d.absOf.get(x) ?? []).map((a) => {
                   const [s, e] = halfSpan(a, work);
                   return (
-                    <div key={a.id} className="absence-hatch pointer-events-none absolute inset-x-0 z-[2] border-y border-[rgb(64_44_24/0.12)]" style={{ top: y(s), height: Math.max(0, y(e) - y(s)) }}>
+                    <div key={a.id} className="absence-hatch pointer-events-none absolute inset-x-0 z-[2] border-y border-[color-mix(in_srgb,var(--color-shadow)_12%,transparent)]" style={{ top: y(s), height: Math.max(0, y(e) - y(s)) }}>
                       <span className="pointer-events-auto m-1 block max-w-[calc(100%-8px)]"><AbsenceChip a={a} c={c} /></span>
                     </div>
                   );
@@ -461,7 +467,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
                 {isToday && nowMin >= h0 * 60 && nowMin <= h1 * 60 && (
                   <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent" style={{ top: y(nowMin) }}>
                     <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent" />
-                    <span className="absolute -top-2.5 right-1 rounded bg-accent px-1 text-[0.6875rem] text-white tabular-nums">{now}</span>
+                    <span className="absolute -top-2.5 right-1 rounded bg-accent px-1 text-[0.6875rem] text-on-accent tabular-nums">{now}</span>
                   </div>
                 )}
               </div>

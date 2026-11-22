@@ -25,13 +25,95 @@
   --color-dot: #e0773a; /* trame décorative uniquement, jamais du texte */
   --color-danger: #a3261d;
   --color-ok: #2e6538;
+  --color-on-accent: #ffffff; /* texte sur bouton principal */
+  --color-on-danger: #ffffff;
+  --color-danger-soft: #f5e1dc; /* fond d'alerte, confirmation de suppression */
+  --color-danger-hover: #861f18;
+  --color-ok-soft: #dcebdc;
+  --color-alert: #7a1f2e; /* texte « journée surchargée » */
+  --color-shadow: #402c18; /* ombres et décor */
 
   --ease-paper: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 :root {
   color-scheme: light;
-  --line: rgb(64 44 24 / 0.12);
+  --line: color-mix(in srgb, var(--color-shadow) 12%, transparent);
+}
+/*
+  Thèmes au choix (Compte → Thème), même structure de jetons ; contrastes AA vérifiés pour chacun par apps/web/test/contrast.test.ts.
+  Le thème est une préférence enregistrée par le serveur ; l'attribut data-theme de <html> l'applique.
+*/
+:root[data-theme="ocean"] {
+  --color-paper: #e9eff2;
+  --color-surface: #f8fbfc;
+  --color-surface-2: #d9e5eb;
+  --color-field: #ffffff;
+  --color-ink: #0f1d26;
+  --color-ink-2: #3b5161;
+  --color-ink-3: #475d6c;
+  --color-control: #6a8494;
+  --color-accent: #0a5c7a;
+  --color-accent-hover: #084a63;
+  --color-accent-soft: #c8e3ee;
+  --color-dot: #2f93b8;
+  --color-danger: #a3261d;
+  --color-ok: #2e6538;
+  --color-on-accent: #ffffff;
+  --color-on-danger: #ffffff;
+  --color-danger-soft: #f6e1de;
+  --color-danger-hover: #861f18;
+  --color-ok-soft: #d7ebdc;
+  --color-alert: #7a1f2e;
+  --color-shadow: #10324a;
+}
+:root[data-theme="pastel"] {
+  --color-paper: #f2edf5;
+  --color-surface: #fcfafd;
+  --color-surface-2: #e7deee;
+  --color-field: #ffffff;
+  --color-ink: #241b2b;
+  --color-ink-2: #55475f;
+  --color-ink-3: #5e5068;
+  --color-control: #877a92;
+  --color-accent: #7b3d88;
+  --color-accent-hover: #65316f;
+  --color-accent-soft: #ecd6f1;
+  --color-dot: #c07ccf;
+  --color-danger: #a3261d;
+  --color-ok: #2e6538;
+  --color-on-accent: #ffffff;
+  --color-on-danger: #ffffff;
+  --color-danger-soft: #f6e1e0;
+  --color-danger-hover: #861f18;
+  --color-ok-soft: #dcebdc;
+  --color-alert: #7a1f2e;
+  --color-shadow: #3a2546;
+}
+:root[data-theme="marine"] {
+  color-scheme: dark;
+  --line: rgb(190 205 230 / 0.14);
+  --color-paper: #0e1726;
+  --color-surface: #152236;
+  --color-surface-2: #213149;
+  --color-field: #18273d;
+  --color-ink: #e9eef6;
+  --color-ink-2: #bcc7d6;
+  --color-ink-3: #a7b3c4;
+  --color-control: #7d8da5;
+  --color-accent: #f2a65e;
+  --color-accent-hover: #f6b97f;
+  --color-accent-soft: #4b3521;
+  --color-dot: #f2a65e;
+  --color-danger: #ff8f85;
+  --color-ok: #86d494;
+  --color-on-accent: #1b1207;
+  --color-on-danger: #1e0b09;
+  --color-danger-soft: #47222a;
+  --color-danger-hover: #ffaaa2;
+  --color-ok-soft: #1d3b27;
+  --color-alert: #ff9eac;
+  --color-shadow: #000000;
 }
 
 body {
@@ -82,7 +164,7 @@ h2,
   }
 }
 @utility btn-primary {
-  @apply btn bg-accent text-white hover:bg-accent-hover;
+  @apply btn bg-accent text-on-accent hover:bg-accent-hover;
 }
 @utility btn-secondary {
   @apply btn border border-control bg-surface text-ink hover:bg-surface-2;
@@ -91,7 +173,7 @@ h2,
   @apply btn text-ink-2 hover:bg-surface-2 hover:text-ink;
 }
 @utility btn-danger {
-  @apply btn text-danger hover:bg-[#f5e1dc];
+  @apply btn text-danger hover:bg-danger-soft;
 }
 @utility btn-icon {
   @apply btn h-8 w-8 px-0 text-ink-2 hover:bg-surface-2 hover:text-ink;
@@ -104,13 +186,13 @@ h2,
   transition: border-color 240ms var(--ease-paper), box-shadow 240ms var(--ease-paper);
   &:focus {
     @apply border-accent outline-none;
-    box-shadow: 0 0 0 3px rgb(168 65 14 / 0.18);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
   }
 }
 @utility card {
   @apply rounded-xl bg-surface p-5;
   border: 1px solid var(--line);
-  box-shadow: 0 1px 0 rgb(64 44 24 / 0.05), 0 10px 24px -18px rgb(64 44 24 / 0.35);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-shadow) 5%, transparent), 0 10px 24px -18px color-mix(in srgb, var(--color-shadow) 35%, transparent);
 }
 @utility label {
   @apply mb-1.5 block text-sm font-medium text-ink-2;
@@ -148,14 +230,14 @@ h2,
   }
 }
 .important {
-  background-image: repeating-linear-gradient(135deg, rgb(163 38 29 / 0.13) 0 6px, transparent 6px 12px);
+  background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-danger) 13%, transparent) 0 6px, transparent 6px 12px);
   background-size: 17px 17px;
   animation: hatch 9s linear infinite;
 }
 /* Jour férié : trame de points (signature du thème). */
 .halftone-tag {
   background-color: var(--color-surface);
-  background-image: radial-gradient(circle, rgb(224 119 58 / 0.32) 0.9px, transparent 1.3px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-dot) 32%, transparent) 0.9px, transparent 1.3px);
   background-size: 5px 5px;
   border: 1px solid var(--line);
 }
@@ -198,13 +280,13 @@ h2,
 }
 /* Passé (jours et heures écoulés) : voile papier et fines hachures, le texte reste lisible. */
 .past-hatch {
-  background-color: rgb(243 236 223 / 0.5);
-  background-image: repeating-linear-gradient(135deg, rgb(64 44 24 / 0.07) 0 1px, transparent 1px 9px);
+  background-color: color-mix(in srgb, var(--color-paper) 50%, transparent);
+  background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-ink) 7%, transparent) 0 1px, transparent 1px 9px);
 }
 /* Absence ou temps bloqué : hachures grises plus marquées, distinctes du passé. */
 .absence-hatch {
-  background-color: rgb(234 224 207 / 0.7);
-  background-image: repeating-linear-gradient(45deg, rgb(88 78 68 / 0.14) 0 2px, transparent 2px 8px);
+  background-color: color-mix(in srgb, var(--color-surface-2) 70%, transparent);
+  background-image: repeating-linear-gradient(45deg, color-mix(in srgb, var(--color-ink-2) 14%, transparent) 0 2px, transparent 2px 8px);
 }
 
 /*
@@ -277,8 +359,8 @@ dialog[open]::backdrop {
 }
 /* Repère « maintenant » : pulsation lente, c'est le seul élément vivant de la page. */
 @keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 rgb(168 65 14 / 0.45); }
-  100% { box-shadow: 0 0 0 7px rgb(168 65 14 / 0); }
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 45%, transparent); }
+  100% { box-shadow: 0 0 0 7px transparent; }
 }
 .now-dot {
   animation: pulse-ring 2.4s ease-out infinite;
@@ -286,5 +368,5 @@ dialog[open]::backdrop {
 
 /* Texte posé sur une trame (hachures, motif d'étiquette) : léger halo de la couleur du fond pour le détacher. */
 .legible {
-  text-shadow: 0 0 2px var(--glow, rgb(255 252 245 / 0.95)), 0 0 4px var(--glow, rgb(255 252 245 / 0.9)), 0 0 7px var(--glow, rgb(255 252 245 / 0.7));
+  text-shadow: 0 0 2px var(--glow, var(--color-surface)), 0 0 4px var(--glow, var(--color-surface)), 0 0 7px var(--glow, color-mix(in srgb, var(--color-surface) 70%, transparent));
 }

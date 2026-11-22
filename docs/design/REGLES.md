@@ -71,4 +71,4 @@ Les polices sont auto-hébergées (`@fontsource-variable`), sans appel externe.
 Dégradés violets ou de teinte, texte en dégradé, lueurs, blobs et orbes, bordures néon, glassmorphisme, émojis-icônes, badges « New ✨ », capitales espacées, `animate-pulse` et `animate-ping`, compteurs en pastilles lumineuses, données fictives du type `123 456`.
 
 ## À venir
-Les palettes du CDC (Pastel, Bordeaux, Océan, Soleil, Nature, Marine sombre) seront déclinées sur ces mêmes jetons : seules les valeurs changent, et le test de contraste s'étendra à chaque thème.
+**v0.10.0** : thèmes Océan, Pastel et Marine sombre déclinés sur ces mêmes jetons (`:root[data-theme=…]` dans `styles.css`) ; jetons ajoutés : `on-accent`, `on-danger`, `danger-soft`, `danger-hover`, `ok-soft`, `alert`, `shadow`. Aucune couleur d'interface codée en dur dans les composants (sauf couleurs choisies par l'utilisateur pour ses étiquettes) ; ombres et trames en `color-mix` sur les jetons. `contrast.test.ts` vérifie chaque thème. Restent possibles (CDC) : Bordeaux, Soleil, Nature.

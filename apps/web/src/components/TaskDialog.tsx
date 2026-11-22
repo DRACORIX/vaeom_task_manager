@@ -5,6 +5,7 @@ import { Bell, Check, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
+import { AssignBox } from "./AssignBox";
 import { ErrorText, Field } from "./Form";
 import { LabelBadge } from "./LabelBadge";
 import { URGENCY } from "./Reminders";
@@ -45,7 +46,10 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     labelIds: task?.labels.map((l) => l.id) ?? [] as number[],
     reminders: (task?.reminders.map(({ anchor, offsetMinutes, at, repeat, until, urgency }) => ({ anchor, offsetMinutes, at, repeat, until, urgency })) ?? []) as ReminderInput[],
     done: task?.status === "fait",
+    assigneeId: task?.assignment?.assigneeId ?? null as number | null,
   }));
+  // Membres de l'équipe choisie : à qui attribuer la tâche (le serveur revérifie l'appartenance).
+  const members = useQuery({ queryKey: ["team", f.teamId], queryFn: () => api.team(f.teamId!), enabled: !!f.teamId });
   // Saisie modifiée et non enregistrée : on demande avant de fermer, de changer de page ou de quitter l'onglet.
   const [start] = useState(() => JSON.stringify(f));
   const dirty = JSON.stringify(f) !== start;
@@ -71,9 +75,12 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     mutationFn: () => {
       const content = { title: f.title, description: f.description, important: f.important, labelIds: f.labelIds };
       const when = { ...timing, estimateMinutes: f.estimate };
-      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, reminders: f.reminders });
+      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeId: f.teamId ? f.assigneeId : null, reminders: f.reminders });
       const p: Record<string, unknown> = { reminders: f.reminders };
-      if (task.canEdit) Object.assign(p, content, { status: f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status });
+      const status = f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status;
+      if (task.canEdit) Object.assign(p, content, { status });
+      else if (assignedToMe && status !== task.status) p.status = status; // la personne attribuée fait avancer sa tâche
+      if (task.canEdit && f.teamId && f.assigneeId !== (task.assignment?.assigneeId ?? null)) p.assigneeId = f.assigneeId;
       if (task.canReschedule) Object.assign(p, when);
       if (task.ownerId === meId && f.teamId !== task.teamId) p.teamId = f.teamId;
       return api.patchTask(task.id, p);
@@ -105,6 +112,8 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     if (f.title.trim() && !problem) save.mutate();
   };
   const readOnly = !!task && !task.canEdit;
+  const assignedToMe = !!task && task.assignment?.assigneeId === meId;
+  const canAssign = !!f.teamId && (!task || task.canEdit);
   const lockedTime = !!task && !task.canReschedule;
   const addable = teams.filter((t) => hasPerm(t.perms, "ajouter"));
   const mine = !task || task.ownerId === meId;
@@ -121,6 +130,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
           <button type="button" className="btn-icon" onClick={requestClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
         </div>
         {task && <p className="-mt-3 text-sm text-ink-2">Par {task.ownerName}</p>}
+        {task?.assignment && <AssignBox task={task} meId={meId} />}
         <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => set({ title: e.target.value })} />
 
         <Group title="Quand" hint="sans date : à planifier · sans heure : la journée">
@@ -228,10 +238,20 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
         {mine && addable.length > 0 && (
           <div>
             <label className="label" htmlFor="cal">Calendrier</label>
-            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null })}>
+            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null, assigneeId: null })}>
               <option value="">Le mien (privé)</option>
               {addable.map((t) => <option key={t.id} value={t.id}>Équipe {t.name}</option>)}
             </select>
+          </div>
+        )}
+        {canAssign && (
+          <div>
+            <label className="label" htmlFor="assignee">Attribuer à <span className="font-normal text-ink-3">(facultatif)</span></label>
+            <select id="assignee" className="input" value={f.assigneeId ?? ""} disabled={!members.data} onChange={(e) => set({ assigneeId: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">Personne en particulier</option>
+              {members.data?.list.filter((m) => hasPerm(m.perms, "voir")).map((m) => <option key={m.userId} value={m.userId}>{m.userId === meId ? `Moi (${m.displayName})` : m.displayName}</option>)}
+            </select>
+            {f.assigneeId && f.assigneeId !== meId && <p className="mt-1.5 text-sm text-ink-3">La personne accepte, met en attente ou propose une autre date ; le jour indiqué ci-dessus lui est proposé.</p>}
           </div>
         )}
         <div>
@@ -245,7 +265,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
           </label>
           {task && (
             <label className="flex items-center gap-2">
-              <input type="checkbox" className="size-4 accent-ok" checked={f.done} disabled={readOnly} onChange={(e) => set({ done: e.target.checked })} />
+              <input type="checkbox" className="size-4 accent-ok" checked={f.done} disabled={readOnly && !assignedToMe} onChange={(e) => set({ done: e.target.checked })} />
               <Check aria-hidden className="size-4 text-ok" strokeWidth={1.5} />Faite
             </label>
           )}

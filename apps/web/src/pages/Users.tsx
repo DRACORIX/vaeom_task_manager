@@ -94,7 +94,7 @@ export function Users({ me }: { me: Me }) {
                     <td className="px-5 py-2.5">
                       <span className="flex items-center gap-2">
                         {u.displayName}
-                        {u.disabled && <span title="Désactivé par un administrateur : connexion impossible" className="inline-flex items-center gap-1 rounded bg-[#f5e1dc] px-1.5 text-sm text-danger"><Ban aria-hidden className="size-3.5" strokeWidth={1.5} />désactivé</span>}
+                        {u.disabled && <span title="Désactivé par un administrateur : connexion impossible" className="inline-flex items-center gap-1 rounded bg-danger-soft px-1.5 text-sm text-danger"><Ban aria-hidden className="size-3.5" strokeWidth={1.5} />désactivé</span>}
                         {u.tempPassword && !u.disabled && <span title="Mot de passe temporaire : la personne le changera à sa prochaine connexion" className="inline-flex items-center gap-1 text-sm text-ink-3"><KeyRound aria-hidden className="size-3.5" strokeWidth={1.5} />temporaire</span>}
                         {u.locked && <span title="Verrouillé 15 min après trop d'échecs de connexion" className="inline-flex items-center gap-1 text-sm text-danger"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />verrouillé</span>}
                       </span>
@@ -190,7 +190,7 @@ function UserActions({ u, self, admin, onPassword }: { u: AdminUser; self: boole
     );
   if (ask)
     return (
-      <span role="group" aria-label={`Désactiver ${u.displayName}`} className="pop inline-flex items-center gap-1.5 rounded-lg bg-[#f5e1dc] p-1 pl-2 text-sm text-ink">
+      <span role="group" aria-label={`Désactiver ${u.displayName}`} className="pop inline-flex items-center gap-1.5 rounded-lg bg-danger-soft p-1 pl-2 text-sm text-ink">
         Désactiver ? Ses sessions seront fermées.
         <button className="btn-danger h-7 px-2 text-xs" disabled={act.isPending} onClick={() => act.mutate("desactiver")}><Ban aria-hidden />Désactiver</button>
         <button className="btn-ghost h-7 px-2 text-xs" onClick={() => setAsk(false)}><X aria-hidden />Annuler</button>

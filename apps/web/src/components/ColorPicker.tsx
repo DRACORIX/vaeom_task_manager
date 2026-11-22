@@ -14,7 +14,7 @@ export function ColorPicker({ label, value, onChange }: { label: string; value: 
   const swatch = (c: string, removable = false) => (
     <span key={c} className="group relative">
       <button type="button" aria-label={`${label} : ${c}`} aria-pressed={v === c} title={c} onClick={() => onChange(c)}
-        className={`block size-7 rounded-full border border-[rgb(64_44_24/0.18)] transition-shadow duration-200 ${v === c ? "shadow-[0_0_0_2px_var(--color-surface),0_0_0_4px_var(--color-ink)]" : ""}`}
+        className={`block size-7 rounded-full border border-[color-mix(in_srgb,var(--color-shadow)_18%,transparent)] transition-shadow duration-200 ${v === c ? "shadow-[0_0_0_2px_var(--color-surface),0_0_0_4px_var(--color-ink)]" : ""}`}
         style={{ backgroundColor: c }} />
       {removable && (
         <button type="button" aria-label={`Oublier la couleur ${c}`} title="Oublier cette couleur"

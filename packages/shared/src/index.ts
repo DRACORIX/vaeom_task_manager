@@ -137,7 +137,15 @@ export const labelTextColor = (l: Pick<Label, "fill" | "text">) =>
 // ── Préférences d'affichage (par personne, stockées côté serveur) ──
 export const WEEK_STARTS = ["lundi", "jour"] as const;
 export type WeekStart = (typeof WEEK_STARTS)[number];
+export const THEME_IDS = ["sable", "ocean", "pastel", "marine"] as const;
+export const THEMES: { id: (typeof THEME_IDS)[number]; label: string; hint: string; swatch: [string, string, string] }[] = [
+  { id: "sable", label: "Sable", hint: "clair, papier chaud", swatch: ["#f3ecdf", "#1f1a15", "#a8410e"] },
+  { id: "ocean", label: "Océan", hint: "clair, bleu", swatch: ["#e9eff2", "#0f1d26", "#0a5c7a"] },
+  { id: "pastel", label: "Pastel", hint: "clair, lavande", swatch: ["#f2edf5", "#241b2b", "#7b3d88"] },
+  { id: "marine", label: "Marine sombre", hint: "sombre, bleu nuit", swatch: ["#0e1726", "#e9eef6", "#f2a65e"] },
+];
 const prefFields = {
+  theme: z.enum(THEME_IDS),
   weekends: z.boolean(),
   weekStart: z.enum(WEEK_STARTS), // vue semaine : semaine civile (lundi) ou fenêtre glissante autour d'aujourd'hui (jour)
   todayIndex: z.number().int().min(0).max(6), // fenêtre glissante : colonne du jour J (0 = 1re colonne)
@@ -156,7 +164,7 @@ export type Preferences = z.output<typeof Preferences>;
 export const PreferencesPatch = z.object(prefFields).partial().strict();
 export type PreferencesPatch = z.input<typeof PreferencesPatch>;
 export const DEFAULT_PREFS: Preferences = {
-  weekends: true, weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false,
+  theme: "sable", weekends: true, weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false,
 };
 
 // ── Absences (congés, arrêts, temps bloqué) ──
@@ -289,6 +297,7 @@ const taskFields = {
   labelIds: z.array(z.number().int().positive()).max(10),
   reminders: z.array(ReminderInput).max(10),
   cancelled: z.boolean(), // tâche annulée : conservée, barrée, hors statistiques
+  assigneeId: z.number().int().positive().nullable(), // tâche d'équipe attribuée à un membre (il accepte, met en attente ou propose une autre date)
 };
 type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };
 /**
@@ -324,10 +333,46 @@ export const TaskInput = z
     labelIds: taskFields.labelIds.default([]),
     reminders: taskFields.reminders.default([]),
     cancelled: taskFields.cancelled.default(false),
+    assigneeId: taskFields.assigneeId.default(null),
   })
   .strict()
   .superRefine(refineTiming);
 export const TaskPatch = z.object(taskFields).partial().strict();
+/** Attribution d'une tâche d'équipe : état, contre-proposition en cours, actions permises à moi (décidées par le serveur). */
+export const ASSIGN_STATES = [
+  { id: "proposee", label: "proposée" },
+  { id: "acceptee", label: "acceptée" },
+  { id: "en_attente", label: "en attente" },
+] as const;
+export type AssignState = (typeof ASSIGN_STATES)[number]["id"];
+export type AssignAction = "accepter" | "attente" | "proposer" | "refuser";
+export type Assignment = {
+  assigneeId: number;
+  assigneeName: string;
+  byId: number | null;
+  byName: string;
+  state: AssignState;
+  proposal: { date: string; startTime: string | null; endTime: string | null; byId: number | null; byName: string } | null;
+  myTurn: boolean; // c'est à moi de répondre
+  actions: AssignAction[];
+};
+export const AssignInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("accepter") }).strict(),
+  z.object({ action: z.literal("attente") }).strict(),
+  z.object({ action: z.literal("refuser") }).strict(),
+  z.object({ action: z.literal("proposer"), date: CivilDate, startTime: WallTime.nullable().default(null), endTime: WallTime.nullable().default(null) }).strict(),
+]);
+export type AssignInput = z.input<typeof AssignInput>;
+/** Bilan de la semaine civile en cours, calculé par le serveur : repart de zéro chaque lundi. */
+export type WeekSummary = {
+  weekStart: string; weekEnd: string;
+  todo: number; // à faire : prévues cette semaine + en retard, non faites, non annulées
+  late: number; // dont en retard (prévues avant lundi)
+  important: number;
+  done: number; // faites cette semaine (horodatage serveur), quelle que soit leur date prévue
+  pct: number;
+};
+
 export type Task = {
   id: number;
   title: string;
@@ -350,6 +395,8 @@ export type Task = {
   canDelete: boolean;
   cancelled: boolean;
   doneAt: string | null; // instant du passage à « fait » (horodaté par le serveur)
+  assignment: Assignment | null;
+  mine: boolean; // dans ma charge : attribuée à moi, ou à moi sans attribution
   createdAt: string;
   updatedAt: string;
 };

@@ -5,6 +5,9 @@ import { RouterProvider, createBrowserRouter } from "react-router";
 import { App } from "./App";
 import { ToastProvider } from "./components/Toast";
 import "./styles.css";
+import { restoreTheme } from "./lib/theme";
+
+restoreTheme();
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 

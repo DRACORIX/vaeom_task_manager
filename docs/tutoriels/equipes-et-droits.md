@@ -78,3 +78,9 @@ Exemples :
 - **Tâches** : `SELECT` joint `calendar_shares` (accepté, tâche sans équipe) ; `GET /api/tasks?owner=<id>` pour un calendrier partagé ; sans `owner`, seules mes tâches et celles de mes équipes (la charge ne compte pas les calendriers partagés).
 - **Absences** : `?owner=<id>` (partage accepté avec « voir », sinon 404). Motif envoyé si absence à moi, ou destinataire `user_id` = moi, ou `team_id` = l'équipe affichée. Entrée `reasonTeams`/`reasonUsers` : mes équipes et mes partages **acceptés** seulement (400 sinon). Destinataires chargés en une requête pour toute la liste.
 - **Vérifier** : `npm run verify` (`shares.test.ts`).
+
+## Version 0.10.0 (2026-11-22) : attribution et bilan hebdomadaire (notes techniques)
+- **Migration 13** : `tasks.assignee_id`, `assigned_by` (SET NULL à la suppression du compte), `assign_state`, `prop_date/prop_start/prop_end/prop_by`.
+- **Routes** : `POST /api/tasks/:id/attribution` (`accepter` | `attente` | `refuser` | `proposer` + date/heures), `GET /api/tasks/a-decider`, `GET /api/tasks/semaine` (lundi → dimanche, fuseau de l'instance : à faire = prévues ≤ dimanche non faites non annulées, faites = `done_at` dans la semaine).
+- **Champs** : `Task.assignment` (dont `actions` et `myTurn`, calculés par le serveur), `Task.mine` (attribuée à moi, ou à moi sans attribution).
+- **Vérifier** : `npm run verify` (`assignment.test.ts`).

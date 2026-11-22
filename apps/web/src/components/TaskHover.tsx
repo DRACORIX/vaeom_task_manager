@@ -134,6 +134,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
           {t.reminders.length > 0 && <li className="flex items-center gap-1.5"><Bell aria-hidden />{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""}</li>}
           {team && <li className="flex items-center gap-1.5"><Users aria-hidden />Équipe {team}</li>}
           <li className="flex items-center gap-1.5"><UserRound aria-hidden />{t.ownerId === meId ? "Créée par vous" : `Créée par ${t.ownerName}`}</li>
+          {t.assignment && <li className="flex items-center gap-1.5"><UserRound aria-hidden />{t.assignment.assigneeId === meId ? "Attribuée à vous" : `Attribuée à ${t.assignment.assigneeName}`} · {t.assignment.state === "acceptee" ? "acceptée" : t.assignment.state === "en_attente" ? "en attente" : t.assignment.proposal ? "autre date proposée" : "à accepter"}</li>}
         </ul>
         {t.labels.length > 0 && <div className="flex flex-wrap gap-1">{t.labels.map((l) => <LabelBadge key={l.id} label={l} />)}</div>}
         {moving && (

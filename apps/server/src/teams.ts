@@ -1,9 +1,10 @@
+import { sweepAssignments } from "./assignments.js";
 import { roleOf } from "./security.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamInvitation, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms, isStaff } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
-import { type Db, now } from "./db.js";
+import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { displayName } from "./users.js";
 
@@ -80,7 +81,10 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const id = IdParam(req.params);
     const t = teamOr404(db, id);
     // Les tâches du calendrier d'équipe reviennent à leurs auteurs (team_id → NULL, ON DELETE SET NULL).
-    db.prepare("DELETE FROM teams WHERE id=?").run(id);
+    tx(db, () => {
+      db.prepare("DELETE FROM teams WHERE id=?").run(id);
+      sweepAssignments(db); // tâches redevenues personnelles : plus d'attribution
+    });
     audit(db, req, "equipe.supprimee", t.name);
     return noContent(reply);
   });
@@ -115,6 +119,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     db.prepare(
       "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
     ).run(id, userId, b.role, perms, now());
+    sweepAssignments(db); // droit « voir » retiré : ses attributions dans l'équipe tombent
     audit(db, req, prev ? "equipe.droits" : "equipe.membre_ajoute", `${teamOr404(db, id).name} : ${u.username} (${b.role}, ${perms})`);
     return detail(db, id);
   });
@@ -129,6 +134,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     guardStaffTarget(req, userId, db.prepare("SELECT role, sub_admin FROM users WHERE id=?").get(userId) as { role: string; sub_admin: number });
     if (!isStaff(req.user!.role) && prev.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur retire un responsable");
     db.prepare("DELETE FROM team_members WHERE team_id=? AND user_id=?").run(id, userId);
+    sweepAssignments(db);
     audit(db, req, "equipe.membre_retire", `${t.name} : utilisateur ${userId}`);
     return detail(db, id);
   });

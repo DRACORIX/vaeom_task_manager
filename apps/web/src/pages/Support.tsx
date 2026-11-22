@@ -8,7 +8,7 @@ import { ErrorText, Field, PageHeader } from "../components/Form";
 const STATUS: Record<TicketSummary["status"], { label: string; cls: string }> = {
   ouvert: { label: "Ouvert", cls: "bg-accent-soft/60 text-ink" },
   en_cours: { label: "En cours", cls: "bg-surface-2 text-ink" },
-  resolu: { label: "Résolu", cls: "bg-[#dcebdc] text-ok" },
+  resolu: { label: "Résolu", cls: "bg-ok-soft text-ok" },
 };
 const cat = (id: string) => TICKET_CATEGORIES.find((c) => c.id === id)?.label ?? id;
 const when = (iso: string) => new Date(iso).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

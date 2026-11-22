@@ -1,13 +1,14 @@
+import { sweepAssignments } from "./assignments.js";
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, CivilDate, type Reminder, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, type AssignAction, AssignInput, type Assignment, CivilDate, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { timezone } from "./settings.js";
 import { memberOf } from "./teams.js";
-import { toInstant, toLocal } from "./time.js";
+import { toInstant, toLocal, todayIn } from "./time.js";
 import { displayName } from "./users.js";
 import { LABEL_COLS, toLabel } from "./labels.js";
 
@@ -16,17 +17,53 @@ type Row = {
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
   estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; created_at: string; updated_at: string;
   username: string; first_name: string; last_name: string; perms: number | null;
+  assignee_id: number | null; assigned_by: number | null; assign_state: Assignment["state"] | null;
+  prop_date: string | null; prop_start: string | null; prop_end: string | null; prop_by: number | null;
+  a_username: string | null; a_first: string | null; a_last: string | null;
+  g_username: string | null; g_first: string | null; g_last: string | null;
 };
 
 // Visibilité (ADR-004) : mes tâches, celles des calendriers d'équipe où j'ai « voir », et les tâches personnelles
 // des personnes qui m'ont partagé leur calendrier (partage accepté, « voir »). Le rôle admin ne donne aucun accès.
 // ?1 = utilisateur courant ; les « ? » suivants sont numérotés 2, 3… par SQLite.
 const SELECT = `
-  SELECT t.*, u.username, u.first_name, u.last_name, coalesce(m.perms, s.perms) perms
+  SELECT t.*, u.username, u.first_name, u.last_name, coalesce(m.perms, s.perms) perms,
+         a.username a_username, a.first_name a_first, a.last_name a_last, g.username g_username, g.first_name g_first, g.last_name g_last
   FROM tasks t JOIN users u ON u.id = t.owner_id
+  LEFT JOIN users a ON a.id = t.assignee_id
+  LEFT JOIN users g ON g.id = coalesce(t.assigned_by, t.owner_id)
   LEFT JOIN team_members m ON m.team_id = t.team_id AND m.user_id = ?1
   LEFT JOIN calendar_shares s ON t.team_id IS NULL AND s.owner_id = t.owner_id AND s.grantee_id = ?1 AND s.accepted_at IS NOT NULL
   WHERE (t.owner_id = ?1 OR (t.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (t.team_id IS NULL AND (s.perms & 1) = 1))`;
+
+// « Mes » tâches (charge, bilan, tableau de bord) : attribuées à moi et acceptées (ou à décider), ou à moi sans attribution.
+const MINE = "(t.assignee_id = ?1 OR (t.assignee_id IS NULL AND t.owner_id = ?1))";
+// C'est à moi de répondre : on m'a attribué la tâche (ou proposé une date) et je n'ai pas encore accepté,
+// ou la personne à qui je l'ai attribuée propose une autre date.
+const MY_TURN = `((t.assignee_id = ?1 AND t.assign_state <> 'acceptee' AND (t.prop_by IS NULL OR t.prop_by <> ?1))
+  OR (t.assignee_id IS NOT NULL AND t.assignee_id <> ?1 AND coalesce(t.assigned_by, t.owner_id) = ?1 AND t.prop_by IS NOT NULL AND t.prop_by <> ?1))`;
+
+const nameOf = (u: string | null, f: string | null, l: string | null) => (u ? displayName({ username: u, first_name: f ?? "", last_name: l ?? "" }) : "un compte supprimé");
+
+/** Attribution vue par uid : parties = la personne attribuée et celle qui a attribué (à défaut, l'auteur). */
+function assignmentOf(r: Row, uid: number): Assignment | null {
+  if (!r.assignee_id || !r.assign_state || !r.team_id) return null;
+  const other = r.assigned_by ?? r.owner_id;
+  const party = uid === r.assignee_id || uid === other;
+  const pending = r.prop_date !== null;
+  const myTurn = pending ? party && r.prop_by !== uid : uid === r.assignee_id && r.assign_state !== "acceptee";
+  const actions: AssignAction[] = [];
+  if (myTurn) actions.push("accepter");
+  if (uid === r.assignee_id && r.assign_state !== "en_attente" && r.assign_state !== "acceptee") actions.push("attente");
+  if (party && r.assignee_id !== other) actions.push("proposer");
+  if (uid === r.assignee_id && r.assignee_id !== other) actions.push("refuser");
+  return {
+    assigneeId: r.assignee_id, assigneeName: nameOf(r.a_username, r.a_first, r.a_last),
+    byId: r.assigned_by, byName: nameOf(r.g_username, r.g_first, r.g_last), state: r.assign_state,
+    proposal: pending ? { date: r.prop_date!, startTime: r.prop_start, endTime: r.prop_end, byId: r.prop_by, byName: r.prop_by === r.assignee_id ? nameOf(r.a_username, r.a_first, r.a_last) : nameOf(r.g_username, r.g_first, r.g_last) } : null,
+    myTurn, actions,
+  };
+}
 
 /** Droits effectifs : l'auteur a tout ; sinon ceux de son rôle dans l'équipe, ou ceux du partage de calendrier. */
 const permsOf = (r: Row, userId: number) => (r.owner_id === userId ? ALL_PERMS : (r.perms ?? 0));
@@ -97,6 +134,19 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (n !== new Set(ids).size) throw new HttpError(400, "Étiquette inconnue");
   };
 
+  /** Attribuable : tâche d'équipe, personne active et membre de l'équipe avec « voir ». */
+  const assignable = (teamId: number | null, assigneeId: number) => {
+    if (!teamId) throw new HttpError(400, "Seule une tâche d'équipe s'attribue à quelqu'un");
+    const m = memberOf(db, teamId, assigneeId);
+    const active = db.prepare("SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL").get(assigneeId);
+    if (!m || !hasPerm(m.perms, "voir") || !active) throw new HttpError(400, "Cette personne n'est pas membre active de l'équipe");
+  };
+  /** Attribuer (ou retirer) : à soi = acceptée d'office ; à un autre = proposée, il répond. Toute contre-proposition est effacée. */
+  const setAssignee = (taskId: number, assigneeId: number | null, by: number) => {
+    db.prepare("UPDATE tasks SET assignee_id=?, assigned_by=?, assign_state=?, prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?")
+      .run(assigneeId, assigneeId ? by : null, assigneeId ? (assigneeId === by ? "acceptee" : "proposee") : null, taskId);
+  };
+
   /** Remplace mes étiquettes sur la tâche (celles des autres restent) et mes rappels. */
   const setLabels = (taskId: number, userId: number, ids: number[]) => {
     db.prepare("DELETE FROM task_labels WHERE task_id=? AND label_id IN (SELECT id FROM labels WHERE owner_id=?)").run(taskId, userId);
@@ -157,6 +207,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
         cancelled: !!r.cancelled_at, doneAt: r.done_at, createdAt: r.created_at, updatedAt: r.updated_at,
+        assignment: assignmentOf(r, uid),
+        mine: r.assignee_id ? r.assignee_id === uid : r.owner_id === uid,
       };
     });
   }
@@ -193,6 +245,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const b = parse(TaskInput, req.body);
     const uid = req.user!.id;
     if (b.teamId) requireTeamPerm(b.teamId, uid, "ajouter");
+    if (b.assigneeId) assignable(b.teamId, b.assigneeId);
     ownLabels(uid, b.labelIds);
     const tz = timezone(db);
     const c = columns(b, tz);
@@ -208,6 +261,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       );
       setLabels(id, uid, b.labelIds);
       setReminders(id, uid, reminders, c, tz);
+      if (b.assigneeId) setAssignee(id, b.assigneeId, uid);
       return id;
     });
     return reply.code(201).send(present([load(id, uid)!], uid, tz)[0]);
@@ -221,7 +275,15 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!r) throw new HttpError(404, "Introuvable");
     const tz = timezone(db);
     const cur = present([r], uid, tz)[0]!;
-    if (["title", "description", "status", "important", "labelIds", "cancelled"].some((k) => k in p)) need(r, uid, "modifier");
+    // La personne attribuée fait avancer sa tâche (statut) sans le droit « modifier ».
+    const assigneeStatus = !!r.team_id && r.assignee_id === uid && Object.keys(p).length > 0 && Object.keys(p).every((k) => k === "status");
+    if (!assigneeStatus && ["title", "description", "status", "important", "labelIds", "cancelled"].some((k) => k in p)) need(r, uid, "modifier");
+    const nextTeam = p.teamId !== undefined ? p.teamId : r.team_id;
+    const assigneeChanged = p.assigneeId !== undefined && p.assigneeId !== r.assignee_id;
+    if (assigneeChanged) {
+      need(r, uid, "modifier");
+      if (p.assigneeId) assignable(nextTeam, p.assigneeId);
+    }
     const timingKeys = ["date", "startTime", "endTime", "deadlineDate", "deadlineTime", "estimateMinutes"];
     const timingChanged = timingKeys.some((k) => k in p);
     if (timingChanged) need(r, uid, "replanifier");
@@ -261,10 +323,86 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         ts, id,
       );
       if (p.labelIds) setLabels(id, uid, p.labelIds);
+      if (assigneeChanged) setAssignee(id, p.assigneeId ?? null, uid);
+      // Changement de calendrier : l'attribution ne suit que si la personne est membre du nouveau calendrier.
+      else if (nextTeam !== r.team_id && r.assignee_id && (!nextTeam || !memberOf(db, nextTeam, r.assignee_id))) setAssignee(id, null, uid);
+      // Replanifiée par un autre que la personne attribuée : la nouvelle date lui est proposée.
+      else if (timingChanged && r.assignee_id && r.assignee_id !== uid)
+        db.prepare("UPDATE tasks SET assign_state='proposee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?").run(id);
+      if (status === "fait" && r.assignee_id === uid && r.assign_state !== "acceptee") db.prepare("UPDATE tasks SET assign_state='acceptee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE id=?").run(id);
       if (timingChanged) recompute(id, c, tz);
       if (reminders) setReminders(id, uid, reminders, c, tz);
+      sweepAssignments(db); // changement de calendrier : attribution gardée seulement si la personne y est membre active avec « voir »
     });
     return present([load(id, uid)!], uid, tz)[0];
+  });
+
+  // Répondre à une attribution : accepter (la tâche, ou la date proposée par l'autre partie), mettre en attente,
+  // proposer une autre date, refuser (la tâche revient sans attribution). Le serveur vérifie qui peut quoi.
+  app.post("/api/tasks/:id/attribution", async (req) => {
+    const id = IdParam(req.params);
+    const uid = req.user!.id;
+    const b = parse(AssignInput, req.body);
+    const r = load(id, uid);
+    if (!r) throw new HttpError(404, "Introuvable");
+    const a = assignmentOf(r, uid);
+    if (!a) throw new HttpError(400, "Cette tâche n'est attribuée à personne");
+    if (!a.actions.includes(b.action)) throw new HttpError(403, b.action === "accepter" ? "Ce n'est pas à vous de répondre" : "Action réservée aux personnes concernées");
+    const tz = timezone(db);
+    tx(db, () => {
+      if (b.action === "accepter" && r.prop_date) {
+        // Date proposée par l'autre partie : elle devient celle de la tâche (durée conservée si seule l'heure de début est donnée).
+        const cur = present([r], uid, tz)[0]!;
+        const dur = cur.startTime && cur.endTime ? (Date.parse(`1970-01-01T${cur.endTime}:00Z`) - Date.parse(`1970-01-01T${cur.startTime}:00Z`)) / 60e3 : null;
+        const end = r.prop_end ?? (r.prop_start && dur ? addMin(r.prop_start, dur) : null);
+        const next: Timing = { date: r.prop_date, startTime: r.prop_start, endTime: end, deadlineDate: cur.deadlineDate, deadlineTime: cur.deadlineTime, estimateMinutes: cur.estimateMinutes };
+        const problem = timingProblem(next);
+        if (problem) throw new HttpError(400, problem);
+        const c = columns(next, tz);
+        db.prepare("UPDATE tasks SET due_date=?, start_at=?, end_at=?, updated_at=? WHERE id=?").run(c.due_date, c.start_at, c.end_at, now(), id);
+        recompute(id, c, tz);
+      }
+      if (b.action === "accepter") db.prepare("UPDATE tasks SET assign_state='acceptee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL, updated_at=? WHERE id=?").run(now(), id);
+      else if (b.action === "attente") db.prepare("UPDATE tasks SET assign_state='en_attente', updated_at=? WHERE id=?").run(now(), id);
+      else if (b.action === "refuser") {
+        setAssignee(id, null, uid);
+        db.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(now(), id);
+      } else {
+        const problem = timingProblem({ date: b.date, startTime: b.startTime ?? null, endTime: b.endTime ?? null });
+        if (problem) throw new HttpError(400, problem);
+        db.prepare("UPDATE tasks SET assign_state='proposee', prop_date=?, prop_start=?, prop_end=?, prop_by=?, updated_at=? WHERE id=?")
+          .run(b.date, b.startTime ?? null, b.endTime ?? null, uid, now(), id);
+      }
+    });
+    return present([load(id, uid)!], uid, tz)[0];
+  });
+
+  // Ce qui attend ma réponse (attributions, dates proposées).
+  app.get("/api/tasks/a-decider", async (req) => {
+    const uid = req.user!.id;
+    const rows = db.prepare(`${SELECT} AND ${MY_TURN} ORDER BY t.due_date IS NULL, t.due_date, t.updated_at DESC LIMIT 100`).all(uid) as Row[];
+    return present(rows, uid, timezone(db));
+  });
+
+  // Bilan de la semaine civile en cours (lundi → dimanche, fuseau de l'instance), sur MES tâches. Repart de zéro chaque lundi :
+  // « faites » = passées à « fait » cette semaine ; « à faire » = prévues cette semaine ou en retard, ni faites ni annulées.
+  app.get("/api/tasks/semaine", async (req): Promise<WeekSummary> => {
+    const uid = req.user!.id;
+    const tz = timezone(db);
+    const today = Temporal.PlainDate.from(todayIn(tz));
+    const start = today.subtract({ days: today.dayOfWeek - 1 });
+    const end = start.add({ days: 6 });
+    const [ws, we] = [start.toString(), end.toString()];
+    const from = new Date(toInstant(ws, "00:00", tz)).toISOString(); // même format que done_at (now())
+    const to = new Date(toInstant(start.add({ days: 7 }).toString(), "00:00", tz)).toISOString();
+    const base = `FROM tasks t WHERE ${MINE} AND t.cancelled_at IS NULL`;
+    const one = (sql: string, ...p: string[]) => (db.prepare(`SELECT count(*) n ${base} AND ${sql}`).get(uid, ...p) as { n: number }).n;
+    const open = "t.status <> 'fait' AND t.due_date IS NOT NULL AND t.due_date <= ?";
+    const todo = one(open, we);
+    const late = one(`${open} AND t.due_date < ?`, we, ws);
+    const important = one(`${open} AND t.important = 1`, we);
+    const done = one("t.status = 'fait' AND t.done_at >= ? AND t.done_at < ?", from, to);
+    return { weekStart: ws, weekEnd: we, todo, late, important, done, pct: todo + done ? Math.round((done / (todo + done)) * 100) : 0 };
   });
 
   // Tâches passées à traiter : mes tâches à créneau terminé depuis moins de 7 jours, ni faites ni annulées,

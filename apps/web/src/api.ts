@@ -1,5 +1,5 @@
 import type {
-  Absence, AbsenceInput, AdminUser, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -47,6 +47,9 @@ export const api = {
   tasks: (range: { from?: string; to?: string; team?: number; owner?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
   patchTask: (id: number, b: TaskPatch) => req<Task>("PATCH", `/api/tasks/${id}`, b),
+  assign: (id: number, b: AssignInput) => req<Task>("POST", `/api/tasks/${id}/attribution`, b),
+  toDecide: () => req<Task[]>("GET", "/api/tasks/a-decider"),
+  weekSummary: () => req<WeekSummary>("GET", "/api/tasks/semaine"),
   deleteTask: (id: number) => req<void>("DELETE", `/api/tasks/${id}`),
   version: () => req<{ version: string }>("GET", "/api/version"),
   updateStatus: () => req<UpdateStatus>("GET", "/api/admin/update"),

@@ -6,11 +6,21 @@ C'est la page d'accueil : **ce qu'il y a à faire**, d'un coup d'œil. Sur un gr
 ## Tout en haut : les rappels du jour
 Si un rappel sonne aujourd'hui (ou a sonné sans être traité), un bandeau l'affiche avant tout le reste. Par exemple : « Modifier le document contrat », rappel 1 jour avant l'échéance. Pour chacun : **Ouvrir** la tâche, **1 h** (revient dans une heure) ou **Vu**.
 
+## À décider
+Si une tâche d'équipe vous est **attribuée**, ou si la personne à qui vous en avez attribué une **propose une autre date**, elle apparaît dans **À décider** : **Accepter**, **En attente**, **Proposer une autre date** ou **Refuser**. Voir [Travailler en équipe](equipe.md).
+
 ## En haut : quatre chiffres et la journée
+Les chiffres portent sur **vos** tâches : les vôtres, et celles qui vous sont attribuées (pas celles des collègues de l'équipe).
+
 | Chiffre | Signification |
 |---|---|
-| À faire cette semaine | Tâches prévues cette semaine et pas encore faites, dont les importantes |
-| Faites | Ce qui est terminé, avec une barre de progression |
+| À faire cette semaine | Tâches prévues cette semaine et pas encore faites, **plus celles en retard** des semaines passées ; dont les importantes |
+| Faites cette semaine | Ce que vous avez terminé **depuis lundi**, avec le pourcentage sur (à faire + faites) |
+
+Le bilan **repart de zéro chaque lundi** : les tâches faites la semaine précédente ne comptent plus, et une tâche non faite reste dans « À faire » (en retard) jusqu'à ce qu'elle soit faite, annulée ou replanifiée. Ces chiffres sont calculés par le serveur.
+
+| Chiffre | Signification |
+|---|---|
 | Temps prévu aujourd'hui | Créneaux et durées estimées du jour **sur la durée de votre journée** (ex. « 4 h 30 / 10 h »), puis la semaine. La jauge change de couleur avec la charge |
 | Échéances cette semaine | Dates limites qui tombent cette semaine, et celles déjà dépassées |
 

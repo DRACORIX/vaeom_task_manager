@@ -5,6 +5,7 @@ import { Ban, Bell, BellRing, CalendarClock, CalendarOff, Check, Circle, Clock, 
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
+import { AssignBox } from "../components/AssignBox";
 import { absenceText } from "../components/AbsenceDialog";
 import { ErrorText } from "../components/Form";
 import { Halftone } from "../components/Halftone";
@@ -71,6 +72,8 @@ export function Dashboard({ me }: { me: Me }) {
   const labels = useQuery({ queryKey: ["labels"], queryFn: api.labels, staleTime: 60_000 });
   const upcoming = useQuery({ queryKey: ["reminders-upcoming"], queryFn: () => api.upcomingReminders(14) });
   const todayRem = useQuery({ queryKey: ["reminders-today"], queryFn: api.todayReminders, refetchInterval: 60_000 });
+  // Bilan de la semaine : calculé par le serveur sur mes tâches, il repart de zéro chaque lundi.
+  const summary = useQuery({ queryKey: ["semaine"], queryFn: api.weekSummary, enabled: ctx.isSuccess });
   const absences = useQuery({ queryKey: ["absences", span0, span1, undefined], queryFn: () => api.absences(span0, span1), enabled: ctx.isSuccess });
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [span, setSpan] = useState<"semaine" | "mois">("semaine");
@@ -81,6 +84,7 @@ export function Dashboard({ me }: { me: Me }) {
     // Notification seulement si la tâche renvoyée par le serveur a bien le nouveau statut.
     onSuccess: (r, t) => {
       void qc.invalidateQueries({ queryKey: ["tasks"] });
+      void qc.invalidateQueries({ queryKey: ["semaine"] });
       if (r.status !== (t.status === "fait" ? "a_faire" : "fait")) return toast({ message: "Le serveur n'a pas enregistré le changement : rechargez la page" });
       toast({
         message: t.status === "fait" ? "Tâche rouverte" : "Tâche marquée faite",
@@ -94,7 +98,8 @@ export function Dashboard({ me }: { me: Me }) {
   const dayLength = Math.max(60, minutes(prefs.dayEnd) - minutes(prefs.dayStart));
 
   const d = (() => {
-    const every = all.data ?? [];
+    // Mes tâches : les miennes sans attribution et celles qui me sont attribuées (pas celles des collègues de l'équipe).
+    const every = (all.data ?? []).filter((t) => t.mine);
     const list = every.filter(live);
     const inRange = (x: string | null, a: string, b: string) => !!x && x >= a && x <= b;
     const weekTasks = list.filter((t) => inRange(t.date, week[0]!, week[6]!));
@@ -119,7 +124,8 @@ export function Dashboard({ me }: { me: Me }) {
       plannedWeek: week.reduce((a, day) => a + (load.get(day) ?? 0), 0),
     };
   })();
-  const pct = d.weekTasks.length ? Math.round((d.doneWeek / d.weekTasks.length) * 100) : 0;
+  const w = summary.data;
+  const pct = w?.pct ?? 0;
   const workdays = week.filter((x) => !isWeekend(x)).length;
   const todayLoad = loadLevel(d.plannedToday, dayLength);
   const openTask = (t: Task) => setDialog({ task: t });
@@ -143,13 +149,14 @@ export function Dashboard({ me }: { me: Me }) {
       {/* 0. Invitations reçues et rappels du jour, avant tout le reste */}
       <InvitationsBanner />
       <ShareInvites />
+      <ToDecide meId={me.id} />
       {(todayRem.data?.length ?? 0) > 0 && <TodayReminders list={todayRem.data!} tz={tz} />}
 
       {/* 1. L'essentiel : quatre chiffres compacts et la journée */}
       <div className="mb-5 grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <section aria-label="La semaine en chiffres" className="stagger grid grid-cols-2 gap-3">
-          <Stat label="À faire cette semaine" value={d.weekTasks.length - d.doneWeek} sub={d.importantWeek ? `dont ${d.importantWeek} importante${d.importantWeek > 1 ? "s" : ""}` : "aucune importante"} />
-          <Stat label="Faites" value={d.doneWeek} sub={d.weekTasks.length ? `sur ${d.weekTasks.length} · ${pct} %` : "rien de prévu"}>
+          <Stat label="À faire cette semaine" value={w?.todo ?? "…"} sub={w ? [w.important ? `dont ${w.important} importante${w.important > 1 ? "s" : ""}` : "aucune importante", w.late ? `${w.late} en retard` : ""].filter(Boolean).join(" · ") : ""} />
+          <Stat label="Faites cette semaine" value={w?.done ?? "…"} sub={w ? (w.todo + w.done ? `sur ${w.todo + w.done} · ${pct} %` : "rien de prévu") : ""}>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2"><div className="grow h-full rounded-full bg-ok" style={{ width: `${pct}%` }} /></div>
           </Stat>
           <Stat label="Temps prévu aujourd'hui" alert={todayLoad.overloaded && <HealthAlert size="sm" planned={formatDuration(d.plannedToday)} />} value={<>{formatDuration(d.plannedToday || 0).replace("0 min", "0 h")}<span className="text-lg text-ink-3"> / {formatDuration(dayLength)}</span></>}
@@ -179,7 +186,7 @@ export function Dashboard({ me }: { me: Me }) {
             const ongoing = x === today ? shown.findIndex((t) => isOngoing(t, now)) : -1;
             const before = x === today && ongoing < 0 ? firstAfter(shown, now) : -1;
             return (
-              <li key={x} className={`min-w-0 rounded-lg p-2 ${x === today ? "bg-accent-soft/40 shadow-[inset_0_0_0_1.5px_rgb(168_65_14/0.35)]" : x < today ? "past-hatch" : "bg-surface-2/30"}`}>
+              <li key={x} className={`min-w-0 rounded-lg p-2 ${x === today ? "bg-accent-soft/40 shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]" : x < today ? "past-hatch" : "bg-surface-2/30"}`}>
                 <p className="flex items-baseline justify-between text-sm">
                   <span className={x === today ? "font-medium text-accent" : "text-ink-2"}>{x === today ? "Aujourd'hui" : dayName(x)}</span>
                   <span className="flex items-center gap-0.5 tabular-nums text-ink-3">{lv.overloaded && x >= today && <HealthAlert size="sm" planned={formatDuration(load)} />}{dayNum(x)}</span>
@@ -315,6 +322,25 @@ function InvitationsBanner() {
   );
 }
 
+/** Tâches d'équipe qui attendent ma réponse : attribuées à moi, ou date proposée par la personne à qui je les ai attribuées. */
+function ToDecide({ meId }: { meId: number }) {
+  const q = useQuery({ queryKey: ["a-decider"], queryFn: api.toDecide, refetchInterval: 5 * 60_000 });
+  if (!q.data?.length) return null;
+  return (
+    <section aria-label="Tâches à décider" className="pop mb-5 rounded-xl border border-accent/30 bg-accent-soft/30 p-3">
+      <h2 className="mb-2 px-1 text-base">À décider <span className="font-sans text-sm text-ink-3">({q.data.length})</span></h2>
+      <ul className="grid gap-2 lg:grid-cols-2">
+        {q.data.map((t) => (
+          <li key={t.id} className="space-y-1.5 rounded-lg bg-surface/80 p-2.5">
+            <p className="font-medium">{t.title}</p>
+            <AssignBox task={t} meId={meId} compact />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Invitations à voir le calendrier personnel de quelqu'un : accepter ou refuser (le serveur vérifie que c'est bien moi). */
 function ShareInvites() {
   const qc = useQueryClient();
@@ -353,7 +379,7 @@ function TodayReminders({ list, tz }: { list: DueReminder[]; tz: string }) {
   const snooze = useMutation({ mutationFn: (id: number) => api.snoozeReminder(id, 60), onSuccess: refresh });
   const urgent = list.some((r) => r.urgency === "urgent");
   return (
-    <section aria-label="Rappels du jour" className={`pop mb-5 rounded-xl border p-3 ${urgent ? "border-danger/40 bg-[#f7e4df]" : "border-accent/30 bg-accent-soft/50"}`}>
+    <section aria-label="Rappels du jour" className={`pop mb-5 rounded-xl border p-3 ${urgent ? "border-danger/40 bg-danger-soft" : "border-accent/30 bg-accent-soft/50"}`}>
       <h2 className="mb-1.5 flex items-center gap-2 px-1 text-base">
         <BellRing aria-hidden className={`size-[18px] ${urgent ? "text-danger" : "text-accent"}`} strokeWidth={1.75} />
         Rappels du jour <span className="font-sans text-sm text-ink-2">· {list.length}</span>
@@ -423,7 +449,7 @@ function InsideNow({ t, now, compact = false }: { t: Task; now: string; compact?
       style={{ top: `calc(${p * 100}% - ${compact ? 1 : 5}px)` }}>
       <span className={`now-dot shrink-0 rounded-full bg-accent ${compact ? "size-1.5" : "size-2.5 ring-2 ring-surface"}`} />
       <span className="h-0.5 flex-1 bg-accent/80" />
-      {!compact && <span className="rounded bg-accent px-1 text-[0.6875rem] leading-4 text-white tabular-nums">{now}</span>}
+      {!compact && <span className="rounded bg-accent px-1 text-[0.6875rem] leading-4 text-on-accent tabular-nums">{now}</span>}
     </div>
   );
 }
