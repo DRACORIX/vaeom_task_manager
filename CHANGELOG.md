@@ -2,6 +2,9 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.13.1f — 2026-11-23
+- **Œil** dans les champs de mot de passe (connexion, mot de passe temporaire, mot de passe actuel) : affiche ou masque la saisie, comme pour le nouveau mot de passe.
+
 ## v0.13.0f — 2026-11-23
 **Photos de profil et pastilles**
 - **Photo de profil** (Compte) : PNG, JPEG ou WebP, recadrée en 256 × 256 par le navigateur ; le serveur vérifie le vrai format dans les octets, le poids (150 Ko) et les dimensions, la stocke et la sert lui-même (type fixé, sans exécution possible). **Retirer** revient aux initiales. Migration 16.

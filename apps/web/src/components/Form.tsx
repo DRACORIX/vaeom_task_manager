@@ -1,15 +1,28 @@
-import { CircleAlert } from "lucide-react";
-import { type InputHTMLAttributes, type ReactNode, useId } from "react";
+import { CircleAlert, Eye, EyeOff } from "lucide-react";
+import { type InputHTMLAttributes, type ReactNode, useId, useState } from "react";
 import { Brand, Halftone } from "./Halftone";
 
 export function Field({ label, hint, ...p }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
   const id = useId();
+  const [shown, setShown] = useState(false);
+  const secret = p.type === "password";
   return (
     <div>
       <label htmlFor={id} className="label">
         {label} {hint && <span className="font-normal text-ink-3">{hint}</span>}
       </label>
-      <input id={id} className="input" {...p} />
+      {secret ? (
+        // Mot de passe : œil à bascule pour vérifier la saisie (affichage local uniquement).
+        <div className="relative">
+          <input id={id} className="input pr-11" {...p} type={shown ? "text" : "password"} />
+          <button type="button" className="btn-icon absolute top-1 right-1" onClick={() => setShown(!shown)} aria-pressed={shown}
+            aria-label={shown ? "Masquer le mot de passe" : "Afficher le mot de passe"} title={shown ? "Masquer" : "Afficher"}>
+            {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+          </button>
+        </div>
+      ) : (
+        <input id={id} className="input" {...p} />
+      )}
     </div>
   );
 }
