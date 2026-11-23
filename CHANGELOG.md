@@ -5,6 +5,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 ## v0.14.4f — 2026-11-23
 **Certificat de l'autorité AD, autres adresses**
 - `VAEOM_ALIASES` (question à l'installation, en certificat interne ou fourni) : d'autres adresses (IP, nom court) répondent en HTTPS et redirigent vers l'adresse officielle, la seule origine acceptée par l'application. Caddy : `default_sni` pour les connexions par IP (sans nom). `skip_install_trust` : plus de tentative (vaine, conteneur en lecture seule) d’installer l’autorité interne de Caddy dans le système.
+- Guide, heure : sur Ubuntu 26.04, désactiver les sources NTS d’Ubuntu injoignables pour que les contrôleurs de domaine soient retenus (constaté sur le serveur de test).
 - Guide : section « Certificat signé par l'autorité de l'AD » (demande générée sur le serveur, modèle **Serveur Web** et piège du modèle « Utilisateur », vérification sous Windows, conversion d'un `.p7b`). Installé sur le serveur de test : certificat de `autorite-ad-CA` pour `vaeom.entreprise.fr`, `vaeom` et l'IP.
 
 ## v0.14.3f — 2026-11-23
