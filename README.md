@@ -20,7 +20,22 @@ sudo ufw allow 443/udp
 sudo ufw enable
 sudo ufw status verbose
 
-# 3. Installation en une commande (voir ci-dessous) : Docker est installé par le script
+# 3. Docker (facultatif : le script l'installe s'il est absent)
+# Dépôt officiel Docker (clé de signature + source apt)
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt update
+# Docker Engine, Compose et Buildx
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+# Vérifications
+sudo docker version
+sudo docker compose version
+sudo docker run --rm hello-world
+
+# 4. Installation en une commande (voir ci-dessous)
 ```
 Hors de la machine (pare-feu réseau, box, hyperviseur) : autoriser vers le serveur **443/tcp** et **80/tcp** (et 443/udp, facultatif), **22/tcp** depuis les postes d'administration seulement ; en sortie, le serveur doit joindre Internet en 443 (et 80 pour les dépôts Ubuntu), DNS et NTP. Liste détaillée des destinations : [`docs/INSTALLATION.md`](docs/INSTALLATION.md#2-flux-réseau-à-ouvrir).
 

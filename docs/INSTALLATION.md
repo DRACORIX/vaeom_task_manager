@@ -99,6 +99,24 @@ Le script ouvre aussi lui-même 80/tcp, 443/tcp et 443/udp si `ufw` est actif. P
 
 À noter : Docker publie ses ports en passant **avant** les règles `ufw`. Le filtrage des ports 80 et 443 se fait donc surtout au pare-feu réseau, en amont du serveur.
 
+Docker (facultatif : le script l'installe lui-même s'il est absent ; à faire à la main pour vérifier chaque étape) :
+```bash
+# Dépôt officiel Docker (clé de signature + source apt)
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt update
+# Docker Engine, Compose et Buildx
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+# Vérifications
+sudo docker version
+sudo docker compose version
+sudo docker run --rm hello-world
+```
+`hello-world` doit afficher « Hello from Docker! ». Si la version d'Ubuntu est trop récente pour le dépôt Docker (`apt update` en erreur 404 sur `download.docker.com`), remplacer le nom de version par `noble` dans `/etc/apt/sources.list.d/docker.list`.
+
 Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant l'installation : elle figure dans l'adresse de l'application.
 
 ## 5. Installer : une commande

@@ -4,6 +4,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 
 ## v0.14.1f — 2026-11-23
 - Fiche au survol : la flamme « importante » prend la couleur du texte de l'en-tête (elle disparaissait sur une étiquette rouge) ; actions rapides réparties à égale distance.
+- README et guide d'installation : commandes d'installation manuelle de Docker (dépôt officiel), avec vérification.
 - README et guide d'installation : préparation d'une Ubuntu vierge pas à pas (mise à jour, heure, redémarrage, ouverture des ports avec `ufw`, pare-feu réseau).
 
 ## v0.14.0f — 2026-11-23
