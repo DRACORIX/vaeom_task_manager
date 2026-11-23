@@ -8,6 +8,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Certificat : un e-mail Let's Encrypt est refusé pour une adresse IP ou un nom interne (le certificat ne pourrait jamais être délivré) ; `internal` proposé par défaut.
 - Mode sources : le jeton GitHub est demandé par le script s'il n'est pas fourni.
 - Revue de sécurité : attente du verrou d'apt (10 min), aucun service redémarré pendant la mise à jour, configurations conservées (dpkg et ucf) ; ports SSH lus aussi dans `ListenAddress`, `ssh.socket` et la session en cours (reconnexion garantie sur port non standard) ; aucune détection ne peut arrêter le script ; `ufw` indisponible signalé sans échec ; règle Let's Encrypt insensible à la casse et au point final, suffixes internes complétés ; questions sautées proprement sans terminal ; `tmux` conseillé.
+- Flux : l'heure sur Ubuntu 25.10+ (chrony avec NTS) demande aussi 4460/TCP vers `*.ntp.ubuntu.com` ; dépannage « serveur NTP interne » (constaté sur le serveur de test : heure non synchronisée).
 - README et guide d'installation réécrits autour du script unique ; étapes manuelles en annexe ; dépannage « passer en certificat interne ».
 
 ## v0.14.1f — 2026-11-23

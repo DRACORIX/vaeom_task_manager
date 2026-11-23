@@ -55,7 +55,8 @@ Flux réseau
     443/udp   HTTP/3 (facultatif, plus rapide)
     22/tcp    SSH : administration (restreindre aux postes d'admin)
   SORTANTS (ce serveur -> Internet), 443/tcp sauf mention
-    DNS 53/udp+tcp, NTP 123/udp (heure exacte : indispensable aux certificats)
+    DNS 53/udp+tcp ; heure exacte (indispensable aux certificats) : NTP 123/udp,
+      + NTS 4460/tcp vers *.ntp.ubuntu.com (Ubuntu 25.10 et suivantes), ou un serveur NTP interne
     80+443/tcp : *.archive.ubuntu.com, security.ubuntu.com (ports.ubuntu.com sur ARM)
     download.docker.com : installation de Docker
     registry-1.docker.io, auth.docker.io, production.cloudflare.docker.com,
@@ -84,7 +85,8 @@ prepare_system() {
   "${APT[@]}" install -y ca-certificates curl ufw >/dev/null
   if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" != yes ]]; then
     timedatectl set-ntp true 2>/dev/null || true
-    echo "Attention : horloge pas encore synchronisée (NTP 123/udp sortant). Vérifier : timedatectl"
+    echo "Attention : horloge pas encore synchronisée. Ubuntu 25.10+ (chrony, NTS) : ouvrir 123/udp et 4460/tcp vers *.ntp.ubuntu.com,"
+    echo "  ou utiliser un serveur NTP interne (voir docs/INSTALLATION.md, « Heure »). Vérifier : chronyc sources"
   fi
 }
 

@@ -47,7 +47,8 @@ En 443/TCP, sauf mention contraire (dépôts Ubuntu : 80 et 443).
 
 | Destination | Rôle | Quand |
 |---|---|---|
-| DNS (53 UDP/TCP), NTP (123 UDP) | Résolution des noms ; heure exacte, indispensable aux certificats | Toujours |
+| DNS (53 UDP/TCP) | Résolution des noms | Toujours |
+| `*.ntp.ubuntu.com`, `ntp-bootstrap.ubuntu.com` : 123/UDP **et 4460/TCP** (NTS) | Heure exacte, indispensable aux certificats. Ubuntu 25.10 et suivantes utilisent chrony avec NTS (heure authentifiée), qui a besoin du port 4460/TCP en plus. À défaut : serveur NTP interne (section 10) | Toujours |
 | `download.docker.com`, `*.archive.ubuntu.com`, `security.ubuntu.com` (80/443) ; `ports.ubuntu.com` sur ARM | Installation de Docker et des mises à jour système | Installation |
 | `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`, `*.r2.cloudflarestorage.com` | Image Caddy (HTTPS) ; images de base en mode sources | Installation, mises à jour |
 | `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com` | Script d'installation et sources | Installation |
@@ -169,6 +170,7 @@ Pensez ensuite à révoquer le jeton GitHub.
 | `l'application ne démarre pas` | Voir le journal | `cd /opt/vaeom && sudo docker compose logs app` |
 | Page inaccessible depuis un poste | Pare-feu (serveur ou réseau) | Ouvrir 443/tcp et 80/tcp (section 2), `sudo ufw status` |
 | « Origine refusée » à la connexion | Adresse saisie différente de celle de l'installation | Utiliser exactement l'adresse indiquée à la fin du script ; pour la changer, modifier `VAEOM_DOMAIN` dans `/opt/vaeom/.env` puis `sudo docker compose up -d` |
+| `timedatectl` : « NTPSynchronized=no » ; `chronyc sources` : « Reach 0 » | 123/UDP ou 4460/TCP (NTS) bloqués vers Internet | Ouvrir ces flux, ou utiliser le serveur NTP interne (contrôleur de domaine) : `echo "server <ip-ntp-interne> iburst" \| sudo tee /etc/chrony/sources.d/interne.sources && sudo chronyc reload sources`, puis `chronyc sources` (une ligne « ^* ») |
 | Let's Encrypt échoue, page HTTPS inaccessible | E-mail Let's Encrypt donné pour une IP ou un nom interne, ou port 80 fermé depuis Internet | Passer en certificat interne : `cd /opt/vaeom && sudo sed -i 's/^VAEOM_TLS=.*/VAEOM_TLS=internal/' .env && sudo docker compose up -d` |
 
 Pour aller plus loin (sauvegardes, mots de passe perdus, journal d'audit) : [Guide d'administration système](tutoriels/administration-systeme.md).
