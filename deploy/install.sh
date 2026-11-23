@@ -14,6 +14,8 @@
 #    sans GH_TOKEN, le script le demande lui-même, sans l'afficher)
 # Version publiée (images signées sur ghcr.io) : même chose depuis la branche production, sans VAEOM_REF.
 # Sans questions : VAEOM_DOMAIN=… VAEOM_TLS=… devant bash et « --yes » après.
+# Certificat fourni (ex. wildcard d'entreprise) : VAEOM_TLS=fichiers VAEOM_CERT=… VAEOM_KEY=… [VAEOM_CA=…]
+#   (certificat, clé privée non chiffrée, chaîne intermédiaire ; PEM) : vérifiés puis copiés dans /opt/vaeom/certs (600).
 # Étapes facultatives : VAEOM_UPGRADE=false (pas d'apt full-upgrade), VAEOM_FIREWALL=false (ufw non touché).
 #
 # Relancer la même commande met à jour (secrets et données conservés).
@@ -145,14 +147,44 @@ ensure_memory() {
   fi
 }
 
+CERT_FILES="/certs/fullchain.pem /certs/key.pem"
+# Certificat fourni : la clé doit correspondre au certificat, et le nom demandé doit être couvert.
+install_certs() {
+  local cert="${VAEOM_CERT:-}" key="${VAEOM_KEY:-}" ca="${VAEOM_CA:-}" d="$DIR/certs"
+  if [[ -z "$cert" && -s "$d/fullchain.pem" && -s "$d/key.pem" ]]; then cert="$d/fullchain.pem"; key="$d/key.pem"; fi
+  ask cert "Fichier du certificat (PEM) :" ""
+  ask key "Fichier de la clé privée (PEM, non chiffrée) :" ""
+  [[ "$cert" == "$d/fullchain.pem" ]] || ask ca "Fichier de la chaîne intermédiaire (PEM, vide si déjà incluse) :" ""
+  [[ -f "$cert" && -f "$key" ]] || die "certificat ou clé introuvable"
+  [[ -z "$ca" || -f "$ca" ]] || die "chaîne intermédiaire introuvable : $ca"
+  [[ "$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" == "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]] \
+    || die "la clé privée ne correspond pas au certificat (ou clé chiffrée)"
+  openssl x509 -in "$cert" -noout -checkhost "$VAEOM_DOMAIN" 2>/dev/null | grep -q "does match" \
+    || die "le certificat ne couvre pas $VAEOM_DOMAIN"
+  openssl x509 -in "$cert" -noout -checkend 0 >/dev/null || die "certificat expiré"
+  install -d -m 700 "$d"
+  if [[ "$cert" != "$d/fullchain.pem" ]]; then
+    { cat "$cert"; [[ -n "$ca" ]] && { echo; cat "$ca"; }; } | sed '/^$/d' >"$d/fullchain.pem.new"
+    install -m 600 "$key" "$d/key.pem.new"
+    chmod 600 "$d/fullchain.pem.new"
+    mv "$d/fullchain.pem.new" "$d/fullchain.pem"; mv "$d/key.pem.new" "$d/key.pem"
+  fi
+  echo "Certificat installé : $(openssl x509 -in "$d/fullchain.pem" -noout -subject | sed 's/^subject=//'), valable jusqu'au $(openssl x509 -in "$d/fullchain.pem" -noout -enddate | cut -d= -f2)."
+}
+
 write_env() {
   local guess; guess=$(hostname -I 2>/dev/null | awk '{print $1}')
   ask VAEOM_DOMAIN "Nom de domaine ou adresse IP du serveur [${guess}] :" "$guess"
   check VAEOM_DOMAIN '^[A-Za-z0-9.-]+$' "nom de domaine ou adresse IP"
-  ask VAEOM_TLS "Certificat : 'internal' (adresse IP ou réseau local, conseillé) ou e-mail Let's Encrypt (domaine public seulement) [internal] :" "internal"
-  check VAEOM_TLS '^(internal|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$' "'internal' ou une adresse e-mail"
+  ask VAEOM_TLS "Certificat : 'internal' (adresse IP ou réseau local), 'fichiers' (certificat fourni, ex. wildcard) ou e-mail Let's Encrypt (domaine public) [internal] :" "internal"
+  check VAEOM_TLS '^(internal|fichiers|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$' "'internal', 'fichiers' ou une adresse e-mail"
+  if [[ "$VAEOM_TLS" == fichiers ]]; then
+    [[ "$VAEOM_DOMAIN" =~ ^[0-9.]+$ ]] && die "un certificat fourni s'utilise avec un nom (ex. vaeom.entreprise.fr), pas une adresse IP"
+    install_certs
+    VAEOM_TLS="$CERT_FILES"
+  fi
   VAEOM_DOMAIN="${VAEOM_DOMAIN,,}"; VAEOM_DOMAIN="${VAEOM_DOMAIN%.}"
-  if [[ "$VAEOM_TLS" != internal ]] && [[ "$VAEOM_DOMAIN" =~ ^[0-9.]+$ || "$VAEOM_DOMAIN" != *.* || "$VAEOM_DOMAIN" =~ \.(local|localdomain|localhost|lan|internal|intra|intranet|corp|home|home\.arpa|test|invalid|example)$ ]]; then
+  if [[ "$VAEOM_TLS" != internal && "$VAEOM_TLS" != "$CERT_FILES" ]] && [[ "$VAEOM_DOMAIN" =~ ^[0-9.]+$ || "$VAEOM_DOMAIN" != *.* || "$VAEOM_DOMAIN" =~ \.(local|localdomain|localhost|lan|internal|intra|intranet|corp|home|home\.arpa|test|invalid|example)$ ]]; then
     die "Let's Encrypt exige un nom de domaine public joignable depuis Internet ; pour une adresse IP ou un nom interne, répondre 'internal'"
   fi
   if [[ -z "$VAEOM_REF" ]]; then
@@ -165,7 +197,7 @@ write_env() {
   fi
   {
     echo "VAEOM_DOMAIN=${VAEOM_DOMAIN}"
-    echo "VAEOM_TLS=${VAEOM_TLS}"
+    echo "VAEOM_TLS=\"${VAEOM_TLS}\""
     echo "UPDATER_TOKEN=$(secret)"
     echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)"
     if [[ -n "$VAEOM_REF" ]]; then
@@ -244,8 +276,11 @@ main() {
 
   if [[ -f .env ]]; then
     echo "Installation existante détectée : secrets et données conservés."
+    local new_cert="${VAEOM_CERT:-}" new_key="${VAEOM_KEY:-}" new_ca="${VAEOM_CA:-}"
     set -a; . ./.env; set +a
     VAEOM_REF="$CLI_REF"
+    # Certificat renouvelé : relancer avec VAEOM_CERT, VAEOM_KEY (et VAEOM_CA).
+    if [[ "$VAEOM_TLS" == "$CERT_FILES" && -n "$new_cert" ]]; then VAEOM_CERT="$new_cert" VAEOM_KEY="$new_key" VAEOM_CA="$new_ca" install_certs; fi
     # Le mode (publié ou sources) est fixé à la première installation.
     if [[ "${VAEOM_IMAGE:-}" == localhost/* ]]; then
       [[ -n "$VAEOM_REF" ]] || VAEOM_REF=developpement
@@ -273,6 +308,7 @@ main() {
   cat <<EOF
 
 Vaeom Task Manager est lancé : https://${VAEOM_DOMAIN}
+$([[ "$VAEOM_TLS" == "$CERT_FILES" ]] && echo "Certificat fourni : $(openssl x509 -in "$DIR/certs/fullchain.pem" -noout -enddate | cut -d= -f2) ; le renouveler avant cette date (voir le guide).")
 $([[ "$VAEOM_TLS" == internal ]] && echo "(certificat interne : le navigateur avertira tant que l'autorité Caddy n'est pas installée sur les postes, voir le guide)")
 
 $(docker compose exec -T app /nodejs/bin/node /app/server.mjs premier-acces)

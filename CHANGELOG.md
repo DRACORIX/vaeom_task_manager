@@ -2,6 +2,12 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.14.3f — 2026-11-23
+**Certificat fourni (wildcard d'entreprise)**
+- Installation : réponse `fichiers` (ou `VAEOM_TLS=fichiers VAEOM_CERT=… VAEOM_KEY=… VAEOM_CA=…`). Le script vérifie que la clé correspond au certificat, que le nom est couvert et que le certificat n'est pas expiré, puis copie certificat et chaîne (`fullchain.pem`) et clé (`key.pem`) dans `/opt/vaeom/certs` (600, root). La date d'expiration est affichée en fin d'installation, et une relance avec de nouveaux fichiers renouvelle le certificat.
+- `docker-compose.yml` : `./certs` monté en lecture seule dans Caddy.
+- Guide : section « Certificat fourni » (prérequis DNS, passage depuis `internal`, vérification, renouvellement, protection de la clé). Installé sur le serveur de test : `*.entreprise.fr` (Gandi), chaîne valide.
+
 ## v0.14.2f — 2026-11-23
 **Un seul script qui fait tout** (testé sur Ubuntu 26.04 vierge)
 - `install.sh` prépare aussi le système : `apt full-upgrade`, outils de base, synchronisation de l'heure ; pare-feu `ufw` (port SSH lu dans la configuration de `sshd` et autorisé avant l'activation, puis 80/tcp, 443/tcp, 443/udp) ; Docker ; puis l'application. Étapes numérotées, invitation à redémarrer si le noyau a changé. Désactivables : `VAEOM_UPGRADE=false`, `VAEOM_FIREWALL=false`.

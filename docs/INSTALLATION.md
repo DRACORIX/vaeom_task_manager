@@ -103,7 +103,7 @@ unset GH_TOKEN; rm -f install.sh
 | Question | Réponse |
 |---|---|
 | Nom de domaine ou adresse IP du serveur | Entrée pour garder l'IP proposée, ou `vaeom.entreprise.fr` |
-| Certificat | `internal` (Entrée) pour une adresse IP ou un nom interne ; une adresse e-mail Let's Encrypt **seulement** pour un nom de domaine public joignable depuis Internet (le script refuse un e-mail avec une IP) |
+| Certificat | `fichiers` pour un certificat fourni (ex. wildcard d'entreprise, section 6 bis) ; `internal` (Entrée) pour une adresse IP ou un nom interne ; une adresse e-mail Let's Encrypt **seulement** pour un nom de domaine public joignable depuis Internet (le script refuse un e-mail avec une IP) |
 
 Il effectue ensuite, en affichant chaque étape :
 1. **Système** : `apt update` et `apt full-upgrade` (attend jusqu'à 10 min qu'une mise à jour automatique libère apt ; configurations locales conservées ; aucun service redémarré ; désactivable : `VAEOM_UPGRADE=false`), installation de `curl`, `ca-certificates` et `ufw`, activation de la synchronisation de l'heure.
@@ -136,6 +136,45 @@ Identifiants perdus avant la première connexion :
 ```bash
 cd /opt/vaeom && sudo docker compose exec app /nodejs/bin/node /app/server.mjs reset-admin
 ```
+
+## 6 bis. Certificat fourni (wildcard d'entreprise)
+
+Un certificat acheté (par exemple `*.entreprise.fr` chez Gandi) évite tout avertissement dans les navigateurs, sans rien installer sur les postes.
+
+**Prérequis**
+- Un **nom** couvert par le certificat (par exemple `vaeom.entreprise.fr`), et non l'adresse IP.
+- Un **enregistrement DNS interne** de ce nom vers l'IP du serveur. Attention à un éventuel enregistrement « wildcard » DNS qui enverrait tous les noms ailleurs : il faut un enregistrement précis pour ce nom.
+- Trois fichiers PEM : le certificat, la **clé privée non chiffrée** et la chaîne intermédiaire de l'autorité (par exemple `GandiCert.pem`).
+
+**À l'installation**, sans questions :
+```bash
+sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement VAEOM_DOMAIN=vaeom.entreprise.fr VAEOM_TLS=fichiers \
+  VAEOM_CERT=/chemin/certificat.crt VAEOM_KEY=/chemin/cle.key VAEOM_CA=/chemin/chaine.pem bash install.sh
+```
+Sinon, répondre `fichiers` à la question du certificat : le script demande les trois chemins.
+
+Le script vérifie que la clé correspond au certificat, que le certificat couvre le nom et qu'il n'est pas expiré. Il copie ensuite les fichiers dans `/opt/vaeom/certs` (`fullchain.pem`, `key.pem`, droits 600, root). `.env` contient alors `VAEOM_TLS="/certs/fullchain.pem /certs/key.pem"`.
+
+**Sur une installation existante** (passage de `internal` à un certificat fourni) :
+```bash
+cd /opt/vaeom
+sudo cp -p .env .env.sauvegarde
+sudo install -d -m 700 certs
+cat certificat.crt chaine.pem | sudo tee certs/fullchain.pem >/dev/null
+sudo install -m 600 cle.key certs/key.pem
+sudo chmod 600 certs/fullchain.pem
+sudo sed -i 's|^VAEOM_DOMAIN=.*|VAEOM_DOMAIN=vaeom.entreprise.fr|' .env
+sudo sed -i 's|^VAEOM_TLS=.*|VAEOM_TLS="/certs/fullchain.pem /certs/key.pem"|' .env
+sudo docker compose up -d
+```
+Vérification, sans attendre le DNS :
+```bash
+curl -sS --resolve vaeom.entreprise.fr:443:<ip> https://vaeom.entreprise.fr/healthz
+```
+
+**Renouvellement** (avant la date affichée à la fin de l'installation) : relancer l'installation avec `VAEOM_CERT`, `VAEOM_KEY` et `VAEOM_CA` qui pointent vers les nouveaux fichiers. On peut aussi remplacer `certs/fullchain.pem` et `certs/key.pem`, puis lancer `sudo docker compose restart caddy`.
+
+**Sécurité de la clé privée** : après l'installation, supprimez les copies de travail (dossier personnel, clé USB, partage), ou réduisez au moins leurs droits (`chmod -R go-rwx <dossier>`). Seule `/opt/vaeom/certs/key.pem` (600, root) est nécessaire.
 
 ## 7. Vérifier
 

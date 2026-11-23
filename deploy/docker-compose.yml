@@ -60,6 +60,8 @@ services:
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificat fourni (VAEOM_TLS="/certs/fullchain.pem /certs/key.pem") : voir docs/INSTALLATION.md
+      - ./certs:/certs:ro
       - caddy-data:/data
       - caddy-config:/config
     networks: [vaeom]
