@@ -1,7 +1,7 @@
 <!-- titre: Les tâches | public: tous | ordre: 5 -->
 # Les tâches
 
-La page **Tâches** présente toutes vos tâches en quatre colonnes : **À faire**, **En cours**, **Fait** et **Annulée**.
+**Personnel → Mes tâches** présente vos tâches **personnelles** en quatre colonnes : **À faire**, **En cours**, **Fait** et **Annulée**. Les tâches d'une équipe sont dans son espace (menu **Équipe**, onglet Tâches), avec les mêmes colonnes.
 
 ## Ajouter rapidement
 Taper le titre dans « Nouvelle tâche », puis **Ajouter** (ou Entrée). La tâche n'a pas de date : elle est « à planifier ». Donnez-lui une date depuis l'agenda.

@@ -12,13 +12,14 @@ import { memberOf } from "./teams.js";
 import { toInstant, toLocal, todayIn } from "./time.js";
 import { displayName } from "./users.js";
 import { LABEL_COLS, toLabel } from "./labels.js";
+import { peopleByIds } from "./avatars.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
   estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; created_at: string; updated_at: string;
   username: string; first_name: string; last_name: string; perms: number | null;
-  assignee_id: number | null; assigned_by: number | null; assign_state: Assignment["state"] | null; assigned_at: string | null;
+  assignee_id: number | null; assigned_by: number | null; assign_state: Assignment["state"] | null; assigned_at: string | null; assign_state_at: string | null;
   prop_date: string | null; prop_start: string | null; prop_end: string | null; prop_by: number | null;
   a_username: string | null; a_first: string | null; a_last: string | null;
   g_username: string | null; g_first: string | null; g_last: string | null;
@@ -60,7 +61,7 @@ function assignmentOf(r: Row, uid: number): Assignment | null {
   if (uid === r.assignee_id && r.assignee_id !== other) actions.push("refuser");
   return {
     assigneeId: r.assignee_id, assigneeName: nameOf(r.a_username, r.a_first, r.a_last),
-    byId: r.assigned_by, byName: nameOf(r.g_username, r.g_first, r.g_last), assignedAt: r.assigned_at, state: r.assign_state,
+    byId: r.assigned_by, byName: nameOf(r.g_username, r.g_first, r.g_last), assignedAt: r.assigned_at, stateAt: r.assign_state_at, state: r.assign_state,
     proposal: pending ? { date: r.prop_date!, startTime: r.prop_start, endTime: r.prop_end, byId: r.prop_by, byName: r.prop_by === r.assignee_id ? nameOf(r.a_username, r.a_first, r.a_last) : nameOf(r.g_username, r.g_first, r.g_last) } : null,
     myTurn, actions,
   };
@@ -129,10 +130,20 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!m) throw new HttpError(404, "Équipe introuvable");
     if (!hasPerm(m.perms, perm)) throw new HttpError(403, "Droit insuffisant sur ce calendrier");
   };
-  const ownLabels = (userId: number, ids: number[]) => {
+  /**
+   * Étiquettes du calendrier de la tâche : celles de l'équipe pour une tâche d'équipe, celles du propriétaire pour une tâche
+   * personnelle. Une étiquette d'un autre calendrier (ou inexistante) est refusée, avec un message qui dit pourquoi.
+   */
+  const checkLabels = (teamId: number | null, ownerId: number, ids: number[], uid: number) => {
     if (!ids.length) return;
-    const n = (db.prepare(`SELECT count(*) n FROM labels WHERE owner_id=? AND id IN (${ids.map(() => "?").join(",")})`).get(userId, ...ids) as { n: number }).n;
-    if (n !== new Set(ids).size) throw new HttpError(400, "Étiquette inconnue");
+    // Auteur d'une tâche d'équipe sorti de l'équipe (ou sans « voir ») : il n'utilise pas les étiquettes de l'équipe.
+    const m = teamId ? memberOf(db, teamId, uid) : null;
+    if (teamId && (!m || !hasPerm(m.perms, "voir"))) throw new HttpError(403, "Étiquettes de l'équipe réservées à ses membres");
+    const marks = ids.map(() => "?").join(",");
+    const n = (teamId
+      ? db.prepare(`SELECT count(*) n FROM labels WHERE team_id=? AND id IN (${marks})`).get(teamId, ...ids)
+      : db.prepare(`SELECT count(*) n FROM labels WHERE owner_id=? AND team_id IS NULL AND id IN (${marks})`).get(ownerId, ...ids)) as { n: number };
+    if (n.n !== new Set(ids).size) throw new HttpError(400, teamId ? "Étiquette inconnue : une tâche d'équipe ne porte que les étiquettes de son équipe" : "Étiquette inconnue : une tâche personnelle ne porte que les étiquettes de son propriétaire");
   };
 
   /** Attribuable : tâche d'équipe, personne active et membre de l'équipe avec « voir ». */
@@ -154,10 +165,15 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     }
   };
 
-  /** Remplace mes étiquettes sur la tâche (celles des autres restent) et mes rappels. */
-  const setLabels = (taskId: number, userId: number, ids: number[]) => {
-    db.prepare("DELETE FROM task_labels WHERE task_id=? AND label_id IN (SELECT id FROM labels WHERE owner_id=?)").run(taskId, userId);
+  /** Remplace les étiquettes de la tâche (toutes du même calendrier, vérifiées avant). */
+  const setLabels = (taskId: number, ids: number[]) => {
+    db.prepare("DELETE FROM task_labels WHERE task_id=?").run(taskId);
     for (const id of new Set(ids)) db.prepare("INSERT INTO task_labels(task_id,label_id) VALUES(?,?)").run(taskId, id);
+  };
+  /** Tâche passée dans un autre calendrier : les étiquettes de l'ancien calendrier tombent. */
+  const dropForeignLabels = (taskId: number, teamId: number | null, ownerId: number) => {
+    if (teamId) db.prepare("DELETE FROM task_labels WHERE task_id=? AND label_id NOT IN (SELECT id FROM labels WHERE team_id=?)").run(taskId, teamId);
+    else db.prepare("DELETE FROM task_labels WHERE task_id=? AND label_id NOT IN (SELECT id FROM labels WHERE owner_id=? AND team_id IS NULL)").run(taskId, ownerId);
   };
   const setReminders = (taskId: number, userId: number, list: ReminderData[], c: ReturnType<typeof columns>, tz: string) => {
     // Un rappel inchangé garde son état « vu » : réenregistrer la tâche ne refait pas sonner les rappels déjà traités.
@@ -198,6 +214,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         id: number; task_id: number; anchor: Reminder["anchor"]; offset_minutes: number; at_local: string | null; repeat_every: Reminder["repeat"]; repeat_until: string | null;
         urgency: Reminder["urgency"]; fire_at: string | null; dismissed_at: string | null;
       }[];
+    // Pastilles : auteur, personne attribuée et qui l'a attribuée, hors moi (une seule requête pour toutes les tâches).
+    const involved = (r: Row) => [...new Set([r.owner_id, r.assignee_id, r.assignee_id ? (r.assigned_by ?? r.owner_id) : null])].filter((x): x is number => !!x && x !== uid);
+    const people = peopleByIds(db, rows.flatMap(involved));
     return rows.map((r) => {
       const p = permsOf(r, uid);
       const start = r.start_at ? toLocal(r.start_at, tz) : null;
@@ -207,14 +226,17 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         date: start?.date ?? r.due_date, startTime: start?.time ?? null, endTime: r.end_at ? toLocal(r.end_at, tz).time : null,
         deadlineDate: dl?.date ?? r.deadline_date, deadlineTime: dl?.time ?? null, estimateMinutes: r.estimate_minutes,
         teamId: r.team_id, ownerId: r.owner_id, ownerName: displayName(r),
-        labels: labels.filter((l) => l.task_id === r.id).map(toLabel),
+        // Étiquettes d'une tâche d'équipe : montrées aux seuls membres actuels ayant « voir » (pas à un ancien membre auteur).
+        labels: r.team_id && !((r.perms ?? 0) & 1) ? [] : labels.filter((l) => l.task_id === r.id).map(toLabel),
         reminders: rems.filter((x) => x.task_id === r.id).map((x) => ({
           id: x.id, anchor: x.anchor, offsetMinutes: x.offset_minutes, at: x.at_local, repeat: x.repeat_every, until: x.repeat_until,
           urgency: x.urgency, fireAt: x.fire_at, dismissed: !!x.dismissed_at,
         })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
+        canLabel: r.team_id ? hasPerm(p, "modifier") : r.owner_id === uid,
         cancelled: !!r.cancelled_at, doneAt: r.done_at, createdAt: r.created_at, updatedAt: r.updated_at,
         assignment: assignmentOf(r, uid),
+        people: involved(r).flatMap((id) => people.get(id) ?? []),
         mine: r.assignee_id ? r.assignee_id === uid : r.owner_id === uid,
       };
     });
@@ -253,7 +275,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const uid = req.user!.id;
     if (b.teamId) requireTeamPerm(b.teamId, uid, "ajouter");
     if (b.assigneeId) assignable(b.teamId, b.assigneeId);
-    ownLabels(uid, b.labelIds);
+    checkLabels(b.teamId, uid, b.labelIds, uid);
     const tz = timezone(db);
     const c = columns(b, tz);
     const reminders = normalize(b.reminders, tz);
@@ -266,7 +288,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, b.status === "fait" ? ts : null, b.cancelled ? ts : null, ts, ts).lastInsertRowid,
       );
-      setLabels(id, uid, b.labelIds);
+      setLabels(id, b.labelIds);
       setReminders(id, uid, reminders, c, tz);
       if (b.assigneeId) setAssignee(id, b.assigneeId, uid);
       return id;
@@ -313,7 +335,15 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (problem) throw new HttpError(400, problem);
     // Replanification réelle (une valeur change), pas seulement un formulaire renvoyé tel quel.
     const moved = (["date", "startTime", "endTime"] as const).some((k) => next[k] !== cur[k]);
-    if (p.labelIds) ownLabels(uid, p.labelIds);
+    // Étiquettes : celles du calendrier (après un éventuel changement). Calendrier personnel d'un autre : celles de son
+    // propriétaire, qu'on ne change pas (renvoyer les mêmes est accepté).
+    let labelIds = p.labelIds;
+    if (labelIds && !nextTeam && r.owner_id !== uid) {
+      const same = new Set(labelIds).size === cur.labels.length && cur.labels.every((l) => labelIds!.includes(l.id));
+      if (!same) throw new HttpError(403, "Les étiquettes d'un calendrier personnel sont celles de son propriétaire");
+      labelIds = undefined;
+    }
+    if (labelIds) checkLabels(nextTeam, r.owner_id, labelIds, uid);
     const c = columns(next, tz);
     const reminders = p.reminders ? normalize(p.reminders, tz) : null;
     if (reminders) checkReminders(c, reminders);
@@ -331,7 +361,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
         ts, id,
       );
-      if (p.labelIds) setLabels(id, uid, p.labelIds);
+      if (labelIds) setLabels(id, labelIds);
+      if (nextTeam !== r.team_id) dropForeignLabels(id, nextTeam, r.owner_id);
       if (assigneeChanged) setAssignee(id, p.assigneeId ?? null, uid);
       // Changement de calendrier : l'attribution ne suit que si la personne est membre du nouveau calendrier.
       else if (nextTeam !== r.team_id && r.assignee_id && (!nextTeam || !memberOf(db, nextTeam, r.assignee_id))) setAssignee(id, null, uid);

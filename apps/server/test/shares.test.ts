@@ -48,10 +48,15 @@ describe("partage de calendrier personnel", () => {
     expect((await call(app, julien, "PATCH", `/api/shares/${sh.json().id}`, { perms: 31 })).statusCode).toBe(404);
     expect((await call(app, moi, "PATCH", `/api/shares/${sh.json().id}`, { perms: 0 })).json().perms).toBe(1);
     expect((await call(app, julien, "PATCH", `/api/tasks/${perso.id}`, { date: "2026-12-06" })).statusCode).toBe(403);
-    // Ce que Julien pose sur la tâche partagée disparaît avec le partage.
+    // Les étiquettes d'une tâche personnelle sont celles de son propriétaire : Julien ne pose pas les siennes (même avec « Modifier »).
     const lab = (await call(app, julien, "POST", "/api/labels", { name: "Suivi", icon: "tag", fill: null, outline: "#2E6538", pattern: "aucun", patternColor: "#2E6538", text: "auto" })).json();
     await call(app, moi, "PATCH", `/api/shares/${sh.json().id}`, { perms: 31 });
-    expect((await call(app, julien, "PATCH", `/api/tasks/${perso.id}`, { labelIds: [lab.id], reminders: [{ anchor: "maintenant", urgency: "normal" }] })).statusCode).toBe(200);
+    const refused = await call(app, julien, "PATCH", `/api/tasks/${perso.id}`, { labelIds: [lab.id] });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toContain("propriétaire");
+    expect((await call(app, julien, "GET", `/api/tasks?owner=${mid}`)).json()[0].canLabel).toBe(false);
+    // Ses rappels, eux, restent possibles (et privés) ; renvoyer les étiquettes inchangées est accepté.
+    expect((await call(app, julien, "PATCH", `/api/tasks/${perso.id}`, { labelIds: [], reminders: [{ anchor: "maintenant", urgency: "normal" }] })).statusCode).toBe(200);
     // Retrait : plus rien.
     expect((await call(app, autre, "DELETE", `/api/shares/${sh.json().id}`)).statusCode).toBe(404);
     expect((await call(app, moi, "DELETE", `/api/shares/${sh.json().id}`)).statusCode).toBe(204);

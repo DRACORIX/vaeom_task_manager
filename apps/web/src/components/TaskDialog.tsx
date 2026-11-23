@@ -13,7 +13,8 @@ import { URGENCY } from "./Reminders";
 /** Proposition par défaut d'un rappel à date précise : demain (ou le jour de la tâche) à 9 h. Simple suggestion, modifiable. */
 const defaultAt = (date: string | null) => `${date ?? new Date(Date.now() + 864e5).toISOString().slice(0, 10)}T09:00`;
 
-export type Draft = { date: string | null; startTime?: string | null; endTime?: string | null; teamId?: number | null };
+/** `lockTeam` : calendrier imposé par la page (agenda personnel ou espace d'équipe), pas de choix du calendrier à la création. */
+export type Draft = { date: string | null; startTime?: string | null; endTime?: string | null; teamId?: number | null; lockTeam?: boolean };
 
 const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 480, 960];
 
@@ -30,7 +31,6 @@ function Group({ title, hint, children }: { title: string; hint?: string; childr
 export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task; draft?: Draft; teams: MyTeam[]; meId: number; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const qc = useQueryClient();
-  const labels = useQuery({ queryKey: ["labels"], queryFn: api.labels });
   const navigate = useNavigate();
   const [f, setF] = useState(() => ({
     title: task?.title ?? "",
@@ -48,6 +48,11 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     done: task?.status === "fait",
     assigneeId: task?.assignment?.assigneeId ?? null as number | null,
   }));
+  // Étiquettes du calendrier de la tâche : celles de l'équipe, ou les miennes (le serveur refuse tout mélange).
+  const labels = useQuery({ queryKey: ["labels", f.teamId ?? "moi"], queryFn: () => api.labels(f.teamId ?? undefined) });
+  // Étiquettes modifiables : tâche d'équipe avec « Modifier », ou tâche personnelle dont je suis le propriétaire (décidé par le serveur).
+  const canLabel = !task || task.canLabel;
+  const manageLabels = f.teamId ? `/equipes/${f.teamId}?onglet=etiquettes` : "/etiquettes";
   // Membres de l'équipe choisie : à qui attribuer la tâche (le serveur revérifie l'appartenance).
   const members = useQuery({ queryKey: ["team", f.teamId], queryFn: () => api.team(f.teamId!), enabled: !!f.teamId });
   // Saisie modifiée et non enregistrée : on demande avant de fermer, de changer de page ou de quitter l'onglet.
@@ -73,7 +78,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
 
   const save = useMutation({
     mutationFn: () => {
-      const content = { title: f.title, description: f.description, important: f.important, labelIds: f.labelIds };
+      const content = { title: f.title, description: f.description, important: f.important, ...(canLabel ? { labelIds: f.labelIds } : {}) };
       const when = { ...timing, estimateMinutes: f.estimate };
       if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeId: f.teamId ? f.assigneeId : null, reminders: f.reminders });
       const p: Record<string, unknown> = { reminders: f.reminders };
@@ -156,7 +161,13 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
           </div>
         </Group>
 
-        <Group title="Étiquettes">
+        <Group title="Étiquettes" hint={f.teamId ? "celles de l'équipe" : canLabel ? "les vôtres" : `celles de ${task?.ownerName ?? "son propriétaire"} (lecture seule)`}>
+          {!canLabel ? (
+            <div className="flex flex-wrap gap-2" title="Seul le propriétaire d'un calendrier personnel choisit ses étiquettes">
+              {task!.labels.map((l) => <LabelBadge key={l.id} label={l} size="md" />)}
+              {task!.labels.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
+            </div>
+          ) : (
           <div className="flex flex-wrap gap-2">
             {labels.data?.map((l) => {
               const on = f.labelIds.includes(l.id);
@@ -168,9 +179,10 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
               );
             })}
             {labels.isSuccess && labels.data.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
-            <Link to="/etiquettes" className="btn-ghost h-8 px-2 text-sm"
-              onClick={(e) => { e.preventDefault(); if (guard) setLeave(() => () => { onClose(); navigate("/etiquettes"); }); else { onClose(); navigate("/etiquettes"); } }}><Plus aria-hidden />Gérer</Link>
+            <Link to={manageLabels} className="btn-ghost h-8 px-2 text-sm"
+              onClick={(e) => { e.preventDefault(); if (guard) setLeave(() => () => { onClose(); navigate(manageLabels); }); else { onClose(); navigate(manageLabels); } }}><Plus aria-hidden />Gérer</Link>
           </div>
+          )}
         </Group>
 
         <Group title="Rappels" hint="visibles de vous seul">
@@ -235,10 +247,10 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
           <p className="text-sm text-ink-3">Sans heure, le rappel se cale sur 9 h le jour concerné. Il apparaît dans la cloche en haut du menu.</p>
         </Group>
 
-        {mine && addable.length > 0 && (
+        {mine && addable.length > 0 && !(draft?.lockTeam && !task) && (
           <div>
             <label className="label" htmlFor="cal">Calendrier</label>
-            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null, assigneeId: null })}>
+            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null, assigneeId: null, labelIds: [] })}>
               <option value="">Le mien (privé)</option>
               {addable.map((t) => <option key={t.id} value={t.id}>Équipe {t.name}</option>)}
             </select>

@@ -7,6 +7,7 @@ import { api } from "../api";
 import { assignedOn } from "./AssignBox";
 import { longDate } from "../lib/dates";
 import { ErrorText } from "./Form";
+import { Avatar } from "./Avatar";
 import { LabelBadge, labelStyle } from "./LabelBadge";
 import { useToast } from "./Toast";
 
@@ -114,30 +115,43 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
   const same = to.date === (t.date ?? "") && (!t.startTime || to.time === t.startTime);
   const done = t.status === "fait";
   const head = labelStyle(t.labels[0] ?? { fill: null, outline: null, pattern: "aucun", patternColor: "#000000", text: "auto" });
+  const a = t.assignment;
+  const who = (id: number | null | undefined) => {
+    const p = t.people.find((x) => x.id === id);
+    return p ? <Avatar p={p} size={16} /> : <UserRound aria-hidden />;
+  };
+  const state = a ? (a.state === "acceptee" ? "acceptée" : a.state === "en_attente" ? "en attente" : a.proposal ? "autre date proposée" : "à accepter") : "";
   return (
     <div>
-      <div className={`rounded-t-xl px-4 pt-3 pb-2.5 ${t.labels[0] ? "" : "bg-surface-2/50"}`} style={t.labels[0] ? head : undefined}>
-        <p className="flex items-center gap-1.5 text-xs opacity-85">
-          <CalendarDays aria-hidden className="size-3.5" strokeWidth={1.75} />
-          {t.date ? longDate(t.date) : "À planifier"}
-          {t.startTime && <span className="tabular-nums"> · {t.startTime}–{t.endTime}</span>}
-        </p>
-        <p className={`mt-1 font-display text-lg leading-snug ${done || t.cancelled ? "line-through opacity-70" : ""}`}>
+      {/* En-tête : date et heure (plus claires), Ouvrir en haut à droite, titre en gras. */}
+      <div className={`rounded-t-xl px-4 pt-2.5 pb-2.5 ${t.labels[0] ? "" : "bg-surface-2/50"}`} style={t.labels[0] ? head : undefined}>
+        <div className="flex items-center gap-2">
+          <p className="flex min-w-0 items-center gap-1.5 text-xs opacity-70">
+            <CalendarDays aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{t.date ? longDate(t.date) : "À planifier"}{t.startTime && <span className="tabular-nums"> · {t.startTime}–{t.endTime}</span>}</span>
+          </p>
+          <button className="btn-ghost ml-auto h-7 shrink-0 px-2 text-xs" onClick={onOpen} title="Ouvrir la tâche"><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
+        </div>
+        <p className={`mt-0.5 text-base leading-snug font-semibold ${done || t.cancelled ? "line-through opacity-70" : ""}`}>
           {t.important && <Flame aria-label="Importante" className="mr-1 inline size-4 text-danger" strokeWidth={1.5} />}{t.title}
         </p>
       </div>
-      <div className="space-y-2 px-4 py-3 text-sm">
-        {t.cancelled && <p className="flex items-center gap-1.5 text-ink-2"><Ban aria-hidden className="size-4" strokeWidth={1.5} />Tâche annulée</p>}
-        {t.description && <p className="line-clamp-4 whitespace-pre-line text-ink-2">{t.description}</p>}
-        <ul className="space-y-1 text-ink-2 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
-          {t.deadlineDate && <li className="flex items-center gap-1.5"><Flag aria-hidden />Échéance : {longDate(t.deadlineDate)}{t.deadlineTime && ` à ${t.deadlineTime}`}</li>}
-          {t.estimateMinutes && <li className="flex items-center gap-1.5"><Hourglass aria-hidden />Durée estimée : {formatDuration(t.estimateMinutes)}</li>}
-          {t.reminders.length > 0 && <li className="flex items-center gap-1.5"><Bell aria-hidden />{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""}</li>}
-          {team && <li className="flex items-center gap-1.5"><Users aria-hidden />Équipe {team}</li>}
-          <li className="flex items-center gap-1.5"><UserRound aria-hidden />{t.ownerId === meId ? "Créée par vous" : `Créée par ${t.ownerName}`}</li>
-          {t.assignment && <li className="flex items-center gap-1.5"><UserRound aria-hidden /><span>{t.assignment.assigneeId === meId ? "Attribuée à vous" : `Attribuée à ${t.assignment.assigneeName}`}{t.assignment.byId !== t.assignment.assigneeId && ` par ${t.assignment.byId === meId ? "vous" : t.assignment.byName}`}{assignedOn(t.assignment.assignedAt)} · {t.assignment.state === "acceptee" ? "acceptée" : t.assignment.state === "en_attente" ? "en attente" : t.assignment.proposal ? "autre date proposée" : "à accepter"}</span></li>}
-        </ul>
+      <div className="space-y-2.5 px-4 py-3 text-sm">
+        {/* 1. Étiquettes, 2. équipe, 3. description encadrée, 4. informations une par ligne, plus claires. */}
         {t.labels.length > 0 && <div className="flex flex-wrap gap-1">{t.labels.map((l) => <LabelBadge key={l.id} label={l} />)}</div>}
+        {team && <p className="flex items-center gap-1.5 text-ink"><Users aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />Équipe {team}</p>}
+        {t.cancelled && <p className="flex items-center gap-1.5 text-ink-2"><Ban aria-hidden className="size-4" strokeWidth={1.5} />Tâche annulée</p>}
+        {t.description && <p className="line-clamp-5 rounded-md border border-ink-3/50 bg-field/60 px-2.5 py-1.5 whitespace-pre-line text-ink">{t.description}</p>}
+        <ul className="space-y-0.5 text-xs text-ink-3 [&_li]:flex [&_li]:items-start [&_li]:gap-1.5 [&_svg]:mt-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
+          {t.deadlineDate && <li><Flag aria-hidden /><span>Échéance : {longDate(t.deadlineDate)}{t.deadlineTime && ` à ${t.deadlineTime}`}</span></li>}
+          {t.estimateMinutes && <li><Hourglass aria-hidden /><span>Durée estimée : {formatDuration(t.estimateMinutes)}</span></li>}
+          {t.reminders.length > 0 && <li><Bell aria-hidden /><span>{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""} (visibles de vous seul)</span></li>}
+          <li>{who(t.ownerId)}<span>Créée par {t.ownerId === meId ? "vous" : t.ownerName}{assignedOn(t.createdAt)}</span></li>
+          {a && <li>{who(a.assigneeId)}<span>Attribuée à {a.assigneeId === meId ? "vous" : a.assigneeName}</span></li>}
+          {a && a.byId !== a.assigneeId && <li>{who(a.byId ?? t.ownerId)}<span>Attribuée par {a.byId === meId ? "vous" : a.byName}{assignedOn(a.assignedAt)}</span></li>}
+          {a && <li><Check aria-hidden /><span>Statut : {state}{a.state !== "proposee" || a.proposal ? assignedOn(a.stateAt) : ""}</span></li>}
+          {t.doneAt && <li><Check aria-hidden /><span>Faite{assignedOn(t.doneAt)}</span></li>}
+        </ul>
         {moving && (
           <div className="space-y-2 rounded-lg border hairline bg-field p-2.5">
             <div className="flex gap-2">
@@ -172,7 +186,8 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         <ErrorText error={patch.error ?? del.error} />
         {mismatch && <p role="alert" className="text-sm text-danger">{mismatch}</p>}
       </div>
-      <div className="flex flex-wrap gap-1 border-t hairline px-3 py-2.5">
+      {/* Actions rapides sur une seule ligne. */}
+      <div className="flex flex-nowrap items-center gap-0.5 overflow-x-auto border-t hairline px-2 py-2 [&_.btn-ghost]:px-1.5 [&_.btn-ghost]:whitespace-nowrap">
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canEdit} title={t.canEdit ? undefined : "Droit « Modifier » requis sur ce calendrier"}
           onClick={() => act({ status: done ? "a_faire" : "fait" }, { status: t.status }, () => (done ? "Tâche rouverte" : "Tâche marquée faite"))}>
           {done ? <><RotateCcw aria-hidden />Rouvrir</> : <><Check aria-hidden className="text-ok" />Faite</>}
@@ -181,10 +196,9 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
           onClick={openMove}><MoveRight aria-hidden />Déplacer</button>
         <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" disabled={!t.canEdit} title={t.canEdit ? (t.cancelled ? "Rétablir la tâche" : "La garder barrée, ou la supprimer") : "Droit « Modifier » requis sur ce calendrier"}
           onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, () => "Tâche rétablie") : setCancelAsk(true))}>
-          {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler la tâche</>}
+          {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler</>}
         </button>
         {extra}
-        <button className="btn-ghost ml-auto h-8 px-2 text-sm" onClick={onOpen}><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
       </div>
     </div>
   );

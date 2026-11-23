@@ -3,6 +3,8 @@ import { DEFAULT_LABELS, type DueReminder, type Label, LabelInput } from "@vaeom
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
+import { hasPerm } from "@vaeom/shared";
+import { memberOf } from "./teams.js";
 import { timezone } from "./settings.js";
 import { nextOccurrence, toInstant, todayIn } from "./time.js";
 
@@ -13,58 +15,98 @@ export const toLabel = (r: LabelRow): Label => ({
   pattern: r.pattern, patternColor: r.pattern_color ?? r.color, text: r.text_color, color: r.color,
 });
 
+/** Propriétaire d'un jeu d'étiquettes : une personne (étiquettes personnelles) ou une équipe. */
+type Scope = { team: number } | { user: number };
+const where = (s: Scope) => ("team" in s ? { sql: "team_id=?", arg: s.team } : { sql: "owner_id=? AND team_id IS NULL", arg: s.user });
+const LIMIT = 100;
+
 /**
  * Étiquettes proposées (Urgent, Important, Facultatif…) : ajoute celles dont le nom manque, dans la limite de 100.
- * Appelé à la création d'un compte et depuis la page Étiquettes. Rend le nombre d'étiquettes ajoutées.
+ * Appelé à la création d'un compte ou d'une équipe, et depuis la page Étiquettes. Rend le nombre d'étiquettes ajoutées.
  */
-export function seedLabels(db: Db, userId: number) {
+function seed(db: Db, s: Scope) {
+  const w = where(s);
   let added = 0;
   for (const raw of DEFAULT_LABELS) {
     const b = LabelInput.parse(raw);
-    if (db.prepare("SELECT 1 FROM labels WHERE owner_id=? AND name=?").get(userId, b.name)) continue;
-    if ((db.prepare("SELECT count(*) n FROM labels WHERE owner_id=?").get(userId) as { n: number }).n >= 100) break;
-    db.prepare("INSERT INTO labels(owner_id,name,color,icon,emoji,fill,outline,pattern,pattern_color,text_color,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-      .run(userId, b.name, b.fill ?? b.outline ?? b.patternColor, b.icon, b.emoji, b.fill, b.outline, b.pattern, b.patternColor, b.text, now());
+    if (db.prepare(`SELECT 1 FROM labels WHERE ${w.sql} AND name=?`).get(w.arg, b.name)) continue;
+    if ((db.prepare(`SELECT count(*) n FROM labels WHERE ${w.sql}`).get(w.arg) as { n: number }).n >= LIMIT) break;
+    db.prepare("INSERT INTO labels(owner_id,team_id,name,color,icon,emoji,fill,outline,pattern,pattern_color,text_color,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("user" in s ? s.user : null, "team" in s ? s.team : null, b.name, b.fill ?? b.outline ?? b.patternColor, b.icon, b.emoji, b.fill, b.outline, b.pattern, b.patternColor, b.text, now());
     added++;
   }
   return added;
 }
+export const seedLabels = (db: Db, userId: number) => seed(db, { user: userId });
+export const seedTeamLabels = (db: Db, teamId: number) => seed(db, { team: teamId });
 
-/** Étiquettes personnelles (fond, contour, forme, texte, icône ou emoji) et rappels de l'utilisateur courant. Tout est revalidé ici. */
+const ScopeQuery = z.object({ equipe: z.coerce.number().int().positive().optional() });
+
+/**
+ * Étiquettes (fond, contour, forme, texte, icône ou emoji) : personnelles, ou d'une équipe avec ?equipe=ID.
+ * Équipe : lecture avec le droit « Voir », création, modification et suppression avec « Gérer les étiquettes ».
+ * Tout est revalidé ici ; le client ne fait qu'afficher.
+ */
 export async function labelRoutes(app: FastifyInstance, db: Db) {
-  const mine = (id: number, uid: number) => {
-    const r = db.prepare(`SELECT ${LABEL_COLS} FROM labels l WHERE l.id=? AND l.owner_id=?`).get(id, uid) as LabelRow | undefined;
+  const scopeOf = (req: { query: unknown; user?: { id: number } | null }, write: boolean): Scope => {
+    const q = parse(ScopeQuery, req.query);
+    const uid = req.user!.id;
+    if (!q.equipe) return { user: uid };
+    const m = memberOf(db, q.equipe, uid);
+    if (!m || !hasPerm(m.perms, "voir")) throw new HttpError(404, "Équipe introuvable");
+    if (write && !hasPerm(m.perms, "etiquettes")) throw new HttpError(403, "Droit « Gérer les étiquettes » requis dans cette équipe");
+    return { team: q.equipe };
+  };
+  const one = (id: number, s: Scope) => {
+    const w = where(s);
+    const r = db.prepare(`SELECT ${LABEL_COLS} FROM labels l WHERE l.id=? AND l.${w.sql.replace(" AND team_id", " AND l.team_id")}`).get(id, w.arg) as LabelRow | undefined;
     return r && toLabel(r);
   };
+  const taken = (s: Scope, name: string, except = 0) => {
+    const w = where(s);
+    return !!db.prepare(`SELECT 1 FROM labels WHERE ${w.sql} AND name=? AND id<>?`).get(w.arg, name, except);
+  };
+  const dup = (s: Scope) => ("team" in s ? "L'équipe a déjà une étiquette de ce nom" : "Vous avez déjà une étiquette de ce nom");
   const values = (b: z.output<typeof LabelInput>) => [b.name, b.fill ?? b.outline ?? b.patternColor, b.icon, b.emoji, b.fill, b.outline, b.pattern, b.patternColor, b.text] as const;
 
-  app.get("/api/labels", async (req) => (db.prepare(`SELECT ${LABEL_COLS} FROM labels l WHERE l.owner_id=? ORDER BY l.name`).all(req.user!.id) as LabelRow[]).map(toLabel));
-
-  app.post("/api/labels", async (req, reply) => {
-    const b = parse(LabelInput, req.body);
-    if (db.prepare("SELECT 1 FROM labels WHERE owner_id=? AND name=?").get(req.user!.id, b.name)) throw new HttpError(409, "Vous avez déjà une étiquette de ce nom");
-    if ((db.prepare("SELECT count(*) n FROM labels WHERE owner_id=?").get(req.user!.id) as { n: number }).n >= 100) throw new HttpError(400, "100 étiquettes au maximum");
-    const id = Number(
-      db.prepare("INSERT INTO labels(owner_id,name,color,icon,emoji,fill,outline,pattern,pattern_color,text_color,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .run(req.user!.id, ...values(b), now()).lastInsertRowid,
-    );
-    return reply.code(201).send(mine(id, req.user!.id));
+  app.get("/api/labels", async (req) => {
+    const w = where(scopeOf(req, false));
+    return (db.prepare(`SELECT ${LABEL_COLS} FROM labels l WHERE l.${w.sql.replace(" AND team_id", " AND l.team_id")} ORDER BY l.name`).all(w.arg) as LabelRow[]).map(toLabel);
   });
 
-  app.post("/api/labels/proposees", async (req) => ({ added: tx(db, () => seedLabels(db, req.user!.id)) }));
+  app.post("/api/labels", async (req, reply) => {
+    const s = scopeOf(req, true);
+    const b = parse(LabelInput, req.body);
+    if (taken(s, b.name)) throw new HttpError(409, dup(s));
+    const w = where(s);
+    if ((db.prepare(`SELECT count(*) n FROM labels WHERE ${w.sql}`).get(w.arg) as { n: number }).n >= LIMIT) throw new HttpError(400, `${LIMIT} étiquettes au maximum`);
+    const id = Number(
+      db.prepare("INSERT INTO labels(owner_id,team_id,name,color,icon,emoji,fill,outline,pattern,pattern_color,text_color,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+        .run("user" in s ? s.user : null, "team" in s ? s.team : null, ...values(b), now()).lastInsertRowid,
+    );
+    return reply.code(201).send(one(id, s));
+  });
+
+  app.post("/api/labels/proposees", async (req) => {
+    const s = scopeOf(req, true);
+    return { added: tx(db, () => seed(db, s)) };
+  });
 
   app.put("/api/labels/:id", async (req) => {
     const id = IdParam(req.params);
-    if (!mine(id, req.user!.id)) throw new HttpError(404, "Introuvable");
+    const s = scopeOf(req, true);
+    if (!one(id, s)) throw new HttpError(404, "Introuvable");
     const b = parse(LabelInput, req.body);
-    if (db.prepare("SELECT 1 FROM labels WHERE owner_id=? AND name=? AND id<>?").get(req.user!.id, b.name, id)) throw new HttpError(409, "Vous avez déjà une étiquette de ce nom");
+    if (taken(s, b.name, id)) throw new HttpError(409, dup(s));
     db.prepare("UPDATE labels SET name=?, color=?, icon=?, emoji=?, fill=?, outline=?, pattern=?, pattern_color=?, text_color=? WHERE id=?").run(...values(b), id);
-    return mine(id, req.user!.id);
+    return one(id, s);
   });
 
   app.delete("/api/labels/:id", async (req, reply) => {
     const id = IdParam(req.params);
-    const r = db.prepare("DELETE FROM labels WHERE id=? AND owner_id=?").run(id, req.user!.id);
+    const s = scopeOf(req, true);
+    const w = where(s);
+    const r = db.prepare(`DELETE FROM labels WHERE id=? AND ${w.sql}`).run(id, w.arg);
     if (!r.changes) throw new HttpError(404, "Introuvable");
     return noContent(reply);
   });

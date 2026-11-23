@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Db, now, tx } from "./db.js";
 
 // Règle : migrations append-only, jamais modifiées une fois publiées. C'est ce qui permet 1.2 -> 1.4 sans passer par 1.3.
-export const migrations: { id: number; name: string; sql: string }[] = [
+export const migrations: { id: number; name: string; sql: string; fkOff?: boolean; fkCheck?: string[] }[] = [
   {
     id: 1,
     name: "socle",
@@ -308,11 +308,105 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       );
       CREATE INDEX notifications_user ON notifications(user_id, id);`,
   },
+  {
+    // Étiquettes d'équipe : une étiquette appartient soit à une personne, soit à une équipe (jamais aux deux).
+    // Une tâche d'équipe porte les étiquettes de son équipe ; une tâche personnelle, celles de son propriétaire.
+    // Nouveau droit « Gérer les étiquettes » (bit 64) : les responsables l'ont d'office.
+    // Reconstruction de tables (contraintes UNIQUE et CHECK) : clés étrangères suspendues puis vérifiées (fkOff).
+    id: 15,
+    name: "etiquettes-equipe",
+    fkOff: true,
+    fkCheck: ["labels", "task_labels", "team_members"],
+    sql: `
+      CREATE TABLE labels_new(
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        color TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        fill TEXT,
+        outline TEXT,
+        pattern_color TEXT,
+        text_color TEXT NOT NULL DEFAULT 'auto',
+        emoji TEXT,
+        CHECK((owner_id IS NULL) <> (team_id IS NULL))
+      );
+      INSERT INTO labels_new(id,owner_id,team_id,name,color,icon,pattern,created_at,fill,outline,pattern_color,text_color,emoji)
+        SELECT id,owner_id,NULL,name,color,icon,pattern,created_at,fill,outline,pattern_color,text_color,emoji FROM labels;
+      DROP TABLE labels;
+      ALTER TABLE labels_new RENAME TO labels;
+      CREATE UNIQUE INDEX labels_owner_name ON labels(owner_id, name) WHERE owner_id IS NOT NULL;
+      CREATE UNIQUE INDEX labels_team_name ON labels(team_id, name) WHERE team_id IS NOT NULL;
+
+      -- Étiquettes personnelles posées sur des tâches d'équipe : copiées en étiquettes de l'équipe (même nom, même apparence).
+      INSERT INTO labels(team_id,name,color,icon,pattern,created_at,fill,outline,pattern_color,text_color,emoji)
+        SELECT t.team_id, l.name, l.color, l.icon, l.pattern, l.created_at, l.fill, l.outline, l.pattern_color, l.text_color, l.emoji
+        FROM task_labels tl JOIN tasks t ON t.id = tl.task_id JOIN labels l ON l.id = tl.label_id
+        WHERE t.team_id IS NOT NULL AND l.team_id IS NULL
+        GROUP BY t.team_id, l.name COLLATE NOCASE;
+      INSERT OR IGNORE INTO task_labels(task_id,label_id)
+        SELECT tl.task_id, n.id FROM task_labels tl JOIN tasks t ON t.id = tl.task_id JOIN labels l ON l.id = tl.label_id
+        JOIN labels n ON n.team_id = t.team_id AND n.name = l.name
+        WHERE t.team_id IS NOT NULL AND l.team_id IS NULL;
+      -- Plus d'étiquette d'un autre calendrier sur une tâche : équipe = étiquettes de l'équipe, personnelle = celles du propriétaire.
+      DELETE FROM task_labels WHERE rowid IN (
+        SELECT tl.rowid FROM task_labels tl JOIN tasks t ON t.id = tl.task_id JOIN labels l ON l.id = tl.label_id
+        WHERE (t.team_id IS NOT NULL AND (l.team_id IS NULL OR l.team_id <> t.team_id))
+           OR (t.team_id IS NULL AND (l.team_id IS NOT NULL OR l.owner_id <> t.owner_id)));
+
+      CREATE TABLE team_members_new(
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('responsable','membre')),
+        perms INTEGER NOT NULL DEFAULT 1 CHECK(perms BETWEEN 0 AND 127),
+        added_at TEXT NOT NULL,
+        PRIMARY KEY(team_id, user_id)
+      );
+      INSERT INTO team_members_new(team_id,user_id,role,perms,added_at)
+        SELECT team_id, user_id, role, CASE role WHEN 'responsable' THEN 127 ELSE perms END, added_at FROM team_members;
+      DROP TABLE team_members;
+      ALTER TABLE team_members_new RENAME TO team_members;
+      CREATE INDEX team_members_user ON team_members(user_id);
+      UPDATE team_invitations SET perms = 127 WHERE role = 'responsable';
+
+      -- Moment du dernier changement d'état d'une attribution (acceptée, en attente, autre date proposée…).
+      ALTER TABLE tasks ADD COLUMN assign_state_at TEXT;
+      UPDATE tasks SET assign_state_at = assigned_at WHERE assign_state IS NOT NULL;
+      CREATE TRIGGER tasks_assign_state_at AFTER UPDATE OF assign_state, prop_date ON tasks
+        WHEN NEW.assign_state IS NOT OLD.assign_state OR NEW.prop_date IS NOT OLD.prop_date
+        BEGIN UPDATE tasks SET assign_state_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id; END;`,
+  },
+  {
+    // Photo de profil (stockée en base, servie par le serveur) et rang de couleur unique par personne :
+    // le plus petit rang libre est donné à chaque nouveau compte (déclencheur), donc 35 personnes = 35 couleurs.
+    id: 16,
+    name: "photos-couleurs",
+    sql: `
+      ALTER TABLE users ADD COLUMN avatar BLOB;
+      ALTER TABLE users ADD COLUMN avatar_type TEXT CHECK(avatar_type IN ('image/png','image/jpeg','image/webp'));
+      ALTER TABLE users ADD COLUMN avatar_at TEXT;
+      ALTER TABLE users ADD COLUMN color_index INTEGER;
+      UPDATE users SET color_index = (SELECT count(*) FROM users u2 WHERE u2.id < users.id);
+      CREATE UNIQUE INDEX users_color_index ON users(color_index);
+      CREATE TRIGGER users_color_index AFTER INSERT ON users WHEN NEW.color_index IS NULL
+        BEGIN
+          UPDATE users SET color_index = (
+            SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE color_index = 0) THEN 0
+              ELSE (SELECT min(c.color_index + 1) FROM users c WHERE c.color_index IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM users d WHERE d.color_index = c.color_index + 1)) END)
+          WHERE id = NEW.id;
+        END;`,
+  },
 ];
 
 export class DowngradeError extends Error {}
 
 const KEEP_BACKUPS = 5;
+
+
 
 export function migrate(db: Db, opts: { dataDir: string | null; appVersion: string }) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations(
@@ -331,10 +425,19 @@ export function migrate(db: Db, opts: { dataDir: string | null; appVersion: stri
 
   const ins = db.prepare("INSERT INTO schema_migrations(id,name,applied_at,app_version) VALUES(?,?,?,?)");
   for (const m of pending) {
-    tx(db, () => {
-      db.exec(m.sql);
-      ins.run(m.id, m.name, now(), opts.appVersion);
-    });
+    // Reconstruction de table : clés étrangères suspendues (sinon DROP TABLE supprimerait les lignes liées),
+    // puis vérifiées avant validation ; toute incohérence annule la migration.
+    if (m.fkOff) db.exec("PRAGMA foreign_keys=OFF");
+    try {
+      tx(db, () => {
+        db.exec(m.sql);
+        // Vérification limitée aux tables reconstruites : une ancienne incohérence ailleurs ne bloque pas le démarrage.
+        for (const t of m.fkCheck ?? []) if (db.prepare(`PRAGMA foreign_key_check(${t})`).all().length) throw new Error(`Migration ${m.id} : clés étrangères incohérentes (${t})`);
+        ins.run(m.id, m.name, now(), opts.appVersion);
+      });
+    } finally {
+      if (m.fkOff) db.exec("PRAGMA foreign_keys=ON");
+    }
   }
   return { applied: pending.map((m) => m.id), backup };
 }

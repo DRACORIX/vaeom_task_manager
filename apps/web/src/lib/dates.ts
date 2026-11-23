@@ -1,6 +1,8 @@
 // Dates civiles « AAAA-MM-JJ » manipulées en UTC pur : aucun décalage lié au fuseau du navigateur (ADR-005).
 
-export type View = "trimestre" | "mois" | "semaine" | "jour";
+export type View = "cinq" | "trimestre" | "mois" | "semaine" | "jour";
+/** Nombre de mois des vues en colonnes (3 mois, 5 mois). */
+export const monthsOf = (v: View) => (v === "cinq" ? 5 : v === "trimestre" ? 3 : 1);
 
 export const parse = (d: string) => new Date(`${d}T00:00:00Z`);
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -50,9 +52,9 @@ export function monthGrid(d: string): string[][] {
 export function visibleDays(view: View, d: string): string[] {
   if (view === "jour") return [d];
   if (view === "semaine") return range(startOfWeek(d), 7);
-  if (view === "trimestre") {
+  if (view === "trimestre" || view === "cinq") {
     const a = startOfMonth(d);
-    const end = addDays(addMonths(a, 3), -1);
+    const end = addDays(addMonths(a, monthsOf(view)), -1);
     return range(a, Math.round((parse(end).getTime() - parse(a).getTime()) / 864e5) + 1);
   }
   return monthGrid(d).flat();
@@ -72,9 +74,9 @@ export const longDate = (d: string) => cap(fmt({ weekday: "long", day: "numeric"
 
 export function periodLabel(view: View, d: string) {
   if (view === "jour") return longDate(d);
-  if (view === "trimestre") {
+  if (view === "trimestre" || view === "cinq") {
     const a = parse(startOfMonth(d));
-    const b = parse(addMonths(d, 2));
+    const b = parse(addMonths(d, monthsOf(view) - 1));
     const y = a.getUTCFullYear() === b.getUTCFullYear();
     return cap(`${fmt({ month: "long", ...(y ? {} : { year: "numeric" }) }).format(a)} – ${fmt({ month: "long", year: "numeric" }).format(b)}`);
   }

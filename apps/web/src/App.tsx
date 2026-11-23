@@ -20,6 +20,7 @@ const Support = page(() => import("./pages/Support"), "Support");
 const Help = page(() => import("./pages/Help"), "Help");
 const Settings = page(() => import("./pages/Settings"), "Settings");
 const Teams = page(() => import("./pages/Teams"), "Teams");
+const TeamSpace = page(() => import("./pages/TeamSpace"), "TeamSpace");
 const Audit = page(() => import("./pages/Audit"), "Audit");
 const Tasks = page(() => import("./pages/Tasks"), "Tasks");
 const Register = page(() => import("./pages/Register"), "Register");
@@ -83,6 +84,7 @@ export function App() {
         <Route path="/taches" element={<Tasks me={me.data} />} />
         <Route path="/aide/:page?" element={<Help me={me.data} />} />
         <Route path="/equipes" element={<Teams me={me.data} />} />
+        <Route path="/equipes/:id" element={<TeamSpace me={me.data} />} />
         <Route path="/compte" element={<Account />} />
         {staff && <Route path="/admin/utilisateurs" element={<Users me={me.data} />} />}
         {admin && <Route path="/admin/parametres" element={<Settings />} />}

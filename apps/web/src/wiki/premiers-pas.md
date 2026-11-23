@@ -23,7 +23,7 @@ Saisir votre **identifiant** (ou votre **e-mail** si vous l'avez renseigné) et 
 ## Se repérer
 | Zone | Contenu |
 |---|---|
-| Menu de gauche | **Tableau de bord** (et la cloche des notifications et rappels), puis les catégories Tâches, Équipe, Administration (administrateurs) et Aide |
+| Menu de gauche | **Tableau de bord** (et la cloche des notifications et rappels), puis **Personnel** (mon agenda, mes tâches, mes étiquettes, partages), **Équipe** (mes équipes et l'espace de chacune), Administration (administrateurs) et Aide |
 | En bas du menu | Votre nom (accès à **Compte**), Déconnexion (en rouge, avec confirmation) |
 | Page principale | Le tableau de bord de la semaine |
 
@@ -32,7 +32,7 @@ Des touches simples, actives en dehors des champs de saisie :
 
 | Touche | Action |
 |---|---|
-| `1` `2` `3` `4` | Agenda : 3 mois, Mois, Semaine, Jour |
+| `5` `1` `2` `3` `4` | Agenda : 5 mois, 3 mois, Mois, Semaine, Jour |
 | `t` | Revenir à aujourd'hui |
 | `←` `→` | Période précédente, suivante |
 | `n` | Nouvelle tâche |

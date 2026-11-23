@@ -155,6 +155,8 @@ const prefFields = {
   confirmMoves: z.boolean(), // confirmation avant un glisser-déposer
   savedColors: z.array(HexColor).max(24),
   onboarded: z.boolean(),
+  introPerso: z.boolean(), // message de première visite de l'agenda personnel lu
+  introEquipe: z.boolean(), // message de première visite de l'espace d'équipe lu
 };
 export const Preferences = z
   .object(prefFields)
@@ -164,7 +166,7 @@ export type Preferences = z.output<typeof Preferences>;
 export const PreferencesPatch = z.object(prefFields).partial().strict();
 export type PreferencesPatch = z.input<typeof PreferencesPatch>;
 export const DEFAULT_PREFS: Preferences = {
-  theme: "sable", weekends: true, weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false,
+  theme: "sable", weekends: true, weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false,
 };
 
 // ── Absences (congés, arrêts, temps bloqué) ──
@@ -352,6 +354,7 @@ export type Assignment = {
   byId: number | null;
   byName: string;
   assignedAt: string | null; // instant ISO de l'attribution (décidé par le serveur)
+  stateAt: string | null; // instant ISO du dernier changement d'état (acceptée, en attente…), posé par la base
   state: AssignState;
   proposal: { date: string; startTime: string | null; endTime: string | null; byId: number | null; byName: string } | null;
   myTurn: boolean; // c'est à moi de répondre
@@ -394,9 +397,13 @@ export type Task = {
   canEdit: boolean;
   canReschedule: boolean;
   canDelete: boolean;
+  /** Peut changer les étiquettes : tâche d'équipe = droit « Modifier » ; tâche personnelle = son propriétaire seulement. */
+  canLabel: boolean;
   cancelled: boolean;
   doneAt: string | null; // instant du passage à « fait » (horodaté par le serveur)
   assignment: Assignment | null;
+  /** Autres personnes concernées (auteur, personne attribuée, qui l'a attribuée), hors moi : pastilles. */
+  people: Person[];
   mine: boolean; // dans ma charge : attribuée à moi, ou à moi sans attribution
   createdAt: string;
   updatedAt: string;
@@ -442,10 +449,11 @@ export const TEAM_PERMS = [
   { bit: 8, id: "replanifier", label: "Replanifier" },
   { bit: 16, id: "supprimer", label: "Supprimer" },
   { bit: 32, id: "gerer", label: "Gérer les membres" },
+  { bit: 64, id: "etiquettes", label: "Gérer les étiquettes" },
 ] as const;
 export type TeamPermId = (typeof TEAM_PERMS)[number]["id"];
 export const PERM = Object.fromEntries(TEAM_PERMS.map((p) => [p.id, p.bit])) as Record<TeamPermId, number>;
-export const ALL_PERMS = 63;
+export const ALL_PERMS = 127;
 /** Normalise : tout droit ajoute « voir » ; un responsable a tout. */
 export const normalizePerms = (perms: number, role: "responsable" | "membre") => (role === "responsable" ? ALL_PERMS : perms === 0 ? 0 : perms | PERM.voir);
 export const hasPerm = (perms: number, id: TeamPermId) => (perms & PERM[id]) === PERM[id];
@@ -568,6 +576,36 @@ export const AuditEntry = z.object({
 });
 export type AuditEntry = z.infer<typeof AuditEntry>;
 
+// ── Personnes (pastilles) ───────────────────────────────────────────
+/** Une personne telle qu'affichée en pastille : photo (URL servie par le serveur) ou initiales sur sa couleur. */
+export type Person = { id: number; name: string; initials: string; color: string; avatar: string | null };
+
+/** OKLCH → hexadécimal sRGB (couleurs perceptuellement régulières). */
+export function oklchHex(L: number, C: number, hue: number): string {
+  const a = C * Math.cos((hue * Math.PI) / 180);
+  const b = C * Math.sin((hue * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const ch = (x: number) => {
+    const v = Math.min(1, Math.max(0, x));
+    const g = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+    return Math.round(g * 255).toString(16).padStart(2, "0");
+  };
+  return `#${ch(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)}${ch(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)}${ch(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)}`.toUpperCase();
+}
+/**
+ * Couleur de la n-ième personne (rang attribué par le serveur, unique tant que la personne existe) : 12 teintes
+ * espacées de 30° et trois niveaux de clarté (36 couleurs), décalées au-delà, chroma modéré (tons sourds, accordés au papier de l'application) ;
+ * indépendante du thème choisi. Au moins 35 couleurs nettement distinctes.
+ */
+export const avatarColor = (i: number) => oklchHex([0.6, 0.47, 0.72][Math.floor(i / 12) % 3]!, 0.11, (((i * 5) % 12) * 30 + 25 + Math.floor(i / 36) * 15) % 360);
+/** Couleur du texte sur la pastille : blanc ou encre, selon le meilleur contraste. */
+export const avatarInk = (bg: string) => (contrastRatio(bg, WHITE) >= contrastRatio(bg, INK) ? WHITE : INK);
+/** Initiales : prénom + nom, sinon les deux premières lettres de l'identifiant. */
+export const initialsOf = (first: string, last: string, username: string) =>
+  (first.trim() || last.trim() ? `${[...first.trim()][0] ?? ""}${[...last.trim()][0] ?? ""}` : [...username].slice(0, 2).join("")).toUpperCase();
+
 // ── Notifications ───────────────────────────────────────────────────
 export const NOTIF_KINDS = ["invitation", "partage", "attribution", "acceptee", "date_acceptee", "attente", "refusee", "proposition", "replanifiee"] as const;
 export type NotifKind = (typeof NOTIF_KINDS)[number];
@@ -575,7 +613,7 @@ export type NotifKind = (typeof NOTIF_KINDS)[number];
 export type AppNotification = { id: number; kind: NotifKind; text: string; link: string; taskId: number | null; createdAt: string; read: boolean };
 export type NotificationList = { items: AppNotification[]; unread: number };
 
-// ── Étiquettes proposées à la création d'un compte (et à ajouter depuis la page Étiquettes) ──
+// ── Étiquettes proposées (compte, équipe) : neutres, valables en solo comme en équipe ──
 export const DEFAULT_LABELS: LabelInput[] = [
   { name: "Urgent", icon: "triangle-alert", emoji: null, fill: "#B42318", outline: null, pattern: "aucun", patternColor: "#B42318", text: "auto" },
   { name: "Important", icon: "star", emoji: null, fill: "#F2C94C", outline: null, pattern: "aucun", patternColor: "#F2C94C", text: "auto" },
@@ -583,8 +621,8 @@ export const DEFAULT_LABELS: LabelInput[] = [
   { name: "En attente", icon: "clock", emoji: null, fill: "#E8E1D5", outline: null, pattern: "hachures", patternColor: "#A39A8E", text: "auto" },
   { name: "Bloqué", icon: "lock", emoji: null, fill: "#F5D9D5", outline: "#B42318", pattern: "aucun", patternColor: "#B42318", text: "auto" },
   { name: "À relancer", icon: "phone", emoji: null, fill: "#CADBEF", outline: null, pattern: "aucun", patternColor: "#3368A0", text: "auto" },
-  { name: "Client", icon: "briefcase", emoji: null, fill: "#D7E8D0", outline: null, pattern: "aucun", patternColor: "#4F7A43", text: "auto" },
   { name: "Réunion", icon: "users", emoji: null, fill: "#E3D7F0", outline: null, pattern: "aucun", patternColor: "#6B4C8F", text: "auto" },
-  { name: "Administratif", icon: "file-text", emoji: null, fill: "#EFE3C8", outline: null, pattern: "aucun", patternColor: "#8A6A2E", text: "auto" },
-  { name: "Juridique", icon: "scale", emoji: null, fill: "#D6E4E8", outline: null, pattern: "aucun", patternColor: "#2F6170", text: "auto" },
+  { name: "Rendez-vous", icon: "calendar", emoji: null, fill: "#D7E8D0", outline: null, pattern: "aucun", patternColor: "#4F7A43", text: "auto" },
+  { name: "Idée", icon: "lightbulb", emoji: null, fill: "#EFE3C8", outline: null, pattern: "aucun", patternColor: "#8A6A2E", text: "auto" },
+  { name: "Suivi", icon: "target", emoji: null, fill: "#D6E4E8", outline: null, pattern: "aucun", patternColor: "#2F6170", text: "auto" },
 ];

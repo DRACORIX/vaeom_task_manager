@@ -1,30 +1,32 @@
 import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Flag, Flame, Plus, UserRound, Users } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Columns2, Flag, Flame, Layers, Plus, SquareSplitHorizontal, UserRound, Users, X } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { AbsenceDialog, absenceText } from "../components/AbsenceDialog";
+import { AvatarStack } from "../components/Avatar";
 import { DisplayMenu } from "../components/DisplayMenu";
+import { IntroBanner } from "../components/IntroBanner";
 import { Skeleton } from "../components/Skeleton";
 import { ErrorText } from "../components/Form";
 import { LabelBadge, taskSurface } from "../components/LabelBadge";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useTaskHover } from "../components/TaskHover";
 import {
-  type View, addDays, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, nowTime, periodLabel, shift,
+  type View, addDays, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, monthsOf, nowTime, periodLabel, shift,
   startOfMonth, visibleDays, spanLabel, weekDays,
 } from "../lib/dates";
 import { usePrefs } from "../lib/prefs";
 
 const VIEWS: { id: View; label: string; key: string }[] = [
+  { id: "cinq", label: "5 mois", key: "5" },
   { id: "trimestre", label: "3 mois", key: "1" },
   { id: "mois", label: "Mois", key: "2" },
   { id: "semaine", label: "Semaine", key: "3" },
   { id: "jour", label: "Jour", key: "4" },
 ];
 const HOUR_PX = 48;
-/** « 08:00 » → « 8 h », « 17:30 » → « 17 h 30 ». */
 
 function load<T>(k: string, d: T): T {
   try {
@@ -42,25 +44,41 @@ function save(k: string, v: unknown) {
   }
 }
 
+/** Source d'un élément quand deux calendriers sont affichés : 0 = calendrier A, 1 = calendrier B. */
+type Src = 0 | 1;
 /** Une entrée d'un jour : la tâche prévue ce jour, ou son échéance (marqueur distinct). */
-type Entry = { task: Task; kind: "prevue" | "echeance" };
-type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string };
-type Days = { byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; absOf: Map<string, Absence[]> };
+type Entry = { task: Task; kind: "prevue" | "echeance"; src: Src };
+type Abs = Absence & { src: Src };
+type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; dual: boolean };
+/** `split` : côte à côte (chaque jour coupé en deux, A | B) ; sinon tout est superposé dans le même jour. */
+type Days = { byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; absOf: Map<string, Abs[]>; split: boolean };
+/** Un calendrier affichable : le mien, celui d'une équipe, ou celui qu'une personne m'a partagé. */
+type Cal = { key: string; label: string; team?: number; owner?: number };
 
-export function Agenda({ me }: { me: Me }) {
+const DOT = ["bg-cal-a", "bg-cal-b"] as const;
+
+/**
+ * Agenda. `base` : calendrier « maison » (le mien par défaut, celui d'une équipe dans l'espace d'équipe).
+ * Vue seule : ce calendrier uniquement. Vue double : deux calendriers au choix, superposés ou côte à côte.
+ */
+export function Agenda({ me, base }: { me: Me; base?: string }) {
+  const home = base ?? "moi";
+  const pfx = base ? `agenda.${base}` : "agenda";
   const ctx = useQuery({ queryKey: ["calendar-context"], queryFn: api.calendarContext, staleTime: 60_000 });
   const today = ctx.data?.today ?? new Date().toISOString().slice(0, 10);
   const tz = ctx.data?.timezone ?? "Europe/Paris";
   const { prefs, ready: prefsReady } = usePrefs();
   const [view, setView] = useState<View>(() => load("agenda.vue", "mois"));
+  const [allDays, setAllDays] = useState<boolean>(() => load("agenda.tousLesJours", false));
+  const [double, setDouble] = useState<boolean>(() => load(`${pfx}.double`, false));
+  const [split, setSplit] = useState<boolean>(() => load(`${pfx}.coteACote`, false));
+  const [wantA, setA] = useState<string>(() => load(`${pfx}.a`, home));
+  const [wantB, setB] = useState<string>(() => load(`${pfx}.b`, ""));
   const [cursor, setCursor] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
-  const [calendar, setCalendar] = useState<string>(() => params.get("calendrier") ?? load("agenda.calendrier", "tout"));
-  // Deuxième calendrier affiché en même temps ("" = aucun).
-  const [second, setSecond] = useState<string>(() => (params.get("calendrier") ? "" : load("agenda.calendrier2", "")));
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [absence, setAbsence] = useState<{ absence?: Absence; date: string } | null>(null);
-  // Ouverture directe d'une tâche (depuis un rappel ou le tableau de bord) : /agenda?tache=ID
+  // Ouverture directe d'une tâche (depuis un rappel, une notification ou le tableau de bord) : /agenda?tache=ID
   const wanted = Number(params.get("tache"));
   const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: !!wanted });
   const linked = wanted ? all.data?.find((x) => x.id === wanted) : undefined;
@@ -75,8 +93,11 @@ export function Agenda({ me }: { me: Me }) {
     setDialog(null);
   };
   useEffect(() => save("agenda.vue", view), [view]);
-  useEffect(() => save("agenda.calendrier", calendar), [calendar]);
-  useEffect(() => save("agenda.calendrier2", second), [second]);
+  useEffect(() => save("agenda.tousLesJours", allDays), [allDays]);
+  useEffect(() => save(`${pfx}.double`, double), [pfx, double]);
+  useEffect(() => save(`${pfx}.coteACote`, split), [pfx, split]);
+  useEffect(() => save(`${pfx}.a`, wantA), [pfx, wantA]);
+  useEffect(() => save(`${pfx}.b`, wantB), [pfx, wantB]);
 
   // Vue semaine : semaine civile ou fenêtre glissante (préférence « weekStart »), week-ends selon la préférence.
   const week = weekDays(day, prefs.weekStart, prefs.weekends, prefs.todayIndex);
@@ -85,63 +106,73 @@ export function Agenda({ me }: { me: Me }) {
   const to = days.at(-1)!;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const shares = useQuery({ queryKey: ["shares"], queryFn: api.shares, staleTime: 60_000 });
-  // Calendrier mémorisé sur ce navigateur mais plus accessible (autre compte, équipe quittée, partage retiré) : « tous » (ou aucun 2e).
-  const parseCal = (cal: string) => {
-    const team = cal.startsWith("equipe:") ? Number(cal.slice(7)) : undefined;
-    const owner = cal.startsWith("personne:") ? Number(cal.slice(9)) : undefined;
-    const stale = (team !== undefined && teams.isSuccess && !teams.data.some((t) => t.id === team))
-      || (owner !== undefined && shares.isSuccess && !shares.data.received.some((x) => x.accepted && x.ownerId === owner));
-    return { cal, team: stale ? undefined : team, owner: stale ? undefined : owner, stale };
-  };
-  const first = parseCal(calendar);
-  const extra = second && second !== calendar && calendar !== "tout" ? parseCal(second) : null;
-  if (first.stale) setCalendar("tout");
-  if (extra?.stale) setSecond("");
-  const teamId = first.team;
-  // Calendrier personnel partagé avec moi (« personne:<id> ») : demandé au serveur, qui vérifie le partage.
-  const ownerId = first.owner;
-  const ownerId2 = extra?.owner;
-  const tasks = useQuery({ queryKey: ["tasks", from, to, ownerId], queryFn: () => api.tasks({ from, to, owner: ownerId }), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
-  // Deuxième calendrier : une requête de plus seulement s'il s'agit du calendrier d'une autre personne.
-  const tasks2 = useQuery({ queryKey: ["tasks", from, to, ownerId2], queryFn: () => api.tasks({ from, to, owner: ownerId2 }), enabled: ctx.isSuccess && !!extra && ownerId2 !== ownerId, placeholderData: keepPreviousData });
-  const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess, placeholderData: keepPreviousData, staleTime: 3_600_000 });
-  const absences = useQuery({ queryKey: ["absences", from, to, teamId, ownerId], queryFn: () => api.absences(from, to, teamId, ownerId), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
-  const absences2 = useQuery({ queryKey: ["absences", from, to, extra?.team, ownerId2], queryFn: () => api.absences(from, to, extra?.team, ownerId2), enabled: ctx.isSuccess && !!extra, placeholderData: keepPreviousData });
 
-  const pick = (c: ReturnType<typeof parseCal>, list: Task[]) => {
-    if (c.cal === "moi") return list.filter((t) => t.teamId === null);
-    if (c.owner) return list;
-    if (c.team) return list.filter((t) => t.teamId === c.team);
-    return list;
+  // Calendriers accessibles. Un calendrier mémorisé mais plus accessible (équipe quittée, partage retiré) est ignoré.
+  const parse = (key: string): Cal | null => {
+    if (key === "moi") return { key, label: "Le mien" };
+    if (key.startsWith("equipe:")) {
+      const id = Number(key.slice(7));
+      const t = teams.data?.find((x) => x.id === id);
+      if (!t && teams.isSuccess) return null;
+      return { key, label: t ? `Équipe ${t.name}` : "Équipe…", team: id };
+    }
+    if (key.startsWith("personne:")) {
+      const id = Number(key.slice(9));
+      const s = shares.data?.received.find((x) => x.accepted && x.ownerId === id);
+      if (!s && shares.isSuccess) return null;
+      return { key, label: s ? `Calendrier de ${s.ownerName}` : "Calendrier partagé…", owner: id };
+    }
+    return null;
   };
-  const shown = (() => {
-    const a = pick(first, tasks.data ?? []);
-    if (!extra) return a;
-    const b = pick(extra, (ownerId2 !== ownerId ? tasks2.data : tasks.data) ?? []);
-    const ids = new Set(a.map((t) => t.id));
-    return [...a, ...b.filter((t) => !ids.has(t.id))];
-  })();
-  const absList = (() => {
-    const a = absences.data ?? [];
-    if (!extra) return a;
-    const ids = new Set(a.map((x) => x.id));
-    return [...a, ...(absences2.data ?? []).filter((x) => !ids.has(x.id))];
-  })();
+  const choices: Cal[] = [
+    { key: "moi", label: "Le mien" },
+    ...(teams.data ?? []).map((t) => ({ key: `equipe:${t.id}`, label: `Équipe ${t.name}`, team: t.id })),
+    ...(shares.data?.received ?? []).filter((x) => x.accepted).map((x) => ({ key: `personne:${x.ownerId}`, label: `Calendrier de ${x.ownerName}`, owner: x.ownerId })),
+  ];
+  const homeCal = parse(home) ?? { key: "moi", label: "Le mien" };
+  const calA = double ? (parse(wantA) ?? homeCal) : homeCal;
+  const fallbackB = choices.find((x) => x.key !== calA.key) ?? null;
+  const calB = double ? ((wantB !== calA.key && parse(wantB)) || fallbackB) : null;
+  const dual = !!calB;
+  const sideBySide = dual && split;
+
+  const taskQuery = (c: Cal) => (c.team ? { from, to, team: c.team } : { from, to, owner: c.owner ?? me.id });
+  const tasksA = useQuery({ queryKey: ["tasks", from, to, calA.key], queryFn: () => api.tasks(taskQuery(calA)), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  const tasksB = useQuery({ queryKey: ["tasks", from, to, calB?.key], queryFn: () => api.tasks(taskQuery(calB!)), enabled: ctx.isSuccess && dual, placeholderData: keepPreviousData });
+  const holidays = useQuery({ queryKey: ["holidays", from, to], queryFn: () => api.holidays(from, to), enabled: ctx.isSuccess, placeholderData: keepPreviousData, staleTime: 3_600_000 });
+  const absA = useQuery({ queryKey: ["absences", from, to, calA.team, calA.owner], queryFn: () => api.absences(from, to, calA.team, calA.owner), enabled: ctx.isSuccess, placeholderData: keepPreviousData });
+  const absB = useQuery({ queryKey: ["absences", from, to, calB?.team, calB?.owner], queryFn: () => api.absences(from, to, calB?.team, calB?.owner), enabled: ctx.isSuccess && dual, placeholderData: keepPreviousData });
+
   const d: Days = (() => {
     const byDay = new Map<string, Entry[]>();
     const push = (k: string, e: Entry) => byDay.set(k, [...(byDay.get(k) ?? []), e]);
-    for (const t of shown) {
-      if (t.date) push(t.date, { task: t, kind: "prevue" });
-      if (t.deadlineDate && t.deadlineDate !== t.date) push(t.deadlineDate, { task: t, kind: "echeance" });
-    }
-    const absOf = new Map<string, Absence[]>();
-    for (const a of absList) {
-      for (let x = a.startDate < from ? from : a.startDate; x <= a.endDate && x <= to; x = addDays(x, 1)) absOf.set(x, [...(absOf.get(x) ?? []), a]);
-    }
-    return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])) };
+    const seen = new Set<number>();
+    const add = (list: Task[], src: Src) => {
+      for (const t of list) {
+        // Superposés : une tâche présente dans les deux calendriers n'apparaît qu'une fois.
+        if (!sideBySide && seen.has(t.id)) continue;
+        seen.add(t.id);
+        if (t.date) push(t.date, { task: t, kind: "prevue", src });
+        if (t.deadlineDate && t.deadlineDate !== t.date) push(t.deadlineDate, { task: t, kind: "echeance", src });
+      }
+    };
+    add(tasksA.data ?? [], 0);
+    if (dual) add(tasksB.data ?? [], 1);
+    const absOf = new Map<string, Abs[]>();
+    const seenAbs = new Set<number>();
+    const addAbs = (list: Absence[], src: Src) => {
+      for (const a of list) {
+        if (!sideBySide && seenAbs.has(a.id)) continue;
+        seenAbs.add(a.id);
+        for (let x = a.startDate < from ? from : a.startDate; x <= a.endDate && x <= to; x = addDays(x, 1)) absOf.set(x, [...(absOf.get(x) ?? []), { ...a, src }]);
+      }
+    };
+    addAbs(absA.data ?? [], 0);
+    if (dual) addAbs(absB.data ?? [], 1);
+    return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])), split: sideBySide };
   })();
   const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name;
-  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today };
+  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, dual: dual && !sideBySide };
 
   // Raccourcis : touches simples hors champ de saisie, jamais de conflit avec le navigateur.
   useEffect(() => {
@@ -162,63 +193,88 @@ export function Agenda({ me }: { me: Me }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, day, isOpen]);
 
-  const calOptions = (except: string | null) => [
-    { v: "moi", l: "Le mien" },
-    ...(teams.data ?? []).map((t) => ({ v: `equipe:${t.id}`, l: `Équipe ${t.name}` })),
-    ...(shares.data?.received ?? []).filter((x) => x.accepted).map((x) => ({ v: `personne:${x.ownerId}`, l: `Calendrier de ${x.ownerName}` })),
-  ].filter((o) => o.v !== except).map((o) => <option key={o.v} value={o.v}>{o.l}</option>);
-  const create = (x: Draft) => setDialog({ draft: { ...x, teamId: teamId ?? null } });
+  // Nouvelle tâche : dans le calendrier A (le mien, ou l'équipe). En vue seule, le calendrier est imposé (perso / équipe séparés).
+  const create = (x: Draft) => setDialog({ draft: { ...x, teamId: calA.team ?? null, lockTeam: !dual } });
   const openDay = (x: string) => {
     setCursor(x);
     setView("jour");
   };
   const grid = { today, weekends: prefs.weekends, d, c, onDay: openDay, onCreate: (x: string) => create({ date: x }) };
   const timed = view === "semaine" || view === "jour";
-  // Premier chargement : squelette plutôt qu'une grille vide qui se remplit une seconde plus tard.
-  const loading = !prefsReady || tasks.isPending || absences.isPending;
+  const multi = view === "trimestre" || view === "cinq";
+  const loading = !prefsReady || tasksA.isPending || absA.isPending;
+  const options = (except: string) => choices.filter((o) => o.key !== except).map((o) => <option key={o.key} value={o.key}>{o.label}</option>);
+  const seg = (on: boolean) => `flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors duration-200 [&_svg]:size-4 [&_svg]:stroke-[1.75] ${on ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`;
 
   return (
     <>
-      {/* Ligne 1 : la période et la navigation, puis les actions. Ligne 2 : la vue, le calendrier, les réglages d'affichage. */}
+      {!base && <IntroBanner kind="perso" />}
+      {/* Ligne 1 : navigation (position fixe, à gauche : on peut cliquer plusieurs fois au même endroit), la période, les actions.
+          Ligne 2 : la vue, les jours affichés, le ou les calendriers, les réglages d'affichage. */}
       <header className="mb-5 space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <h1 className="mr-2">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day)}</h1>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button className="btn-icon" aria-label="Période précédente" title="Précédent (←)" onClick={() => setCursor(shift(view, day, -1))}><ChevronLeft aria-hidden /></button>
             <button className="btn-secondary h-8 px-3 text-sm" onClick={() => setCursor(null)} title="Aujourd'hui (t)"><CalendarDays aria-hidden />Aujourd'hui</button>
             <button className="btn-icon" aria-label="Période suivante" title="Suivant (→)" onClick={() => setCursor(shift(view, day, 1))}><ChevronRight aria-hidden /></button>
           </div>
+          <h1 className="min-w-0">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day)}</h1>
           <div className="ml-auto flex gap-2">
             <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
-            <button className="btn-primary" onClick={() => create({ date: day })} title="Nouvelle tâche (n)"><Plus aria-hidden />Nouvelle tâche</button>
+            <button className="btn-primary" onClick={() => create({ date: day })} title={`Nouvelle tâche dans ${calA.key === "moi" ? "votre calendrier" : calA.label} (n)`}><Plus aria-hidden />Nouvelle tâche</button>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div role="radiogroup" aria-label="Vue" className="flex rounded-lg border hairline bg-surface p-0.5">
             {VIEWS.map((v) => (
-              <button key={v.id} role="radio" aria-checked={view === v.id} title={`${v.label} (${v.key})`} onClick={() => setView(v.id)}
-                className={`h-7 rounded-md px-3 text-sm transition-colors duration-200 ${view === v.id ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>
-                {v.label}
-              </button>
+              <button key={v.id} role="radio" aria-checked={view === v.id} title={`${v.label} (${v.key})`} onClick={() => setView(v.id)} className={seg(view === v.id)}>{v.label}</button>
             ))}
           </div>
-          <select aria-label="Calendrier affiché" className="input h-8 w-auto py-0 text-sm" value={calendar} onChange={(e) => setCalendar(e.target.value)}>
-            <option value="tout">Tous mes calendriers</option>
-            {calOptions(null)}
-          </select>
-          {calendar !== "tout" && (
-            <select aria-label="Deuxième calendrier affiché en même temps" title="Afficher un deuxième calendrier en même temps" className="input h-8 w-auto py-0 text-sm" value={extra ? second : ""} onChange={(e) => setSecond(e.target.value)}>
-              <option value="">+ Ajouter un calendrier</option>
-              {calOptions(calendar)}
-            </select>
+          {multi && (
+            <div role="radiogroup" aria-label="Jours affichés" className="flex rounded-lg border hairline bg-surface p-0.5">
+              <button role="radio" aria-checked={allDays} className={seg(allDays)} title="Une ligne par jour, même vide (« libre »)" onClick={() => setAllDays(true)}>Tous les jours</button>
+              <button role="radio" aria-checked={!allDays} className={seg(!allDays)} title="Les jours vides consécutifs sont regroupés sur une ligne" onClick={() => setAllDays(false)}>Jours avec tâches</button>
+            </div>
+          )}
+          <div role="radiogroup" aria-label="Nombre de calendriers" className="flex rounded-lg border hairline bg-surface p-0.5">
+            <button role="radio" aria-checked={!double} className={seg(!double)} title={`Seulement ${base ? "le calendrier de l'équipe" : "votre calendrier"}`} onClick={() => setDouble(false)}>{base ? "L'équipe" : "Le mien"}</button>
+            <button role="radio" aria-checked={double} className={seg(double)} title="Afficher deux calendriers ensemble (le vôtre, une équipe, un calendrier partagé)" onClick={() => setDouble(true)}><Columns2 aria-hidden />Deux calendriers</button>
+          </div>
+          {double && (
+            <>
+              <select aria-label="Calendrier A" title="Calendrier A" className="input h-8 w-auto py-0 text-sm" value={calA.key} onChange={(e) => setA(e.target.value)}>
+                <option value={calA.key}>{calA.label}</option>
+                {options(calA.key).filter((o) => o.key !== calB?.key)}
+              </select>
+              {calB ? (
+                <select aria-label="Calendrier B" title="Calendrier B" className="input h-8 w-auto py-0 text-sm" value={calB.key} onChange={(e) => setB(e.target.value)}>
+                  {options(calA.key)}
+                </select>
+              ) : <span className="text-sm text-ink-3">Aucun autre calendrier accessible</span>}
+              <div role="radiogroup" aria-label="Disposition des deux calendriers" className="flex rounded-lg border hairline bg-surface p-0.5">
+                <button role="radio" aria-checked={!split} className={seg(!split)} title="Les deux calendriers dans les mêmes jours, une pastille de couleur par calendrier" onClick={() => setSplit(false)}><Layers aria-hidden />Superposés</button>
+                <button role="radio" aria-checked={split} className={seg(split)} title="Chaque jour coupé en deux : A à gauche, B à droite" onClick={() => setSplit(true)}><SquareSplitHorizontal aria-hidden />Côte à côte</button>
+              </div>
+              <button className="btn-icon" aria-label="Retirer le deuxième calendrier" title="Retirer le deuxième calendrier" onClick={() => setDouble(false)}><X aria-hidden /></button>
+            </>
           )}
           <DisplayMenu timed={timed} />
         </div>
+        {dual && (
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-2" aria-label="Légende des calendriers">
+            {[calA, calB!].map((x, i) => (
+              <span key={x.key} className="flex items-center gap-1.5">
+                <span aria-hidden className={`size-3 rounded-sm ${DOT[i]}`} />{sideBySide ? (i ? "À droite : " : "À gauche : ") : ""}{x.label}
+              </span>
+            ))}
+            <span className="text-ink-3">{sideBySide ? "chaque jour est coupé en deux" : "pastille de couleur sur chaque tâche"}</span>
+          </p>
+        )}
       </header>
-      <ErrorText error={ctx.error ?? tasks.error ?? tasks2.error ?? holidays.error ?? absences.error ?? absences2.error} />
+      <ErrorText error={ctx.error ?? tasksA.error ?? tasksB.error ?? holidays.error ?? absA.error ?? absB.error} />
 
       {loading && <Skeleton variant={timed ? "grille" : "mois"} />}
-      {!loading && view === "trimestre" && <Quarter day={day} {...grid} />}
+      {!loading && multi && <Months n={monthsOf(view)} day={day} allDays={allDays} {...grid} />}
       {!loading && view === "mois" && <MonthView day={day} {...grid} />}
       {!loading && timed && (
         <TimeGrid days={view === "jour" ? [day] : week}
@@ -227,7 +283,7 @@ export function Agenda({ me }: { me: Me }) {
       )}
 
       <p className="meta mt-4">
-        Raccourcis : <Kbd>1</Kbd>–<Kbd>4</Kbd> vues · <Kbd>t</Kbd> aujourd'hui · <Kbd>←</Kbd> <Kbd>→</Kbd> naviguer · <Kbd>n</Kbd> nouvelle tâche · <Kbd>a</Kbd> absence · fuseau {tz}
+        Raccourcis : <Kbd>5</Kbd> <Kbd>1</Kbd>–<Kbd>4</Kbd> vues · <Kbd>t</Kbd> aujourd'hui · <Kbd>←</Kbd> <Kbd>→</Kbd> naviguer · <Kbd>n</Kbd> nouvelle tâche · <Kbd>a</Kbd> absence · fuseau {tz}
       </p>
 
       {current && <TaskDialog key={current.task?.id ?? "new"} {...current} teams={(teams.data ?? []) as MyTeam[]} meId={me.id} onClose={closeDialog} />}
@@ -253,12 +309,14 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
           className={`legible flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
             ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
             ${t.important && !dl ? "important" : ""} ${off ? "line-through opacity-55" : ""}`}>
+          {c.dual && <span aria-label={e.src ? "Calendrier B" : "Calendrier A"} className={`size-2 shrink-0 rounded-full ${DOT[e.src]}`} />}
           {dl && <Flag aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
           {t.status === "fait" && <Check aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />}
           {!dl && t.startTime && <span className="shrink-0 tabular-nums opacity-80">{t.startTime}</span>}
           {dl && t.deadlineTime && <span className="shrink-0 tabular-nums opacity-80">{t.deadlineTime}</span>}
           <span className="min-w-[2.5rem] flex-1 truncate">{t.title}</span>
           {!compact && t.assignment && <Assignee t={t} meId={c.meId} short />}
+          <AvatarStack people={t.people} size={compact ? 14 : 16} className={t.assignment && !compact ? "" : "ml-auto"} />
           {!compact && team && <Users aria-hidden className="ml-auto size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
           {!compact && t.important && <Flame aria-hidden className="size-3.5 shrink-0 text-danger" strokeWidth={1.5} />}
           {!compact && t.reminders.length > 0 && <Bell aria-hidden className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
@@ -295,29 +353,58 @@ function HolidayTag({ h }: { h: Holiday }) {
   return <span className="halftone-tag truncate rounded px-1.5 py-0.5 text-xs text-ink-2" title={h.custom ? `${h.label} (jour de l'entreprise)` : `${h.label} (férié)`}>{h.label}</span>;
 }
 
-type GridProps = { today: string; weekends: boolean; d: Days; c: Ctx; onDay: (x: string) => void; onCreate: (x: string) => void };
-
 /**
- * 3 mois en colonnes, hauteur adaptée au contenu : un jour vide tient sur une ligne fine,
- * plusieurs jours vides consécutifs se replient en une seule ligne (« 12 – 18 · libre »).
+ * Contenu d'un jour (absences puis tâches). Côte à côte : deux colonnes teintées, A à gauche, B à droite.
+ * `limit` : nombre maximal de tâches par colonne, avec « + n autres » qui ouvre le jour.
  */
-function Quarter({ day, ...p }: GridProps & { day: string }) {
-  const months = [0, 1, 2].map((i) => addMonths(startOfMonth(day), i));
+function DayItems({ d, x, c, limit, compact = false, absences = true, onMore }: { d: Days; x: string; c: Ctx; limit?: number; compact?: boolean; absences?: boolean; onMore?: () => void }) {
+  const one = (src?: Src) => {
+    const items = (d.byDay.get(x) ?? []).filter((e) => src === undefined || e.src === src);
+    const abs = absences ? (d.absOf.get(x) ?? []).filter((a) => src === undefined || a.src === src) : [];
+    const shown = limit ? items.slice(0, limit) : items;
+    return (
+      <>
+        {abs.slice(0, limit ? 2 : undefined).map((a) => <AbsenceChip key={`${a.src}-${a.id}`} a={a} c={c} />)}
+        {shown.map((e) => <Chip key={`${e.src}-${e.kind}-${e.task.id}`} e={e} c={c} compact={compact || d.split} />)}
+        {items.length > shown.length && (
+          <button className="px-1.5 text-left text-xs text-ink-2 hover:text-ink" onClick={(ev) => { ev.stopPropagation(); onMore?.(); }}>
+            + {items.length - shown.length} autre{items.length - shown.length > 1 ? "s" : ""}
+          </button>
+        )}
+      </>
+    );
+  };
+  if (!d.split) return one();
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-3">
-      {months.map((m) => <MonthColumn key={m} month={m} {...p} />)}
+    <div className="grid grid-cols-2 gap-1">
+      {([0, 1] as const).map((s) => <div key={s} className={`min-h-6 min-w-0 space-y-1 rounded-md p-0.5 cal-tint-${s}`}>{one(s)}</div>)}
     </div>
   );
 }
 
-function MonthColumn({ month, today, weekends, d, c, onDay, onCreate }: GridProps & { month: string }) {
+type GridProps = { today: string; weekends: boolean; d: Days; c: Ctx; onDay: (x: string) => void; onCreate: (x: string) => void };
+
+/**
+ * 3 ou 5 mois en colonnes, hauteur adaptée au contenu. « Jours avec tâches » : un jour vide tient sur une ligne fine,
+ * plusieurs jours vides consécutifs se replient en une seule ligne (« 12 – 18 · libre »). « Tous les jours » : une ligne par jour.
+ */
+function Months({ n, day, allDays, ...p }: GridProps & { n: number; day: string; allDays: boolean }) {
+  const months = Array.from({ length: n }, (_, i) => addMonths(startOfMonth(day), i));
+  return (
+    <div className={`grid items-start gap-4 ${n === 5 ? "md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5" : "lg:grid-cols-3"}`}>
+      {months.map((m) => <MonthColumn key={m} month={m} allDays={allDays} {...p} />)}
+    </div>
+  );
+}
+
+function MonthColumn({ month, allDays, today, weekends, d, c, onDay, onCreate }: GridProps & { month: string; allDays: boolean }) {
   const days = visibleDays("trimestre", month).filter((x) => x.slice(0, 7) === month.slice(0, 7) && (weekends || !isWeekend(x)));
   const rows: ({ kind: "jour"; d: string } | { kind: "vide"; from: string; to: string; n: number })[] = [];
   for (const x of days) {
     const busy = (d.byDay.get(x)?.length ?? 0) > 0 || d.holidayOf.has(x) || d.absOf.has(x) || x === today;
     const last = rows.at(-1);
     if (busy) rows.push({ kind: "jour", d: x });
-    else if (last?.kind === "vide") Object.assign(last, { to: x, n: last.n + 1 });
+    else if (!allDays && last?.kind === "vide") Object.assign(last, { to: x, n: last.n + 1 });
     else rows.push({ kind: "vide", from: x, to: x, n: 1 });
   }
   const count = days.reduce((n, x) => n + (d.byDay.get(x)?.length ?? 0), 0);
@@ -332,7 +419,7 @@ function MonthColumn({ month, today, weekends, d, c, onDay, onCreate }: GridProp
           r.kind === "vide" ? (
             <li key={r.from}>
               <button onClick={() => onCreate(r.from)} title="Ajouter une tâche"
-                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : ""}`}>
+                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : isWeekend(r.from) && r.n === 1 ? "bg-surface-2/30" : ""}`}>
                 <span className="tabular-nums">{r.n === 1 ? `${dayName(r.from)} ${dayNum(r.from)}` : `${dayNum(r.from)} – ${dayNum(r.to)}`}</span>
                 <span>· {r.to < today ? "passé" : "libre"}</span>
               </button>
@@ -345,8 +432,7 @@ function MonthColumn({ month, today, weekends, d, c, onDay, onCreate }: GridProp
               </button>
               <div className="min-w-0 flex-1 space-y-1 pt-0.5" onClick={() => onCreate(r.d)}>
                 {d.holidayOf.get(r.d) && <HolidayTag h={d.holidayOf.get(r.d)!} />}
-                {d.absOf.get(r.d)?.map((a) => <AbsenceChip key={a.id} a={a} c={c} />)}
-                {(d.byDay.get(r.d) ?? []).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} />)}
+                <DayItems d={d} x={r.d} c={c} />
                 {r.d === today && !d.byDay.get(r.d)?.length && <p className="text-xs text-ink-3">Aujourd'hui · rien de prévu</p>}
               </div>
             </li>
@@ -369,8 +455,6 @@ function MonthView({ day, today, weekends, d, c, onDay, onCreate }: GridProps & 
       {weeks.map((w) => (
         <div key={w[0]} className="grid border-b hairline last:border-0" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))` }}>
           {w.map((x) => {
-            const items = d.byDay.get(x) ?? [];
-            const abs = d.absOf.get(x) ?? [];
             const h = d.holidayOf.get(x);
             const off = x.slice(0, 7) !== month;
             const isToday = x === today;
@@ -388,13 +472,7 @@ function MonthView({ day, today, weekends, d, c, onDay, onCreate }: GridProps & 
                   <Plus aria-hidden className="size-4 text-ink-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100" strokeWidth={1.5} />
                 </div>
                 {h && <HolidayTag h={h} />}
-                {abs.slice(0, 2).map((a) => <AbsenceChip key={a.id} a={a} c={c} />)}
-                {items.slice(0, 3).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} compact />)}
-                {items.length > 3 && (
-                  <button className="px-1.5 text-left text-xs text-ink-2 hover:text-ink" onClick={(e) => { e.stopPropagation(); onDay(x); }}>
-                    + {items.length - 3} autre{items.length > 4 ? "s" : ""}
-                  </button>
-                )}
+                <DayItems d={d} x={x} c={c} limit={3} compact onMore={() => onDay(x)} />
               </div>
             );
           })}
@@ -454,6 +532,9 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
   const fullAbs = (x: string) => (d.absOf.get(x) ?? []).filter((a) => a.period === "journee");
   // La ligne « Journée » n'apparaît que si elle a quelque chose à montrer.
   const showAllDay = days.some((x) => d.holidayOf.has(x) || allDayOf(x).length > 0 || fullAbs(x).length > 0);
+  // Côte à côte : chaque colonne de jour est coupée en deux moitiés (A, B) ; superposé : une seule.
+  const halves: Src[] = d.split ? [0, 1] : [0];
+  const half = (src: Src) => (d.split ? { left: `${src * 50}%`, width: "50%" } : { left: 0, width: "100%" });
   return (
     <div className="card overflow-hidden p-0">
       <div className="grid overflow-hidden border-b hairline [scrollbar-gutter:stable]" style={{ gridTemplateColumns: cols }}>
@@ -471,11 +552,11 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
           <div className="px-2 py-1.5 text-right text-xs text-ink-3">Journée</div>
           {days.map((x) => {
             const h = d.holidayOf.get(x);
+            const sub: Days = { ...d, byDay: new Map([[x, allDayOf(x)]]), absOf: new Map([[x, fullAbs(x)]]) };
             return (
               <div key={x} onClick={() => onCreate(x, null)} className={`flex min-h-8 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${x === today ? "bg-accent-soft/20" : isWeekend(x) ? "bg-surface-2/35" : ""}`}>
                 {h && <HolidayTag h={h} />}
-                {fullAbs(x).map((a) => <AbsenceChip key={a.id} a={a} c={c} />)}
-                {allDayOf(x).map((e) => <Chip key={`${e.kind}-${e.task.id}`} e={e} c={c} />)}
+                <DayItems d={sub} x={x} c={c} />
               </div>
             );
           })}
@@ -489,29 +570,32 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
             ))}
           </div>
           {days.map((x) => {
-            const timed = lanes(timedOf(x).map((e) => ({ e, start: minutes(e.task.startTime!), end: minutes(e.task.endTime!) })));
             const isToday = x === today;
             return (
               <div key={x} className={`relative border-l hairline ${isToday ? "bg-accent-soft/[0.14]" : isWeekend(x) || d.holidayOf.has(x) ? "bg-surface-2/35" : ""}`}>
+                {d.split && halves.map((s) => <div key={s} aria-hidden className={`pointer-events-none absolute inset-y-0 cal-tint-${s}`} style={half(s)} />)}
                 {Array.from({ length: n }, (_, i) => {
                   const hr = i + h0;
                   const offHours = !hours && (hr * 60 < minutes(work[0]) || hr * 60 >= minutes(work[1]));
                   return (
                     <div key={hr} onClick={() => onCreate(x, `${String(hr).padStart(2, "0")}:00`)} title={`Ajouter à ${hr}:00`} style={{ height: px }}
-                      className={`cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50 ${offHours ? "bg-surface-2/25" : ""}`} />
+                      className={`relative cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50 ${offHours ? "bg-surface-2/25" : ""}`} />
                   );
                 })}
                 {(d.absOf.get(x) ?? []).map((a) => {
                   const [s, e] = halfSpan(a, work);
                   return (
-                    <div key={a.id} className="absence-hatch pointer-events-none absolute inset-x-0 z-[2] border-y border-[color-mix(in_srgb,var(--color-shadow)_12%,transparent)]" style={{ top: y(s), height: Math.max(0, y(e) - y(s)) }}>
+                    <div key={`${a.src}-${a.id}`} className="absence-hatch pointer-events-none absolute z-[2] border-y border-[color-mix(in_srgb,var(--color-shadow)_12%,transparent)]" style={{ top: y(s), height: Math.max(0, y(e) - y(s)), ...half(d.split ? a.src : 0) }}>
                       <span className="pointer-events-auto m-1 block max-w-[calc(100%-8px)]"><AbsenceChip a={a} c={c} /></span>
                     </div>
                   );
                 })}
                 {x < today && <div aria-hidden className="past-hatch pointer-events-none absolute inset-0 z-[1]" />}
                 {isToday && nowMin > h0 * 60 && <div aria-hidden className="past-hatch pointer-events-none absolute inset-x-0 top-0 z-[1]" style={{ height: Math.min(y(nowMin), n * px) }} />}
-                {timed.map(({ e, start, end, lane, lanes: k }) => <Timed key={e.task.id} t={e.task} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} />)}
+                {halves.map((s) =>
+                  lanes(timedOf(x).filter((e) => !d.split || e.src === s).map((e) => ({ e, start: minutes(e.task.startTime!), end: minutes(e.task.endTime!) })))
+                    .map(({ e, start, end, lane, lanes: k }) => <Timed key={`${e.src}-${e.task.id}`} e={e} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} split={d.split} />),
+                )}
                 {isToday && nowMin >= h0 * 60 && nowMin <= h1 * 60 && (
                   <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent" style={{ top: y(nowMin) }}>
                     <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent" />
@@ -527,22 +611,27 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
   );
 }
 
-function Timed({ t, c, top, px, minutes: dur, lane, lanes: k }: { t: Task; c: Ctx; top: number; px: number; minutes: number; lane: number; lanes: number }) {
+function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entry; c: Ctx; top: number; px: number; minutes: number; lane: number; lanes: number; split: boolean }) {
+  const t = e.task;
   const h = Math.max(22, (dur / 60) * px - 2);
   const team = c.teamName(t.teamId);
   const off = t.status === "fait" || t.cancelled;
   const hover = useTaskHover({ task: t, team, meId: c.meId, onOpen: () => c.onOpen(t) });
+  // Position dans le jour (ou dans sa moitié, côte à côte) : couloirs pour les créneaux qui se chevauchent.
+  const span = split ? 50 : 100;
+  const base = split ? e.src * 50 : 0;
+  const dot: ReactNode = c.dual && <span aria-label={e.src ? "Calendrier B" : "Calendrier A"} className={`inline-block size-2 shrink-0 rounded-full ${DOT[e.src]}`} />;
   return (
     <>
       <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}`}
-        style={{ top, height: h, left: `calc(${(lane / k) * 100}% + 2px)`, width: `calc(${100 / k}% - 4px)`, ...taskSurface(t.labels) }}
+        style={{ top, height: h, left: `calc(${base + (lane / k) * span}% + 2px)`, width: `calc(${span / k}% - 4px)`, ...taskSurface(t.labels) }}
         className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
         {h < 40 ? (
-          <span className="flex min-w-0 items-center gap-1"><span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignment && <Assignee t={t} meId={c.meId} short />}</span>
+          <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignment && <Assignee t={t} meId={c.meId} short />}</span>
         ) : (
           <>
-            <span className="flex items-center gap-1 tabular-nums opacity-80">{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
+            <span className="flex items-center gap-1 overflow-hidden whitespace-nowrap tabular-nums opacity-80">{dot}{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
             <span className="block truncate">{t.title}</span>
             {t.assignment && <Assignee t={t} meId={c.meId} />}
             {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}
@@ -552,6 +641,7 @@ function Timed({ t, c, top, px, minutes: dur, lane, lanes: k }: { t: Task; c: Ct
           </>
         )}
         {t.important && <Flame aria-hidden className="absolute top-1 right-1 size-3.5 text-danger" strokeWidth={1.5} />}
+        {h >= 40 && <AvatarStack people={t.people} size={16} className="absolute right-1 bottom-1" />}
       </button>
       {hover.card}
     </>

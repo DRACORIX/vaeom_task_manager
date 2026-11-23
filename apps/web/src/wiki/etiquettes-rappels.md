@@ -2,9 +2,9 @@
 # Étiquettes et rappels
 
 ## Les étiquettes
-Elles classent vos tâches à votre façon (« Client », « Administratif », « À relire »…). Elles sont **personnelles** : les autres ne peuvent pas les utiliser.
+Elles classent vos tâches à votre façon (« Urgent », « Réunion », « À relancer »…). **Mes étiquettes** (menu Personnel) sont **personnelles** : elles ne servent qu'à vos tâches personnelles et les autres ne les voient pas. Chaque équipe a ses propres étiquettes (onglet **Étiquettes** de son espace), pour ses tâches.
 
-**Dix étiquettes proposées** sont créées avec chaque nouveau compte : Urgent, Important, Facultatif, En attente, Bloqué, À relancer, Client, Réunion, Administratif, Juridique. Modifiez-les ou supprimez-les librement. S'il en manque, **Ajouter les étiquettes proposées** (page Étiquettes) recrée seulement celles qui manquent.
+**Dix étiquettes proposées** sont créées avec chaque nouveau compte : Urgent, Important, Facultatif, En attente, Bloqué, À relancer, Réunion, Rendez-vous, Idée, Suivi (valables en solo comme en équipe ; chaque nouvelle équipe les reçoit aussi). Modifiez-les ou supprimez-les librement. S'il en manque, **Ajouter les étiquettes proposées** (page Étiquettes) recrée seulement celles qui manquent.
 
 **Tâches → Étiquettes → Nouvelle étiquette**. Une étiquette se compose de couches que vous réglez séparément :
 

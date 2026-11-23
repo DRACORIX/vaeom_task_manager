@@ -6,6 +6,9 @@ Cliquer sur votre nom en bas du menu.
 ## Profil
 Modifier **prénom**, **nom** et **e-mail** (facultatif, il permet aussi de se connecter), puis **Enregistrer**. L'identifiant de connexion ne change pas.
 
+## Photo de profil
+**Ajouter une photo** (PNG, JPEG ou WebP) : elle est recadrée en carré et réduite par votre navigateur, puis vérifiée par le serveur (vrai format, taille, dimensions). **Changer** ou **Retirer** à tout moment. Sans photo, une **pastille** affiche vos initiales sur **votre couleur**, unique dans l'application (deux personnes n'ont pas la même). Votre pastille apparaît en bas du menu et sur les tâches qui vous concernent, pour les autres personnes connectées.
+
 ## Affichage
 Les réglages proposés après l'inscription, modifiables ici à tout moment :
 - **Votre journée habituelle** (début et fin) : repère du « temps prévu » et des heures de l'agenda ;

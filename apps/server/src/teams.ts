@@ -6,6 +6,7 @@ import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamIn
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
+import { seedTeamLabels } from "./labels.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { displayName } from "./users.js";
 
@@ -63,7 +64,11 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
   app.post("/api/admin/teams", { config: { role: "gestion" } }, async (req, reply) => {
     const b = parse(TeamInput, req.body);
     if (db.prepare("SELECT 1 FROM teams WHERE name=?").get(b.name)) throw new HttpError(409, "Une équipe porte déjà ce nom");
-    const id = Number(db.prepare("INSERT INTO teams(name,description,created_at) VALUES(?,?,?)").run(b.name, b.description, now()).lastInsertRowid);
+    const id = tx(db, () => {
+      const id = Number(db.prepare("INSERT INTO teams(name,description,created_at) VALUES(?,?,?)").run(b.name, b.description, now()).lastInsertRowid);
+      seedTeamLabels(db, id); // étiquettes proposées, modifiables par qui a « Gérer les étiquettes »
+      return id;
+    });
     audit(db, req, "equipe.creee", b.name);
     return reply.code(201).send(detail(db, id));
   });
@@ -116,6 +121,9 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     // Personne n'entre dans une équipe sans son accord : un responsable invite ; seul l'administrateur ajoute directement.
     if (!prev && !isStaff(req.user!.role)) throw new HttpError(403, "Invitez la personne : elle devra accepter");
     if (!isStaff(req.user!.role) && prev?.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur modifie un responsable");
+    const mine = memberOf(db, id, req.user!.id);
+    if (!isStaff(req.user!.role) && userId === req.user!.id) throw new HttpError(403, "Vos propres droits sont réglés par un responsable ou un administrateur");
+    if (!isStaff(req.user!.role) && mine && (b.perms & ~(prev?.perms ?? 0) & ~mine.perms) !== 0) throw new HttpError(403, "Vous ne pouvez pas donner un droit que vous n'avez pas");
     const perms = normalizePerms(b.perms, b.role);
     db.prepare(
       "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
@@ -166,6 +174,8 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     manageOr404(req, id);
     const b = parse(InvitationInput, req.body);
     if (!isStaff(req.user!.role) && b.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur nomme les responsables");
+    const inviter = memberOf(db, id, req.user!.id);
+    if (!isStaff(req.user!.role) && inviter && (normalizePerms(b.perms, b.role) & ~inviter.perms) !== 0) throw new HttpError(403, "Vous ne pouvez pas donner un droit que vous n'avez pas");
     const u = db.prepare("SELECT username, disabled_at FROM users WHERE id=?").get(b.userId) as { username: string; disabled_at: string | null } | undefined;
     if (!u || u.disabled_at) throw new HttpError(404, "Utilisateur introuvable");
     if (req.user!.role === "sous_admin" && b.userId === req.user!.id) throw new HttpError(403, "Un sous-administrateur ne s'invite pas lui-même");

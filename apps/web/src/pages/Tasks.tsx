@@ -6,6 +6,7 @@ import { api } from "../api";
 import { ErrorText, PageHeader } from "../components/Form";
 import { Halftone } from "../components/Halftone";
 import { LabelBadge, cardGradient } from "../components/LabelBadge";
+import { AvatarStack } from "../components/Avatar";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useToast } from "../components/Toast";
 import { usePrefs } from "../lib/prefs";
@@ -26,11 +27,15 @@ const colOf = (t: Pick<Task, "status" | "cancelled">): Col => (t.cancelled ? "an
 const patchFor = (to: Col) => (to === "annule" ? { cancelled: true } : { status: to, cancelled: false });
 type Move = { task: Task; to: Col };
 
-export function Tasks({ me }: { me: Me }) {
+/**
+ * Tableau des tâches. Sans `teamId` : mes tâches personnelles uniquement (le perso est séparé de l'équipe).
+ * Avec `teamId` : les tâches de l'équipe (espace d'équipe) ; `canAdd` = droit « Ajouter » (revérifié par le serveur).
+ */
+export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; canAdd?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { prefs, save: savePrefs } = usePrefs();
-  const q = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks() });
+  const q = useQuery({ queryKey: ["tasks", "liste", teamId ?? "moi"], queryFn: () => api.tasks(teamId ? { team: teamId } : { owner: me.id }) });
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const invalidate = () => qc.invalidateQueries({ queryKey: ["tasks"] });
   const create = useMutation({ mutationFn: api.createTask, onSuccess: invalidate });
@@ -45,7 +50,7 @@ export function Tasks({ me }: { me: Me }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    create.mutate({ title }, { onSuccess: () => setTitle("") });
+    create.mutate({ title, teamId: teamId ?? null }, { onSuccess: () => setTitle("") });
   };
   /**
    * Déplacement validé : appel serveur (qui revérifie le droit). La notification ne s'affiche que si la tâche
@@ -78,10 +83,11 @@ export function Tasks({ me }: { me: Me }) {
 
   return (
     <>
-      <PageHeader title="Tâches" intro="Glissez une carte d'une colonne à l'autre, ou utilisez les flèches. Cliquez une carte pour l'ouvrir." />
+      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"}
+        intro={`${teamId ? "Les tâches du calendrier de l'équipe, visibles de ses membres." : "Vos tâches personnelles, privées. Les tâches d'équipe sont dans le menu Équipe."} Glissez une carte d'une colonne à l'autre, ou utilisez les flèches.`} />
       <form onSubmit={submit} className="mb-6 flex max-w-3xl gap-2">
-        <input className="input" placeholder="Nouvelle tâche" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Titre de la nouvelle tâche" />
-        <button className="btn-primary shrink-0" disabled={create.isPending || !title.trim()} title={title.trim() ? undefined : "Saisissez d'abord un titre"}><Plus aria-hidden />Ajouter</button>
+        <input className="input" placeholder={teamId ? "Nouvelle tâche de l'équipe" : "Nouvelle tâche personnelle"} maxLength={200} value={title} disabled={!canAdd} onChange={(e) => setTitle(e.target.value)} aria-label="Titre de la nouvelle tâche" />
+        <button className="btn-primary shrink-0" disabled={!canAdd || create.isPending || !title.trim()} title={!canAdd ? "Droit « Ajouter des tâches » requis dans cette équipe" : title.trim() ? undefined : "Saisissez d'abord un titre"}><Plus aria-hidden />Ajouter</button>
       </form>
       <ErrorText error={q.error ?? create.error ?? patch.error ?? del.error} />
       <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -157,6 +163,7 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDele
       </div>
       {t.labels.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{t.labels.map((l) => <LabelBadge key={l.id} label={l} />)}</div>}
       <div className="mt-2.5 flex items-center gap-1 border-t hairline pt-2">
+        <AvatarStack people={t.people} size={18} />
         <span className="flex min-w-0 items-center gap-1 text-xs text-ink-3"><UserRound aria-hidden className="size-3.5 shrink-0" strokeWidth={1.5} /><span className="truncate">{t.ownerId === meId ? "Créée par vous" : `Créée par ${t.ownerName}`}</span></span>
         {confirmDel ? (
           <span className="ml-auto flex items-center gap-1">

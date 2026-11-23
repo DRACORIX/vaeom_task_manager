@@ -3,8 +3,17 @@
 
 Une **équipe** (un service, un projet) possède un **calendrier partagé**. On vous y **invite** (administrateur ou responsable) : vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte), et l'invitation apparaît en haut du tableau de bord et de **Mes équipes**, avec **Accepter** ou **Refuser**. Rien ne change tant que vous n'avez pas accepté.
 
+## L'espace de l'équipe
+Le personnel et l'équipe sont **séparés**. Le menu **Équipe** liste **Mes équipes**, puis chaque équipe dont vous êtes membre. Une équipe ouvre son **espace**, avec quatre onglets :
+- **Tâches** : les tâches de l'équipe, en colonnes (À faire, En cours, Fait, Annulée) ;
+- **Agenda** : le calendrier de l'équipe ; avec **Deux calendriers**, vous pouvez afficher votre agenda personnel (ou un calendrier partagé) à côté ou superposé. Votre agenda n'est montré qu'à vous, même affiché ici ;
+- **Étiquettes** : les étiquettes de l'équipe, communes à ses membres ;
+- **Membres** : membres, responsable et droits de chacun.
+
+La première visite affiche un encadré : ce qui est partagé avec l'équipe, ce qui reste privé, quels boutons utiliser.
+
 ## Mes équipes
-Le menu **Équipe → Mes équipes** est toujours là. Il liste les équipes dont vous êtes membre : leurs membres, leur responsable et les droits de chacun, avec un bouton **Calendrier de l'équipe** qui ouvre l'agenda sur ce calendrier. Si vous n'êtes que membre, la page est en lecture seule. Sans équipe, la page l'indique : « Vous ne gérez aucune équipe et n'êtes rattaché(e) à aucune équipe ».
+**Équipe → Mes équipes** est toujours là. Il liste les équipes dont vous êtes membre, leurs membres et les droits, avec **Ouvrir l'espace de l'équipe**. Si vous n'êtes que membre, la page est en lecture seule. Sans équipe, la page l'indique : « Vous ne gérez aucune équipe et n'êtes rattaché(e) à aucune équipe ».
 
 ## Vos droits sur le calendrier de l'équipe
 | Droit | Vous pouvez |
@@ -15,11 +24,15 @@ Le menu **Équipe → Mes équipes** est toujours là. Il liste les équipes don
 | Replanifier | Changer la date et les horaires |
 | Supprimer | Supprimer une tâche de l'équipe |
 | Gérer les membres | Ajouter, retirer des membres, régler leurs droits |
+| Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe |
 
 Vous gardez toujours **tous les droits** sur les tâches que **vous** avez créées.
 
 ## Ajouter une tâche à l'équipe
-**Nouvelle tâche** → **Calendrier : Équipe X** (ou **Le mien (privé)** pour une tâche personnelle). Le choix n'apparaît que si vous avez le droit « Ajouter des tâches », donné par défaut à chaque membre.
+Dans l'espace de l'équipe, onglet **Tâches** (champ « Nouvelle tâche de l'équipe ») ou **Agenda** (**Nouvelle tâche**) : la tâche va directement dans le calendrier de l'équipe. Il faut le droit « Ajouter des tâches », donné par défaut à chaque membre.
+
+## Étiquettes de l'équipe
+Une équipe a **ses propres étiquettes**, distinctes de vos étiquettes personnelles. Une tâche d'équipe ne porte que des étiquettes de son équipe ; une tâche personnelle, que les vôtres. Une nouvelle équipe reçoit les étiquettes proposées (Urgent, Important, Réunion…). Les créer, les modifier ou les supprimer demande le droit **Gérer les étiquettes** (les responsables l'ont d'office) ; les poser sur une tâche demande le droit « Modifier ».
 
 ## Attribuer une tâche à quelqu'un
 Dans une tâche d'équipe, **Attribuer à** : choisissez un membre de l'équipe (ou vous-même). Le jour et l'heure indiqués lui sont **proposés**. Un membre peut attribuer une tâche au responsable, et inversement.
@@ -43,4 +56,4 @@ Dans **Mes équipes**, vous pouvez :
 Nommer d'autres responsables reste réservé aux administrateurs.
 
 ## Ce que l'équipe ne voit pas
-Vos **tâches personnelles**. Seul le calendrier de l'équipe est partagé.
+Vos **tâches personnelles**, vos **étiquettes personnelles** et vos **rappels**. Seul le calendrier de l'équipe est partagé.

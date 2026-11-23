@@ -14,7 +14,9 @@ export function exportUser(db: Db, userId: number) {
   const u = db.prepare("SELECT username, first_name, last_name, email, role, sub_admin, created_at FROM users WHERE id=?").get(userId) as
     { username: string; first_name: string; last_name: string; email: string | null; role: string; sub_admin: number; created_at: string };
   const prefs = db.prepare("SELECT data FROM user_prefs WHERE user_id=?").get(userId) as { data: string } | undefined;
-  const labelsOf = db.prepare("SELECT l.name FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id=? ORDER BY l.name");
+  // Étiquettes d'équipe exportées seulement si la personne est encore membre avec « voir ».
+  const labelsOf = db.prepare(`SELECT l.name FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id=?
+    AND (l.team_id IS NULL OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id=l.team_id AND m.user_id=${Number(userId)} AND (m.perms & 1) = 1)) ORDER BY l.name`);
   const remindersOf = db.prepare(
     "SELECT anchor, offset_minutes offsetMinutes, at_local at, repeat_every repeat, repeat_until until, urgency, fire_at fireAt, dismissed_at dismissedAt FROM reminders WHERE task_id=? AND user_id=?",
   );

@@ -2,6 +2,38 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.13.0f — 2026-11-23
+**Photos de profil et pastilles**
+- **Photo de profil** (Compte) : PNG, JPEG ou WebP, recadrée en 256 × 256 par le navigateur ; le serveur vérifie le vrai format dans les octets, le poids (150 Ko) et les dimensions, la stocke et la sert lui-même (type fixé, sans exécution possible). **Retirer** revient aux initiales. Migration 16.
+- Sans photo : **initiales sur une couleur unique** par personne, attribuée par le serveur (plus petit rang libre), 36 couleurs sourdes indépendantes du thème.
+- **Pastilles** sur les tâches qui concernent une autre personne (auteur, personne attribuée, qui a attribué), dans l'agenda, les tâches et la fiche au survol ; en ligne, chevauchées de plus en plus serrées ; au-delà de 5, une seule pastille avec le nombre. Pastille aussi sur le bouton du profil.
+
+**Sécurité (revues de la v0.12.0)**
+- Un ancien membre auteur d'une tâche d'équipe ne voit plus et ne pose plus les étiquettes de l'équipe (ni dans son export).
+- Un membre qui gère les membres ne peut plus donner un droit qu'il n'a pas, ni changer ses propres droits.
+- Migration 15 : contrôle des clés étrangères limité aux tables reconstruites.
+- Photo de profil (revue de la v0.13.0) : rien ne doit suivre la fin de l'image (pas de données cachées), 10 envois par minute au plus, photo d'un compte désactivé plus servie.
+- Test « tâche passée » rendu indépendant de l'heure (il échouait entre 1 h et 3 h du matin).
+
+## v0.12.0f — 2026-11-23
+**Personnel et équipe séparés**
+- Menu **Personnel** (Mon agenda, Mes tâches, Mes étiquettes, Partages) : uniquement vos tâches personnelles. Le tableau de bord garde les deux.
+- **Espace d'équipe** (menu Équipe → nom de l'équipe) : onglets **Tâches**, **Agenda**, **Étiquettes**, **Membres**. L'agenda d'équipe peut afficher votre agenda personnel en même temps.
+- **Étiquettes d'équipe** : propres à chaque équipe, proposées à sa création, gérées avec le nouveau droit **Gérer les étiquettes** (responsables d'office). Une tâche d'équipe ne porte que les étiquettes de son équipe, une tâche personnelle que celles de son propriétaire. Migration 15 : les étiquettes personnelles posées sur des tâches d'équipe sont copiées dans l'équipe.
+- Encadré de **première visite** (agenda personnel, espace d'équipe) : ce qui est privé, ce qui est partagé, quels boutons utiliser.
+
+**Agenda**
+- **Deux calendriers** au choix (A et B parmi le vôtre, vos équipes, les calendriers partagés), **superposés** (pastille de couleur) ou **côte à côte** (jour coupé en deux, fonds de couleur), avec **légende** et bouton **×** pour retirer le second.
+- Vue **5 mois** (touche 5) ; en 3 et 5 mois, bouton **Tous les jours / Jours avec tâches**.
+- Flèches et **Aujourd'hui** à position fixe, à gauche du titre : elles ne bougent plus quand la période change.
+- **Fiche au survol** réorganisée : Ouvrir en haut à droite, titre en gras, étiquettes puis équipe, description encadrée, informations une par ligne (créée par, attribuée à, attribuée par, statut et heure de la réponse), actions rapides sur une ligne.
+
+**Corrections**
+- « Étiquette inconnue » en enregistrant une tâche créée par quelqu'un d'autre : la tâche portait une étiquette personnelle de son auteur, que le serveur refusait au nom d'une autre personne. Les étiquettes appartiennent désormais au calendrier de la tâche.
+- Étiquettes proposées neutres (solo et équipe) : Juridique, Client et Administratif remplacés par Rendez-vous, Idée et Suivi (les étiquettes existantes ne sont pas touchées).
+- Encadrés de l'aide : rectangle simple avec un contour plus foncé.
+- Migration 15, à savoir : les étiquettes personnelles d'une personne qui avait accès à un calendrier partagé sont retirées des tâches de ce calendrier, et les étiquettes personnelles posées sur des tâches d'équipe sont remplacées par leurs copies d'équipe (sauvegarde automatique de la base avant migration).
+
 ## v0.11.0f — 2026-11-22
 **Notifications**
 - La **cloche** regroupe désormais les **notifications** et les rappels : invitation à une équipe, partage de calendrier, **tâche attribuée** (par qui, pour quand) et chaque réponse (acceptée, en attente, autre date proposée, refusée, date acceptée, date changée). Cliquer ouvre l'objet et marque la notification lue ; **Tout marquer lu**. Migration 14.

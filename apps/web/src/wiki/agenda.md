@@ -1,15 +1,17 @@
 <!-- titre: L'agenda | public: tous | ordre: 3 -->
 # L'agenda
 
+Le menu **Personnel → Mon agenda** montre **votre calendrier personnel**, privé. Les tâches d'une équipe sont dans son espace (menu **Équipe**, onglet Agenda). La première visite affiche un encadré qui rappelle ce qui est privé et ce qui est partagé ; **J'ai compris** le masque.
+
 ## Choisir une vue
-- **3 mois** : trois mois côte à côte, un jour par ligne. Les jours **vides se replient** (« 12 – 18 · libre ») et les jours chargés se déplient : on voit tout de suite ce qu'il y a à faire.
+- **5 mois** et **3 mois** : les mois en colonnes, un jour par ligne. Le bouton **Tous les jours / Jours avec tâches** choisit l'affichage : une ligne pour chaque jour (les jours vides marqués « libre » ou « passé »), ou les jours **vides repliés** (« 12 – 18 · libre ») pour voir tout de suite ce qu'il y a à faire.
 - **Mois** : vue d'ensemble, jusqu'à 3 tâches par jour, puis « + N autres ».
 - **Semaine** : heure par heure. La ligne **Journée** (tâches sans heure, échéances, fériés, absences) n'apparaît que si elle contient quelque chose.
 - **Jour** : une seule journée, heure par heure.
 
 Dans la vue Mois, cliquer sur le numéro d'un jour ouvre ce jour.
 
-En haut : la période, les flèches et **Aujourd'hui**, puis **Absence** et **Nouvelle tâche**. En dessous : la vue, le calendrier affiché et le menu **Affichage**.
+En haut : les flèches et **Aujourd'hui** (toujours au même endroit, à gauche : on peut cliquer plusieurs fois de suite pour avancer de plusieurs semaines), la période, puis **Absence** et **Nouvelle tâche**. En dessous : la vue, les calendriers affichés et le menu **Affichage**.
 
 **Menu Affichage** :
 - **Semaine par semaine** (lundi → vendredi, ou dimanche) ;
@@ -41,13 +43,15 @@ Ces choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos 
 | Texte barré, estompé | Tâche annulée |
 | Étiquette à points | Jour férié ou jour de fermeture de l'entreprise |
 
-## Choisir les calendriers affichés
-La liste en haut propose :
-- **Tous mes calendriers** ;
-- **Le mien** ;
-- une **équipe** en particulier.
+## Un ou deux calendriers
+- **Le mien** (ou **L'équipe** dans l'espace d'une équipe) : ce calendrier seulement.
+- **Deux calendriers** : deux listes, **A** et **B**, pour choisir n'importe quelle paire parmi le vôtre, vos équipes et les calendriers qu'on vous a partagés (le mien + une équipe, le mien + celui d'une collègue, une équipe + celui d'une collègue…). Deux calendriers au plus à la fois.
+  - **Superposés** : les deux dans les mêmes jours ; une **pastille de couleur** devant chaque tâche indique son calendrier.
+  - **Côte à côte** : chaque jour est **coupé en deux**, A à gauche, B à droite, chacun sur un fond de sa couleur.
+  - Une **légende** sous la barre rappelle quelle couleur correspond à quel calendrier.
+  - **×** retire le deuxième calendrier.
 
-**Deux calendriers à la fois** : après avoir choisi un calendrier, une deuxième liste **+ Ajouter un calendrier** permet d'en afficher un second en même temps (par exemple **Le mien** et **Équipe Compta**, ou une équipe et le **Calendrier de …** d'une collègue). Revenir à « Ajouter un calendrier » le retire.
+Les choix sont mémorisés sur ce navigateur. Une nouvelle tâche va dans le calendrier **A**.
 
 ## Ajouter une tâche
 - Bouton **Nouvelle tâche** ou touche `n`.
@@ -62,12 +66,15 @@ La liste en haut propose :
 
 **Annuler** ou `Échap` : rien n'est enregistré.
 
+## Pastilles des personnes
+Une tâche qui concerne **quelqu'un d'autre que vous** (créée par une autre personne, attribuée, ou venant d'un calendrier partagé) porte la **pastille** de chaque personne : sa photo, ou ses initiales sur sa couleur. Plusieurs personnes : les pastilles se chevauchent de gauche à droite, de plus en plus serrées ; au-delà de 5, une seule pastille avec le nombre. Le survol donne les noms.
+
 ## Au survol d'une tâche
-Laisser la souris sur une tâche (ou y aller au clavier) ouvre une fiche : date, horaires, description, échéance, durée, rappels, équipe, étiquettes et **qui l'a créée**. Boutons :
-- **Faite** (ou **Rouvrir**) ;
-- **Déplacer** : choisir un autre jour et une autre heure, la durée est conservée ;
-- **Annuler la tâche** (ou **Rétablir**) : elle reste visible, barrée ;
-- **Ouvrir** : la fenêtre complète.
+Laisser la souris sur une tâche (ou y aller au clavier) ouvre une fiche :
+- en haut : la date et l'heure, **Ouvrir** (la fenêtre complète) à droite, et le **titre en gras** ;
+- puis les **étiquettes**, l'**équipe**, la **description** dans un cadre ;
+- puis les informations, **une par ligne** : échéance, durée, rappels, **créée par** (et quand), **attribuée à**, **attribuée par** (et quand), **statut** de l'attribution (et l'heure de la réponse), faite le ;
+- en bas, sur une ligne, les actions rapides : **Faite** (ou **Rouvrir**), **Déplacer** (autre jour, autre heure, durée conservée), **Annuler** (ou **Rétablir**) : la tâche reste visible, barrée.
 
 Chaque action affiche une notification avec **Annuler l'action**. Un bouton grisé indique, au survol, le droit qui manque.
 
@@ -106,4 +113,4 @@ Les horaires suivent le fuseau de l'entreprise : une réunion à 9 h reste à 9 
 En vue **Semaine** ou **Jour** limitée aux heures habituelles, la grille **remplit la hauteur de l'écran** : plus de place par heure, pas de vide en dessous. Les tâches hautes affichent alors plus de détails (étiquettes, début de la description), sans agrandir le texte.
 
 ## Calendrier d'une autre personne
-Si quelqu'un vous a partagé son calendrier (menu **Partages**), choisissez **Calendrier de …** dans la liste des calendriers : vous voyez ses tâches personnelles et ses absences, avec les droits qu'il vous a donnés.
+Si quelqu'un vous a partagé son calendrier (menu **Partages**), choisissez **Deux calendriers**, puis **Calendrier de …** en A ou en B : vous voyez ses tâches personnelles et ses absences, avec les droits qu'il vous a donnés. Ses étiquettes restent les siennes : vous les voyez sans pouvoir les changer.

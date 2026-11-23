@@ -32,6 +32,9 @@
   --color-ok-soft: #dcebdc;
   --color-alert: #7a1f2e; /* texte « journée surchargée » */
   --color-shadow: #402c18; /* ombres et décor */
+  /* Deux calendriers affichés ensemble (agenda) : A et B, distincts des couleurs d'accent des thèmes. */
+  --color-cal-a: #2f7d6d;
+  --color-cal-b: #b7791f;
 
   --ease-paper: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
@@ -114,6 +117,8 @@
   --color-ok-soft: #1d3b27;
   --color-alert: #ff9eac;
   --color-shadow: #000000;
+  --color-cal-a: #5fb3a1;
+  --color-cal-b: #e0a84a;
 }
 
 body {
@@ -369,4 +374,12 @@ dialog[open]::backdrop {
 /* Texte posé sur une trame (hachures, motif d'étiquette) : léger halo de la couleur du fond pour le détacher. */
 .legible {
   text-shadow: 0 0 2px var(--glow, var(--color-surface)), 0 0 4px var(--glow, var(--color-surface)), 0 0 7px var(--glow, color-mix(in srgb, var(--color-surface) 70%, transparent));
+}
+
+/* Agenda à deux calendriers : fond teinté de chaque moitié (côte à côte) et pastille de couleur (superposés). */
+.cal-tint-0 {
+  background: color-mix(in srgb, var(--color-cal-a) 11%, transparent);
+}
+.cal-tint-1 {
+  background: color-mix(in srgb, var(--color-cal-b) 13%, transparent);
 }

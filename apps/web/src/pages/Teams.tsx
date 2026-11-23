@@ -1,4 +1,4 @@
-import { type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
+import { ALL_PERMS, type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Crown, MailPlus, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
 import { Link } from "react-router";
@@ -74,7 +74,7 @@ export function Teams({ me }: { me: Me }) {
   );
 }
 
-function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: number; admin: boolean; manage: boolean; chief: boolean; meId: number; onDeleted: () => void }) {
+export function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: number; admin: boolean; manage: boolean; chief: boolean; meId: number; onDeleted: () => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["team", id], queryFn: () => api.team(id) });
   const set = (t: TeamDetail) => {
@@ -86,7 +86,7 @@ function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: number; 
   const remove = useMutation({ mutationFn: (userId: number) => api.removeMember(id, userId), onSuccess: set });
   const invitations = useQuery({ queryKey: ["team-invitations", id], queryFn: () => api.teamInvitations(id), enabled: manage });
   const refreshInv = () => qc.invalidateQueries({ queryKey: ["team-invitations", id] });
-  const invite = useMutation({ mutationFn: (b: { userId: number; role: "responsable" | "membre" }) => api.invite(id, { ...b, perms: b.role === "responsable" ? 63 : DEFAULT_PERMS }), onSuccess: refreshInv });
+  const invite = useMutation({ mutationFn: (b: { userId: number; role: "responsable" | "membre" }) => api.invite(id, { ...b, perms: b.role === "responsable" ? ALL_PERMS : DEFAULT_PERMS }), onSuccess: refreshInv });
   const revoke = useMutation({ mutationFn: (invId: number) => api.revokeInvitation(id, invId), onSuccess: refreshInv });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const del = useMutation({
@@ -108,7 +108,7 @@ function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: number; 
           <p className="text-sm text-ink-2">{t.members} membre{t.members > 1 ? "s" : ""}{t.managers.length ? ` · responsable : ${t.managers.join(", ")}` : " · aucun responsable"}</p>
         </div>
         {t.list.some((m) => m.userId === meId) && (
-          <Link to={`/agenda?calendrier=equipe:${id}`} className="btn-secondary"><CalendarDays aria-hidden />Calendrier de l'équipe</Link>
+          <Link to={`/equipes/${id}`} className="btn-secondary"><CalendarDays aria-hidden />Ouvrir l'espace de l'équipe</Link>
         )}
         {admin && !confirmDelete && <button className="btn-danger" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Supprimer l'équipe</button>}
         {confirmDelete && (
@@ -168,7 +168,7 @@ function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: number; 
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
                     {admin && (
                       <button className="btn-icon" title={m.role === "responsable" ? "Repasser membre" : "Nommer responsable"} aria-label={m.role === "responsable" ? `Repasser ${m.displayName} membre` : `Nommer ${m.displayName} responsable`}
-                        onClick={() => member.mutate({ userId: m.userId, role: m.role === "responsable" ? "membre" : "responsable", perms: m.role === "responsable" ? DEFAULT_PERMS : 63 })}>
+                        onClick={() => member.mutate({ userId: m.userId, role: m.role === "responsable" ? "membre" : "responsable", perms: m.role === "responsable" ? DEFAULT_PERMS : ALL_PERMS })}>
                         <Crown aria-hidden />
                       </button>
                     )}

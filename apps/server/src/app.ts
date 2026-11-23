@@ -6,6 +6,7 @@ import Fastify from "fastify";
 import { randomUUID } from "node:crypto";
 import { auditRoutes } from "./audit.js";
 import { authRoutes } from "./auth.js";
+import { avatarRoutes } from "./avatars.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { security } from "./security.js";
@@ -59,6 +60,7 @@ export async function buildApp(cfg: Config, db: Db) {
   await prefsRoutes(app, db);
   await absenceRoutes(app, db);
   await notificationRoutes(app, db);
+  await avatarRoutes(app, db);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });

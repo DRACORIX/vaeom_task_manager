@@ -14,30 +14,35 @@ const EMOJIS = ["🚨", "⭐", "📌", "💼", "📞", "⚖️", "🏛️", "�
 const toInput = (d: Draft): LabelInput => ({ ...d, emoji: d.emoji || null });
 const fromLabel = (l: Label): Draft => ({ name: l.name, icon: l.icon, emoji: l.emoji ?? "", fill: l.fill, outline: l.outline, pattern: l.pattern, patternColor: l.patternColor, text: l.text });
 
-export function Labels() {
+/**
+ * Étiquettes personnelles, ou d'une équipe (`teamId`). Équipe : visibles des membres, gérées par qui a le droit
+ * « Gérer les étiquettes » (`canManage`, revérifié par le serveur à chaque action).
+ */
+export function Labels({ teamId, canManage = true }: { teamId?: number; canManage?: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["labels"], queryFn: api.labels });
+  const q = useQuery({ queryKey: ["labels", teamId ?? "moi"], queryFn: () => api.labels(teamId) });
+  const can = !teamId || canManage;
   const [edit, setEdit] = useState<{ id: number | null; d: Draft } | null>(null);
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["labels"] });
     qc.invalidateQueries({ queryKey: ["tasks"] });
   };
   const save = useMutation({
-    mutationFn: () => (edit!.id ? api.updateLabel(edit!.id, toInput(edit!.d)) : api.createLabel(toInput(edit!.d))),
+    mutationFn: () => (edit!.id ? api.updateLabel(edit!.id, toInput(edit!.d), teamId) : api.createLabel(toInput(edit!.d), teamId)),
     onSuccess: () => {
       refresh();
       setEdit(null);
     },
   });
-  const del = useMutation({ mutationFn: api.deleteLabel, onSuccess: refresh });
+  const del = useMutation({ mutationFn: (id: number) => api.deleteLabel(id, teamId), onSuccess: refresh });
   // Étiquettes proposées (Urgent, Important, Facultatif…) : le serveur ajoute celles dont le nom manque et dit combien.
   const toast = useToast();
   const missing = q.isSuccess ? DEFAULT_LABELS.filter((l) => !q.data.some((x) => x.name === l.name)).length : 0;
   const seed = useMutation({
-    mutationFn: api.addDefaultLabels,
+    mutationFn: () => api.addDefaultLabels(teamId),
     onSuccess: (r) => {
       refresh();
-      toast({ message: r.added ? `${r.added} étiquette${r.added > 1 ? "s" : ""} ajoutée${r.added > 1 ? "s" : ""}` : "Aucune étiquette ajoutée : vous les avez déjà (ou la limite de 100 est atteinte)" });
+      toast({ message: r.added ? `${r.added} étiquette${r.added > 1 ? "s" : ""} ajoutée${r.added > 1 ? "s" : ""}` : `Aucune étiquette ajoutée : ${teamId ? "l'équipe les a" : "vous les avez"} déjà (ou la limite de 100 est atteinte)` });
     },
   });
   const [confirm, setConfirm] = useState<number | null>(null);
@@ -53,8 +58,11 @@ export function Labels() {
 
   return (
     <>
-      <PageHeader title="Étiquettes" intro="Classez vos tâches à votre façon : fond, contour, forme, couleur du texte et icône. Elles sont personnelles."
-        actions={!edit && (
+      <PageHeader title={teamId ? "Étiquettes de l'équipe" : "Mes étiquettes"}
+        intro={teamId
+          ? `Partagées par toute l'équipe, pour ses tâches uniquement. ${can ? "Vous pouvez les créer, les modifier et les supprimer." : "Lecture seule : il faut le droit « Gérer les étiquettes », donné par le responsable."}`
+          : "Classez vos tâches personnelles à votre façon : fond, contour, forme, couleur du texte et icône. Elles sont privées."}
+        actions={!edit && can && (
           <>
             {missing > 0 && (
               <button className="btn-secondary" disabled={seed.isPending} title={DEFAULT_LABELS.map((l) => l.name).join(", ")} onClick={() => seed.mutate()}>
@@ -140,14 +148,14 @@ export function Labels() {
 
       <ErrorText error={q.error ?? del.error} />
       {q.isSuccess && q.data.length === 0 && !edit && (
-        <div className="card max-w-xl text-ink-2">Aucune étiquette. Exemples utiles : « Client », « Administratif », « À relire ».</div>
+        <div className="card max-w-xl text-ink-2">Aucune étiquette. {can ? "Ajoutez les étiquettes proposées, ou créez les vôtres." : "Un responsable (ou un membre ayant le droit « Gérer les étiquettes ») peut ajouter les étiquettes proposées."}</div>
       )}
       <ul className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
         {q.data?.map((l) => (
           <li key={l.id} className="card flex items-center gap-3 p-3" style={cardGradient([l])}>
             <LabelBadge label={l} size="md" />
             <span className="meta ml-auto">{[l.fill && "fond", l.outline && "contour", l.pattern !== "aucun" && LABEL_PATTERNS.find((p) => p.id === l.pattern)?.label.toLowerCase()].filter(Boolean).join(" · ")}</span>
-            {confirm === l.id ? (
+            {!can ? null : confirm === l.id ? (
               <span className="flex items-center gap-1">
                 <button className="btn-danger h-8 px-2 text-sm" onClick={() => { del.mutate(l.id); setConfirm(null); }}><Trash2 aria-hidden />Supprimer</button>
                 <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setConfirm(null)}><X aria-hidden />Annuler</button>

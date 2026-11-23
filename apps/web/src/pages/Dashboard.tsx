@@ -69,7 +69,7 @@ export function Dashboard({ me }: { me: Me }) {
   const span1 = shownDays.at(-1)! > week[6]! ? shownDays.at(-1)! : week[6]!;
   const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: ctx.isSuccess });
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
-  const labels = useQuery({ queryKey: ["labels"], queryFn: api.labels, staleTime: 60_000 });
+  const labels = useQuery({ queryKey: ["labels"], queryFn: () => api.labels(), staleTime: 60_000 });
   const upcoming = useQuery({ queryKey: ["reminders-upcoming"], queryFn: () => api.upcomingReminders(14) });
   const todayRem = useQuery({ queryKey: ["reminders-today"], queryFn: api.todayReminders, refetchInterval: 60_000 });
   // Bilan de la semaine : calculé par le serveur sur mes tâches, il repart de zéro chaque lundi.

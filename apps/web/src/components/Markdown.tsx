@@ -81,7 +81,7 @@ function blocks(src: string, nav: (p: string) => void): ReactNode[] {
     if (l.startsWith("> ")) {
       const q: string[] = [];
       for (; i < lines.length && lines[i]!.startsWith(">"); i++) q.push(lines[i]!.replace(/^> ?/, ""));
-      out.push(<blockquote key={k()} className="rounded-lg border-l-4 border-accent bg-accent-soft/30 px-4 py-2 text-ink">{inline(q.join(" "), nav)}</blockquote>);
+      out.push(<blockquote key={k()} className="rounded-md border border-ink-3/60 bg-surface-2/40 px-4 py-2.5 text-ink">{inline(q.join(" "), nav)}</blockquote>);
       continue;
     }
     const li = /^(\s*)([-*]|\d+\.) (.*)$/;

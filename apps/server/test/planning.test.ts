@@ -219,8 +219,9 @@ describe("rappels v2 et tâches passées", () => {
     const a = await setupAdmin(app);
     const b = await createUser(app, db, "bob");
     const t = (await call(app, a, "POST", "/api/tasks", { title: "Réunion", date: "2026-01-05", startTime: "09:00", endTime: "10:00" })).json();
-    // Créneau terminé il y a moins de 7 jours (on rapproche les instants en base).
-    const ago = (h: number) => new Date(Date.now() - h * 36e5).toISOString();
+    // Créneau terminé il y a moins de 7 jours (on rapproche les instants en base) : hier 8 h–9 h UTC, jamais à cheval sur minuit.
+    const y = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    const ago = (h: number) => `${y}T${String(11 - h).padStart(2, "0")}:00:00.000Z`;
     db.prepare("UPDATE tasks SET start_at=?, end_at=? WHERE id=?").run(ago(3), ago(2), t.id);
     expect((await call(app, a, "GET", "/api/tasks/review")).json().map((x: { title: string }) => x.title)).toEqual(["Réunion"]);
     expect((await call(app, b, "GET", "/api/tasks/review")).json()).toEqual([]);

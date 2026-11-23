@@ -10,6 +10,7 @@ import { downloadJson, exportName } from "../lib/download";
 import { ErrorText, Field, PageHeader } from "../components/Form";
 import { PasswordFields, passwordReady } from "../components/PasswordFields";
 import { PreferencesForm } from "../components/PreferencesForm";
+import { AvatarCard } from "../components/Avatar";
 
 export function Account() {
   return (
@@ -17,6 +18,7 @@ export function Account() {
       <PageHeader title="Compte" intro="Vos informations, votre mot de passe et vos réglages d'affichage." />
       <div className="grid max-w-5xl items-start gap-5 lg:grid-cols-2">
         <ProfileCard />
+        <AvatarCard />
         <PasswordCard />
         <section className="card space-y-3 lg:col-span-2" aria-labelledby="h-affichage">
           <h2 id="h-affichage">Affichage</h2>

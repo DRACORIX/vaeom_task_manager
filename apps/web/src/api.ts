@@ -1,5 +1,5 @@
 import type {
-  NotificationList, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -43,6 +43,9 @@ export const api = {
   registration: () => req<{ open: boolean }>("GET", "/api/auth/registration"),
   logout: () => req<void>("POST", "/api/auth/logout"),
   me: () => req<Me>("GET", "/api/auth/me"),
+  person: () => req<Person>("GET", "/api/auth/personne"),
+  uploadAvatar: (data: string) => req<Person>("PUT", "/api/auth/avatar", { data }),
+  deleteAvatar: () => req<void>("DELETE", "/api/auth/avatar"),
   changePassword: (b: { current: string; next: string }) => req<void>("POST", "/api/auth/password", b),
   tasks: (range: { from?: string; to?: string; team?: number; owner?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
@@ -87,9 +90,10 @@ export const api = {
   exportMe: () => req<unknown>("GET", "/api/auth/export"),
   deletionImpact: (id: number) => req<DeletionImpact>("GET", `/api/admin/users/${id}/suppression`),
   deleteUser: (id: number, b: DeleteUserBody) => req<void>("DELETE", `/api/admin/users/${id}`, b),
-  labels: () => req<Label[]>("GET", "/api/labels"),
-  createLabel: (b: LabelInput) => req<Label>("POST", "/api/labels", b),
-  updateLabel: (id: number, b: LabelInput) => req<Label>("PUT", `/api/labels/${id}`, b),
+  // Étiquettes personnelles, ou d'une équipe (team) : le serveur vérifie l'appartenance et le droit « Gérer les étiquettes ».
+  labels: (team?: number) => req<Label[]>("GET", `/api/labels${team ? `?equipe=${team}` : ""}`),
+  createLabel: (b: LabelInput, team?: number) => req<Label>("POST", `/api/labels${team ? `?equipe=${team}` : ""}`, b),
+  updateLabel: (id: number, b: LabelInput, team?: number) => req<Label>("PUT", `/api/labels/${id}${team ? `?equipe=${team}` : ""}`, b),
   prefs: () => req<Preferences>("GET", "/api/auth/preferences"),
   savePrefs: (b: PreferencesPatch) => req<Preferences>("PATCH", "/api/auth/preferences", b),
   absences: (from: string, to: string, team?: number, owner?: number) => req<Absence[]>("GET", `/api/absences?${qs({ from, to, team, owner })}`),
@@ -101,8 +105,8 @@ export const api = {
   createAbsence: (b: AbsenceInput) => req<Absence>("POST", "/api/absences", b),
   updateAbsence: (id: number, b: AbsenceInput) => req<Absence>("PUT", `/api/absences/${id}`, b),
   deleteAbsence: (id: number) => req<void>("DELETE", `/api/absences/${id}`),
-  deleteLabel: (id: number) => req<void>("DELETE", `/api/labels/${id}`),
-  addDefaultLabels: () => req<{ added: number }>("POST", "/api/labels/proposees"),
+  deleteLabel: (id: number, team?: number) => req<void>("DELETE", `/api/labels/${id}${team ? `?equipe=${team}` : ""}`),
+  addDefaultLabels: (team?: number) => req<{ added: number }>("POST", `/api/labels/proposees${team ? `?equipe=${team}` : ""}`),
   notifications: () => req<NotificationList>("GET", "/api/notifications"),
   readNotification: (id: number) => req<void>("POST", `/api/notifications/${id}/lu`),
   readAllNotifications: () => req<void>("POST", "/api/notifications/lu"),

@@ -9,6 +9,7 @@ import { ApiError, api } from "../api";
 import { usePrefs } from "../lib/prefs";
 import { applyTheme } from "../lib/theme";
 import { Brand } from "./Halftone";
+import { Avatar, useMyPerson } from "./Avatar";
 import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
 
@@ -33,6 +34,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
+  const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
+  const person = useMyPerson();
   const admin = me.role === "admin";
   const staff = isStaff(me.role);
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -75,14 +78,18 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         <Reminders />
         </div>
         <nav aria-label="Navigation principale" className="flex flex-col gap-5">
-          <Section title="Tâches">
-            <NavLink to="/agenda" className={link}><CalendarDays aria-hidden />Agenda</NavLink>
-            <NavLink to="/taches" className={link}><ListTodo aria-hidden />Liste des tâches</NavLink>
-            <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Étiquettes</NavLink>
+          {/* Le personnel et l'équipe sont séparés : chaque équipe a son propre espace (tâches, agenda, étiquettes, membres). */}
+          <Section title="Personnel">
+            <NavLink to="/agenda" className={link}><CalendarDays aria-hidden />Mon agenda</NavLink>
+            <NavLink to="/taches" className={link}><ListTodo aria-hidden />Mes tâches</NavLink>
+            <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Mes étiquettes</NavLink>
             <NavLink to="/partages" className={link}><Share2 aria-hidden />Partages</NavLink>
           </Section>
           <Section title="Équipe">
-            <NavLink to="/equipes" className={link}><Network aria-hidden />{staff ? "Équipes" : "Mes équipes"}</NavLink>
+            <NavLink to="/equipes" end className={link}><Network aria-hidden />{staff ? "Équipes" : "Mes équipes"}</NavLink>
+            {teams.data?.map((t) => (
+              <NavLink key={t.id} to={`/equipes/${t.id}`} className={link} title={`Espace de l'équipe ${t.name}`}><Users aria-hidden /><span className="truncate">{t.name}</span></NavLink>
+            ))}
           </Section>
           {staff && (
             <Section title="Administration">
@@ -99,7 +106,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         </nav>
         <div className="mt-auto space-y-2 border-t hairline pt-4">
           <NavLink to="/compte" className={link}>
-            <UserRound aria-hidden />
+            {person.data ? <Avatar p={person.data} size={22} /> : <UserRound aria-hidden />}
             <span className="min-w-0">
               <span className="block truncate">{me.displayName}</span>
             </span>
