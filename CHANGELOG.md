@@ -2,6 +2,14 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.14.2f — 2026-11-23
+**Un seul script qui fait tout** (testé sur Ubuntu 26.04 vierge)
+- `install.sh` prépare aussi le système : `apt full-upgrade`, outils de base, synchronisation de l'heure ; pare-feu `ufw` (port SSH lu dans la configuration de `sshd` et autorisé avant l'activation, puis 80/tcp, 443/tcp, 443/udp) ; Docker ; puis l'application. Étapes numérotées, invitation à redémarrer si le noyau a changé. Désactivables : `VAEOM_UPGRADE=false`, `VAEOM_FIREWALL=false`.
+- Certificat : un e-mail Let's Encrypt est refusé pour une adresse IP ou un nom interne (le certificat ne pourrait jamais être délivré) ; `internal` proposé par défaut.
+- Mode sources : le jeton GitHub est demandé par le script s'il n'est pas fourni.
+- Revue de sécurité : attente du verrou d'apt (10 min), aucun service redémarré pendant la mise à jour, configurations conservées (dpkg et ucf) ; ports SSH lus aussi dans `ListenAddress`, `ssh.socket` et la session en cours (reconnexion garantie sur port non standard) ; aucune détection ne peut arrêter le script ; `ufw` indisponible signalé sans échec ; règle Let's Encrypt insensible à la casse et au point final, suffixes internes complétés ; questions sautées proprement sans terminal ; `tmux` conseillé.
+- README et guide d'installation réécrits autour du script unique ; étapes manuelles en annexe ; dépannage « passer en certificat interne ».
+
 ## v0.14.1f — 2026-11-23
 - Fiche au survol : la flamme « importante » prend la couleur du texte de l'en-tête (elle disparaissait sur une étiquette rouge) ; actions rapides réparties à égale distance.
 - README et guide d'installation : commandes d'installation manuelle de Docker (dépôt officiel), avec vérification, en lignes courtes (une ligne longue coupée au copier-coller cassait la commande) ; installation de l'application en deux temps (jeton, puis script), testée sur Ubuntu 26.04.

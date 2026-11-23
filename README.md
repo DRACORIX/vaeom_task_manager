@@ -4,52 +4,13 @@ Gestionnaire de tâches auto-hébergé, sécurisé et mis à jour automatiquemen
 
 ## Installer (serveur Ubuntu)
 
-### Pas à pas sur une Ubuntu Server vierge
-```bash
-# 1. Système à jour, heure synchronisée (indispensable aux certificats)
-sudo apt update && sudo apt full-upgrade -y
-sudo apt install -y curl ca-certificates
-timedatectl                       # « System clock synchronized: yes » attendu
-sudo reboot                       # si une mise à jour du noyau l'a demandé, puis se reconnecter
-
-# 2. Pare-feu de la machine : SSH d'abord (sinon on se coupe l'accès), puis HTTP, HTTPS et HTTP/3
-sudo ufw allow OpenSSH
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-sudo ufw allow 443/udp
-sudo ufw enable
-sudo ufw status verbose
-
-# 3. Docker (facultatif : le script l'installe s'il est absent)
-# Dépôt officiel Docker (clé de signature + source apt)
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-# Lignes courtes : une longue ligne coupée au copier-coller casse la commande
-CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
-curl -fsI https://download.docker.com/linux/ubuntu/dists/$CODENAME/Release >/dev/null || CODENAME=noble
-ARCH=$(dpkg --print-architecture)
-REPO=https://download.docker.com/linux/ubuntu
-echo "deb [arch=$ARCH signed-by=/etc/apt/keyrings/docker.asc] $REPO $CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list
-sudo apt update
-# Docker Engine, Compose et Buildx
-sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo systemctl enable --now docker
-# Vérifications
-sudo docker version
-sudo docker compose version
-sudo docker run --rm hello-world
-
-# 4. Installation en une commande (voir ci-dessous)
-```
-Hors de la machine (pare-feu réseau, box, hyperviseur) : autoriser vers le serveur **443/tcp** et **80/tcp** (et 443/udp, facultatif), **22/tcp** depuis les postes d'administration seulement ; en sortie, le serveur doit joindre Internet en 443 (et 80 pour les dépôts Ubuntu), DNS et NTP. Liste détaillée des destinations : [`docs/INSTALLATION.md`](docs/INSTALLATION.md#2-flux-réseau-à-ouvrir).
-
-### Une commande
-
-Une commande sur une Ubuntu Server vierge : Docker est installé si besoin. **Guide pas à pas, flux et ports à ouvrir : [`docs/INSTALLATION.md`](docs/INSTALLATION.md).**
+Sur une **Ubuntu Server vierge** (22.04, 24.04 ou 26.04), connecté en SSH avec un compte `sudo`, **un seul script fait tout** :
+1. système à jour (`apt full-upgrade`), outils de base, heure synchronisée ;
+2. pare-feu `ufw` : port SSH détecté et gardé ouvert, puis 80/tcp, 443/tcp, 443/udp ;
+3. Docker Engine et compose (dépôt officiel Docker) ;
+4. application : secrets, compilation, HTTPS, **identifiants administrateur affichés une seule fois**.
 
 ```bash
-# Version de test compilée sur le serveur depuis la branche developpement (dépôt privé : jeton en lecture seule)
 # a. Seule, puis coller le jeton (rien ne s'affiche) et Entrée
 read -rsp "Jeton GitHub : " GH_TOKEN; echo
 
@@ -60,8 +21,14 @@ printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o inst
 sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash install.sh
 unset GH_TOKEN; rm -f install.sh
 ```
-- Version publiée (images signées) : même commande depuis la branche `production`, sans `VAEOM_REF`.
-- Le script demande le domaine (ou l'IP), le mode de certificat et l'activation des mises à jour automatiques. Il génère les secrets (`/opt/vaeom/.env`, droits 600), démarre l'outil et affiche **une seule fois** les identifiants administrateur (identifiant, mot de passe, clé de récupération). Tutoriel : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
+- Jeton GitHub (dépôt privé) : *fine-grained*, limité au dépôt `task_manager`, **Contents : Read-only**, 7 jours. Il n'est conservé nulle part.
+- Questions : adresse (Entrée = IP proposée) et certificat (Entrée = `internal`, seul choix possible pour une IP ou un nom interne).
+- Relancer les mêmes commandes met à jour (données et secrets conservés).
+- Version publiée (images signées) : même chose depuis la branche `production`, sans `VAEOM_REF`.
+
+**Hors de la machine** (pare-feu réseau, hyperviseur) : autoriser vers le serveur **443/tcp** et **80/tcp** (443/udp facultatif), **22/tcp** depuis les postes d'administration seulement ; en sortie, Internet en 443 (et 80 pour les dépôts Ubuntu), DNS et NTP.
+
+**Guide complet** (jeton pas à pas, flux détaillés, vérification, désinstallation, dépannage, étapes manuelles) : [`docs/INSTALLATION.md`](docs/INSTALLATION.md). Premier accès : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
 **Comptes** (inscription, création par l'admin, règles du mot de passe) : [`docs/tutoriels/comptes-utilisateurs.md`](docs/tutoriels/comptes-utilisateurs.md). **Aide en ligne (wiki utilisateurs et administrateurs)** : page **Aide** de l'application (touche `?`), sources dans [`apps/web/src/wiki/`](apps/web/src/wiki/accueil.md).
 

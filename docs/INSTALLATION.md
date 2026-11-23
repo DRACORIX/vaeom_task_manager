@@ -71,58 +71,13 @@ Tant que le dépôt est privé, le serveur a besoin d'un jeton en **lecture seul
 
 En mode sources, le jeton n'est **pas** conservé sur le serveur : il ne sert qu'au téléchargement. Révoquez-le après le test.
 
-## 4. Préparer Ubuntu
+## 4. Se connecter au serveur
 
-Connectez-vous en SSH :
 ```bash
 ssh <utilisateur>@<ip-du-serveur>
+tmux        # conseillé : si la connexion SSH tombe pendant l'installation, elle continue (reprendre avec « tmux attach »)
 ```
-
-Mettez le système à jour et vérifiez l'heure :
-```bash
-sudo apt update && sudo apt full-upgrade -y
-sudo apt install -y curl ca-certificates
-timedatectl            # « System clock synchronized: yes » attendu
-```
-Si `/var/run/reboot-required` existe (nouveau noyau), redémarrez avec `sudo reboot`, puis reconnectez-vous.
-
-Pare-feu de la machine (conseillé). Ouvrez **d'abord** SSH, pour ne pas vous couper l'accès :
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-sudo ufw allow 443/udp
-sudo ufw enable
-sudo ufw status verbose   # vérifier : 22, 80, 443 « ALLOW »
-```
-Le script ouvre aussi lui-même 80/tcp, 443/tcp et 443/udp si `ufw` est actif. Pour limiter SSH à un réseau d'administration : `sudo ufw delete allow OpenSSH && sudo ufw allow from 192.168.1.0/24 to any port 22 proto tcp` (adapter le réseau).
-
-À noter : Docker publie ses ports en passant **avant** les règles `ufw`. Le filtrage des ports 80 et 443 se fait donc surtout au pare-feu réseau, en amont du serveur.
-
-Docker (facultatif : le script l'installe lui-même s'il est absent ; à faire à la main pour vérifier chaque étape) :
-```bash
-# Dépôt officiel Docker (clé de signature + source apt)
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-# Lignes courtes : une longue ligne coupée au copier-coller casse la commande
-CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
-curl -fsI https://download.docker.com/linux/ubuntu/dists/$CODENAME/Release >/dev/null || CODENAME=noble
-ARCH=$(dpkg --print-architecture)
-REPO=https://download.docker.com/linux/ubuntu
-echo "deb [arch=$ARCH signed-by=/etc/apt/keyrings/docker.asc] $REPO $CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list
-sudo apt update
-# Docker Engine, Compose et Buildx
-sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo systemctl enable --now docker
-# Vérifications
-sudo docker version
-sudo docker compose version
-sudo docker run --rm hello-world
-```
-`hello-world` doit afficher « Hello from Docker! ». Si Docker ne publie pas encore pour la version d'Ubuntu, la 2e ligne bascule sur le dépôt de la 24.04 (`noble`). Ubuntu 26.04 (`resolute`) est publiée par Docker (vérifié le 2026-11-23).
-
-Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant l'installation : elle figure dans l'adresse de l'application.
+Rien d'autre à préparer : le script s'occupe du système, du pare-feu et de Docker. Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant : elle figure dans l'adresse de l'application.
 
 ## 5. Installer : une commande
 
@@ -139,6 +94,7 @@ printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o inst
 sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash install.sh
 unset GH_TOKEN; rm -f install.sh
 ```
+- Sans la ligne **a**, le script demande lui-même le jeton (sans l'afficher) ; il faut tout de même un jeton pour télécharger le script tant que le dépôt est privé.
 - Lancez la ligne **a** seule : collée avec la suite, elle prendrait la ligne suivante pour le jeton.
 - `read -rsp` demande le jeton sans l'afficher ni l'écrire dans l'historique. Il passe ensuite par l'environnement (`--preserve-env`) et par un en-tête que curl lit sur son entrée : il n'apparaît jamais dans la liste des processus (`ps`). Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
 - Le script pose deux questions :
@@ -146,15 +102,15 @@ unset GH_TOKEN; rm -f install.sh
 | Question | Réponse |
 |---|---|
 | Nom de domaine ou adresse IP du serveur | Entrée pour garder l'IP proposée, ou `vaeom.entreprise.fr` |
-| Certificat | `internal` (Entrée) sur un réseau local ; une adresse e-mail pour Let's Encrypt si le domaine est public |
+| Certificat | `internal` (Entrée) pour une adresse IP ou un nom interne ; une adresse e-mail Let's Encrypt **seulement** pour un nom de domaine public joignable depuis Internet (le script refuse un e-mail avec une IP) |
 
-Il effectue ensuite les étapes suivantes :
-1. Installation de Docker Engine et du plugin compose, depuis le dépôt officiel Docker, s'ils sont absents.
-2. Création de `/opt/vaeom` (droits 700) et de `.env` (droits 600), avec des secrets aléatoires.
-3. Téléchargement des sources de la branche, puis compilation des deux images : 5 à 15 minutes la première fois.
-4. Démarrage de trois conteneurs : `vaeom-app`, `vaeom-updater` et `vaeom-caddy` (HTTPS).
-5. Attente que l'application soit saine (5 minutes au plus), puis ouverture des ports dans `ufw`.
-6. **Affichage des identifiants administrateur**, une seule fois : notez-les.
+Il effectue ensuite, en affichant chaque étape :
+1. **Système** : `apt update` et `apt full-upgrade` (attend jusqu'à 10 min qu'une mise à jour automatique libère apt ; configurations locales conservées ; aucun service redémarré ; désactivable : `VAEOM_UPGRADE=false`), installation de `curl`, `ca-certificates` et `ufw`, activation de la synchronisation de l'heure.
+2. **Pare-feu** : autorise le ou les ports SSH réellement utilisés (configuration de `sshd`, socket systemd, session en cours) **avant** d'activer `ufw`, puis 80/tcp, 443/tcp et 443/udp. `ufw` refuse ensuite toute autre entrée : sur un serveur **qui n'est pas vierge** (autres services), lancer avec `VAEOM_FIREWALL=false` et ouvrir les ports soi-même.
+3. **Docker** : Docker Engine et compose depuis le dépôt officiel, s'ils sont absents.
+4. **Application** : `/opt/vaeom` (droits 700) et `.env` (droits 600) avec des secrets aléatoires ; téléchargement de la branche et compilation des deux images (5 à 15 minutes la première fois) ; démarrage de `vaeom-app`, `vaeom-updater` et `vaeom-caddy` (HTTPS) ; attente que l'application soit saine.
+5. **Affichage des identifiants administrateur**, une seule fois : notez-les dans un gestionnaire de mots de passe (pas dans un chat ni un ticket), et changez le mot de passe à la première connexion.
+6. Si une mise à jour du noyau le demande : invitation à redémarrer (`sudo reboot`) ; l'application redémarre toute seule.
 
 ### Mode publié (production, après publication d'une version)
 
@@ -213,6 +169,56 @@ Pensez ensuite à révoquer le jeton GitHub.
 | `l'application ne démarre pas` | Voir le journal | `cd /opt/vaeom && sudo docker compose logs app` |
 | Page inaccessible depuis un poste | Pare-feu (serveur ou réseau) | Ouvrir 443/tcp et 80/tcp (section 2), `sudo ufw status` |
 | « Origine refusée » à la connexion | Adresse saisie différente de celle de l'installation | Utiliser exactement l'adresse indiquée à la fin du script ; pour la changer, modifier `VAEOM_DOMAIN` dans `/opt/vaeom/.env` puis `sudo docker compose up -d` |
-| Let's Encrypt échoue | Domaine non public, ou port 80 fermé depuis Internet | Utiliser `internal`, ou ouvrir 80/tcp |
+| Let's Encrypt échoue, page HTTPS inaccessible | E-mail Let's Encrypt donné pour une IP ou un nom interne, ou port 80 fermé depuis Internet | Passer en certificat interne : `cd /opt/vaeom && sudo sed -i 's/^VAEOM_TLS=.*/VAEOM_TLS=internal/' .env && sudo docker compose up -d` |
 
 Pour aller plus loin (sauvegardes, mots de passe perdus, journal d'audit) : [Guide d'administration système](tutoriels/administration-systeme.md).
+
+---
+
+## Annexe : les étapes 1 à 3 du script, à la main
+
+Pour comprendre ou vérifier ce que fait le script, ou préparer le serveur soi-même (le script détecte alors ce qui est déjà fait).
+
+Mettez le système à jour et vérifiez l'heure :
+```bash
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y curl ca-certificates
+timedatectl            # « System clock synchronized: yes » attendu
+```
+Si `/var/run/reboot-required` existe (nouveau noyau), redémarrez avec `sudo reboot`, puis reconnectez-vous.
+
+Pare-feu de la machine (conseillé). Ouvrez **d'abord** SSH, pour ne pas vous couper l'accès :
+```bash
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 443/udp
+sudo ufw enable
+sudo ufw status verbose   # vérifier : 22, 80, 443 « ALLOW »
+```
+Pour limiter SSH à un réseau d'administration : `sudo ufw delete allow OpenSSH && sudo ufw allow from 192.168.1.0/24 to any port 22 proto tcp` (adapter le réseau).
+
+À noter : Docker publie ses ports en passant **avant** les règles `ufw`. Le filtrage des ports 80 et 443 se fait donc surtout au pare-feu réseau, en amont du serveur.
+
+Docker (facultatif : le script l'installe lui-même s'il est absent ; à faire à la main pour vérifier chaque étape) :
+```bash
+# Dépôt officiel Docker (clé de signature + source apt)
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+# Lignes courtes : une longue ligne coupée au copier-coller casse la commande
+CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+curl -fsI https://download.docker.com/linux/ubuntu/dists/$CODENAME/Release >/dev/null || CODENAME=noble
+ARCH=$(dpkg --print-architecture)
+REPO=https://download.docker.com/linux/ubuntu
+echo "deb [arch=$ARCH signed-by=/etc/apt/keyrings/docker.asc] $REPO $CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt update
+# Docker Engine, Compose et Buildx
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+# Vérifications
+sudo docker version
+sudo docker compose version
+sudo docker run --rm hello-world
+```
+`hello-world` doit afficher « Hello from Docker! ». Si Docker ne publie pas encore pour la version d'Ubuntu, la 2e ligne bascule sur le dépôt de la 24.04 (`noble`). Ubuntu 26.04 (`resolute`) est publiée par Docker (vérifié le 2026-11-23).

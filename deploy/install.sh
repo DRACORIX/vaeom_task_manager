@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Installation de Vaeom Task Manager sur Ubuntu Server (22.04, 24.04, 26.04), en une commande.
+# Installation de Vaeom Task Manager sur une Ubuntu Server vierge (22.04, 24.04, 26.04) : un seul script fait tout.
+#   1. système à jour (apt full-upgrade), outils de base, heure synchronisée (NTP)
+#   2. pare-feu ufw : port SSH détecté (jamais coupé), 80/tcp, 443/tcp, 443/udp
+#   3. Docker Engine + compose depuis le dépôt officiel Docker
+#   4. application : secrets, compilation ou téléchargement, HTTPS, identifiants administrateur
 #
-# Version publiée (images signées sur ghcr.io) :
-#   curl -fsSL https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh | sudo bash
-# Version de test, compilée sur le serveur depuis une branche (dépôt privé : jeton GitHub, lecture du contenu) :
-#   read -rsp "Jeton GitHub : " GH_TOKEN; echo; export GH_TOKEN; printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- \
-#     https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh | sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash; unset GH_TOKEN
-#   (le jeton passe par l'environnement, jamais sur une ligne de commande visible dans « ps »)
-# Sans questions : ajouter VAEOM_DOMAIN=… VAEOM_TLS=… devant bash, et « -s -- --yes » après.
+# Version de test, depuis une branche (dépôt privé) : voir docs/INSTALLATION.md, en résumé
+#   read -rsp "Jeton GitHub : " GH_TOKEN; echo        (seule, puis coller le jeton)
+#   export GH_TOKEN; URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
+#   printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
+#   sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash install.sh; unset GH_TOKEN; rm -f install.sh
+#   (le jeton passe par l'environnement, jamais sur une ligne de commande visible dans « ps » ;
+#    sans GH_TOKEN, le script le demande lui-même, sans l'afficher)
+# Version publiée (images signées sur ghcr.io) : même chose depuis la branche production, sans VAEOM_REF.
+# Sans questions : VAEOM_DOMAIN=… VAEOM_TLS=… devant bash et « --yes » après.
+# Étapes facultatives : VAEOM_UPGRADE=false (pas d'apt full-upgrade), VAEOM_FIREWALL=false (ufw non touché).
 #
 # Relancer la même commande met à jour (secrets et données conservés).
 #
@@ -25,9 +32,10 @@ GH_TOKEN="${GH_TOKEN:-${REGISTRY_TOKEN:-}}"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die() { echo "ERREUR : $*" >&2; exit 1; }
 # Questions lues sur le terminal : fonctionne aussi quand le script arrive par « curl … | bash ».
+TTY=0; { : </dev/tty; } 2>/dev/null && TTY=1
 ask() {
   local v="${!1:-}"
-  if [[ -z "$v" && $YES -eq 0 && -r /dev/tty ]]; then read -r -p "$2 " v </dev/tty; fi
+  if [[ -z "$v" && $YES -eq 0 && $TTY -eq 1 ]]; then read -r -p "$2 " v </dev/tty; fi
   printf -v "$1" '%s' "${v:-$3}"
 }
 # Liste blanche : les valeurs finissent dans .env (relu par bash et compose) et dans le Caddyfile.
@@ -62,11 +70,51 @@ Flux réseau
 EOF
 }
 
+# 1. Système : mises à jour, outils, heure exacte (les certificats en dépendent).
+APT=(apt-get -qq -o DPkg::Lock::Timeout=600)
+prepare_system() {
+  # Non interactif, configurations locales conservées (dpkg et ucf), aucun service redémarré automatiquement.
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1
+  say "1/4 Système"
+  "${APT[@]}" update
+  if [[ "${VAEOM_UPGRADE:-true}" == true ]]; then
+    echo "Mise à jour des paquets (apt full-upgrade), le verrou d'apt est attendu jusqu'à 10 min…"
+    "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade >/dev/null
+  fi
+  "${APT[@]}" install -y ca-certificates curl ufw >/dev/null
+  if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" != yes ]]; then
+    timedatectl set-ntp true 2>/dev/null || true
+    echo "Attention : horloge pas encore synchronisée (NTP 123/udp sortant). Vérifier : timedatectl"
+  fi
+}
+
+# 2. Pare-feu : le port SSH en service est autorisé AVANT l'activation, pour ne jamais couper la session.
+prepare_firewall() {
+  [[ "${VAEOM_FIREWALL:-true}" == true ]] || return 0
+  say "2/4 Pare-feu (ufw)"
+  local ports p
+  # Ports SSH, toutes sources réunies (aucune ne doit pouvoir arrêter le script) :
+  # configuration de sshd (port, ListenAddress), socket systemd ssh.socket, écoute, sessions SSH établies.
+  ports=$( {
+    sshd -T 2>/dev/null | awk '$1=="port"{print $2} $1=="listenaddress"{n=split($2,a,":"); print a[n]}' || true
+    systemctl cat ssh.socket 2>/dev/null | awk -F= '/^ListenStream=/{n=split($2,a,":"); print a[n]}' || true
+    ss -Htlnp 2>/dev/null | awk '/sshd|ssh.socket/ {n=split($4,a,":"); print a[n]}' || true
+    ss -Htnp state established 2>/dev/null | awk '/sshd/ {n=split($3,a,":"); print a[n]}' || true
+  } | grep -E '^[0-9]{1,5}$' | sort -un || true)
+  [[ -n "$ports" ]] || ports=22
+  for p in $ports; do ufw allow "$p/tcp" comment "SSH" >/dev/null; done
+  ufw allow 80/tcp comment "Vaeom HTTP" >/dev/null
+  ufw allow 443/tcp comment "Vaeom HTTPS" >/dev/null
+  ufw allow 443/udp comment "Vaeom HTTP/3" >/dev/null
+  if ! ufw status | grep -q "Status: active"; then
+    ufw --force enable >/dev/null || { echo "Attention : ufw indisponible ici (conteneur ?), pare-feu non activé."; return 0; }
+  fi
+  echo "Ouverts : SSH ($(echo $ports | tr '\n' ' ' | sed 's/ $//; s/ /,/g')/tcp), 80/tcp, 443/tcp, 443/udp."
+}
+
 install_docker() {
-  say "Installation de Docker Engine (dépôt officiel Docker)…"
+  echo "Installation de Docker Engine (dépôt officiel Docker)…"
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq ca-certificates curl >/dev/null
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
@@ -76,8 +124,8 @@ install_docker() {
   code=$(curl -s -o /dev/null -w '%{http_code}' "https://download.docker.com/linux/ubuntu/dists/${codename}/Release") || true
   [[ "$code" == 404 ]] && codename=noble
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${codename} stable" >/etc/apt/sources.list.d/docker.list
-  apt-get update -qq
-  apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+  "${APT[@]}" update
+  "${APT[@]}" install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
   systemctl enable --now docker >/dev/null
 }
 
@@ -99,8 +147,12 @@ write_env() {
   local guess; guess=$(hostname -I 2>/dev/null | awk '{print $1}')
   ask VAEOM_DOMAIN "Nom de domaine ou adresse IP du serveur [${guess}] :" "$guess"
   check VAEOM_DOMAIN '^[A-Za-z0-9.-]+$' "nom de domaine ou adresse IP"
-  ask VAEOM_TLS "Certificat : e-mail pour Let's Encrypt (domaine public) ou 'internal' (réseau local) [internal] :" "internal"
+  ask VAEOM_TLS "Certificat : 'internal' (adresse IP ou réseau local, conseillé) ou e-mail Let's Encrypt (domaine public seulement) [internal] :" "internal"
   check VAEOM_TLS '^(internal|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$' "'internal' ou une adresse e-mail"
+  VAEOM_DOMAIN="${VAEOM_DOMAIN,,}"; VAEOM_DOMAIN="${VAEOM_DOMAIN%.}"
+  if [[ "$VAEOM_TLS" != internal ]] && [[ "$VAEOM_DOMAIN" =~ ^[0-9.]+$ || "$VAEOM_DOMAIN" != *.* || "$VAEOM_DOMAIN" =~ \.(local|localdomain|localhost|lan|internal|intra|intranet|corp|home|home\.arpa|test|invalid|example)$ ]]; then
+    die "Let's Encrypt exige un nom de domaine public joignable depuis Internet ; pour une adresse IP ou un nom interne, répondre 'internal'"
+  fi
   if [[ -z "$VAEOM_REF" ]]; then
     ask REGISTRY_TOKEN "Jeton GitHub read:packages (vide si images publiques) :" "${GH_TOKEN:-}"
     check REGISTRY_TOKEN '^[A-Za-z0-9_]*$' "lettres, chiffres et _ seulement"
@@ -131,6 +183,9 @@ build_from_source() {
   check VAEOM_REF '^[A-Za-z0-9._/-]+$' "nom de branche ou de tag"
   say "Sources : ${REPO}@${VAEOM_REF}"
   local sha version f
+  if [[ -z "$GH_TOKEN" && $YES -eq 0 && $TTY -eq 1 ]]; then
+    read -rsp "Jeton GitHub (lecture du contenu ; vide si dépôt public) : " GH_TOKEN </dev/tty; echo
+  fi
   sha=$(gh -H "Accept: application/vnd.github.sha" "https://api.github.com/repos/${REPO}/commits/${VAEOM_REF}") \
     || die "branche introuvable ou dépôt privé sans jeton valide (GH_TOKEN, droit « Contents: read »)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "réponse inattendue de GitHub"
@@ -145,7 +200,7 @@ build_from_source() {
   chmod 644 Caddyfile
   version=$(sed -n 's/^  "version": "\([0-9A-Za-z.-]*\)",$/\1/p' src/package.json | head -1)
   ensure_memory
-  say "Compilation de la version ${version} (${sha:0:7}) : 5 à 15 minutes la première fois…"
+  say "4/4 Compilation de la version ${version} (${sha:0:7}) : 5 à 15 minutes la première fois…"
   docker build -t localhost/task_manager:latest --build-arg VERSION="$version" --build-arg REVISION="$sha" -f src/Dockerfile src
   docker build -t localhost/task_manager-updater:latest --build-arg VERSION="$version" -f src/Dockerfile.updater src
   docker compose pull -q caddy
@@ -176,8 +231,12 @@ main() {
   say "Vaeom Task Manager : installation"
   flows
 
+  prepare_system
+  prepare_firewall
+  say "3/4 Docker"
   command -v docker >/dev/null || install_docker
   docker compose version >/dev/null 2>&1 || die "plugin docker compose absent (paquet docker-compose-plugin)"
+  echo "$(docker --version)"
 
   mkdir -p "$DIR"; chmod 700 "$DIR"; cd "$DIR"
 
@@ -197,7 +256,7 @@ main() {
     set -a; . ./.env; set +a
   fi
 
-  if [[ -n "$VAEOM_REF" ]]; then build_from_source; else pull_release; fi
+  if [[ -n "$VAEOM_REF" ]]; then build_from_source; else say "4/4 Téléchargement des images"; pull_release; fi
 
   docker compose up -d
 
@@ -208,10 +267,6 @@ main() {
   done
   [[ "$(docker inspect -f '{{.State.Health.Status}}' vaeom-app 2>/dev/null)" == healthy ]] || die "l'application ne démarre pas : cd ${DIR} && docker compose logs app"
 
-  if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-    ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
-    echo "Pare-feu ufw : 80/tcp, 443/tcp et 443/udp ouverts."
-  fi
 
   cat <<EOF
 
@@ -223,6 +278,8 @@ $(docker compose exec -T app /nodejs/bin/node /app/server.mjs premier-acces)
 Fichiers : ${DIR} (.env en 600, à sauvegarder avec le volume vaeom-data).
 Journaux : cd ${DIR} && docker compose logs -f
 Guide : docs/INSTALLATION.md et docs/tutoriels/administration-systeme.md dans le dépôt.
+$([[ -f /var/run/reboot-required ]] && echo "
+Redémarrage conseillé (nouveau noyau) : sudo reboot. L'application redémarre toute seule.")
 EOF
 }
 
