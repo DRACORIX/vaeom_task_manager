@@ -1,8 +1,13 @@
 {
 	admin off
+	# Conteneur en lecture seule : ne pas tenter d’installer l’autorité interne dans le système.
+	skip_install_trust
+	# Connexion sans nom (adresse IP tapée dans le navigateur) : certificat de l'adresse officielle.
+	default_sni {$VAEOM_DOMAIN}
 }
 
-{$VAEOM_DOMAIN} {
+# Adresse officielle, puis autres adresses facultatives (VAEOM_ALIASES, ex. IP et nom court).
+{$VAEOM_DOMAIN} {$VAEOM_ALIASES} {
 	tls {$VAEOM_TLS}
 	encode zstd gzip
 	header {
@@ -12,5 +17,8 @@
 	request_body {
 		max_size 1MB
 	}
+	# L'application n'accepte qu'une origine : les autres adresses redirigent vers l'adresse officielle.
+	@autre not host {$VAEOM_DOMAIN}
+	redir @autre https://{$VAEOM_DOMAIN}{uri} permanent
 	reverse_proxy app:8080
 }

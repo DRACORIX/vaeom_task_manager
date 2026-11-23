@@ -2,6 +2,11 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.14.4f — 2026-11-23
+**Certificat de l'autorité AD, autres adresses**
+- `VAEOM_ALIASES` (question à l'installation, en certificat interne ou fourni) : d'autres adresses (IP, nom court) répondent en HTTPS et redirigent vers l'adresse officielle, la seule origine acceptée par l'application. Caddy : `default_sni` pour les connexions par IP (sans nom). `skip_install_trust` : plus de tentative (vaine, conteneur en lecture seule) d’installer l’autorité interne de Caddy dans le système.
+- Guide : section « Certificat signé par l'autorité de l'AD » (demande générée sur le serveur, modèle **Serveur Web** et piège du modèle « Utilisateur », vérification sous Windows, conversion d'un `.p7b`). Installé sur le serveur de test : certificat de `autorite-ad-CA` pour `vaeom.entreprise.fr`, `vaeom` et l'IP.
+
 ## v0.14.3f — 2026-11-23
 **Certificat fourni (wildcard d'entreprise)**
 - Installation : réponse `fichiers` (ou `VAEOM_TLS=fichiers VAEOM_CERT=… VAEOM_KEY=… VAEOM_CA=…`). Le script vérifie que la clé correspond au certificat, que le nom est couvert et que le certificat n'est pas expiré, puis copie certificat et chaîne (`fullchain.pem`) et clé (`key.pem`) dans `/opt/vaeom/certs` (600, root). La date d'expiration est affichée en fin d'installation, et une relance avec de nouveaux fichiers renouvelle le certificat.

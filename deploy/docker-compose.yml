@@ -57,6 +57,7 @@ services:
     environment:
       VAEOM_DOMAIN: ${VAEOM_DOMAIN}
       VAEOM_TLS: ${VAEOM_TLS:-internal}
+      VAEOM_ALIASES: ${VAEOM_ALIASES:-}
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

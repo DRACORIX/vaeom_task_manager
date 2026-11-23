@@ -176,6 +176,36 @@ curl -sS --resolve vaeom.entreprise.fr:443:<ip> https://vaeom.entreprise.fr/heal
 
 **Sécurité de la clé privée** : après l'installation, supprimez les copies de travail (dossier personnel, clé USB, partage), ou réduisez au moins leurs droits (`chmod -R go-rwx <dossier>`). Seule `/opt/vaeom/certs/key.pem` (600, root) est nécessaire.
 
+## 6 ter. Certificat signé par l'autorité de l'AD (Windows)
+
+Les postes du domaine font automatiquement confiance à l'autorité de l'AD (diffusée par GPO) : aucun avertissement, sans certificat acheté. Les appareils hors domaine, eux, avertiront.
+
+1. **Demande générée sur le serveur.** La clé privée ne quitte jamais le serveur.
+   ```bash
+   sudo install -d -m 700 /opt/vaeom/certs-ad
+   sudo openssl req -new -newkey rsa:3072 -nodes -sha256 \
+     -keyout /opt/vaeom/certs-ad/key.pem -out /opt/vaeom/certs-ad/serveur.csr \
+     -subj "/C=FR/O=Entreprise/CN=vaeom.entreprise.fr" \
+     -addext "subjectAltName=DNS:vaeom.entreprise.fr,DNS:vaeom,IP:192.168.1.20" \
+     -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth"
+   sudo chmod 600 /opt/vaeom/certs-ad/key.pem
+   ```
+2. **Signature par l'autorité de l'AD**, avec le modèle **Serveur Web**. Attention : le modèle proposé par défaut dans `/certsrv` est souvent « Utilisateur », qui produit un certificat inutilisable, au nom de la personne et sans usage serveur. À faire révoquer s'il a été émis par erreur. En ligne de commande, le modèle est imposé :
+   ```
+   certreq -submit -attrib "CertificateTemplate:WebServer" serveur.csr serveur.cer
+   ```
+   Vérifier sous Windows (double-clic, onglet **Détails**) :
+   - **Objet** = le nom ;
+   - **Autre nom de l'objet** = les noms et l'IP ;
+   - **Utilisation avancée de la clé** = « Authentification du serveur ».
+3. **Installation** : récupérer le certificat en Base 64, ou le `.p7b` qui contient aussi l'autorité, puis l'installer comme un certificat fourni (section 6 bis) avec `/opt/vaeom/certs-ad/key.pem` comme clé. Pour un `.p7b` :
+   ```bash
+   openssl pkcs7 -print_certs -in certnew.p7b | grep -v '^\(subject\|issuer\)=' | sed '/^$/d' > chaine.pem
+   ```
+   `chaine.pem` contient alors le certificat du serveur suivi de celui de l'autorité. Il s'utilise directement comme `certs/fullchain.pem`.
+
+**Autres adresses (IP, nom court)** : le certificat de l'AD peut couvrir l'IP et le nom court. Avec `VAEOM_ALIASES="192.168.1.20 vaeom"` dans `.env`, puis `sudo docker compose up -d`, ces adresses répondent en HTTPS et **redirigent** vers l'adresse officielle. L'application n'accepte qu'une seule origine. Le script pose la question à l'installation, en certificat interne ou fourni.
+
 ## 7. Vérifier
 
 ```bash

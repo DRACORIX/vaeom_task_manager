@@ -195,8 +195,15 @@ write_env() {
     ask AUTO_UPDATE "Mise à jour automatique au démarrage et toutes les 6 h ? [true] :" "true"
     check AUTO_UPDATE '^(true|false)$' "true ou false"
   fi
+  # Autres adresses qui redirigent vers l'adresse officielle (IP, nom court) : certificat interne ou fourni seulement.
+  if [[ "$VAEOM_TLS" == internal || "$VAEOM_TLS" == "$CERT_FILES" ]]; then
+    ask VAEOM_ALIASES "Autres adresses menant à l'application, séparées par des espaces (ex. IP, nom court ; vide = aucune) :" ""
+    check VAEOM_ALIASES '^[A-Za-z0-9. -]*$' "noms ou adresses IP séparés par des espaces"
+    [[ " $VAEOM_ALIASES " != *" $VAEOM_DOMAIN "* ]] || die "VAEOM_ALIASES ne doit pas contenir l'adresse officielle"
+  fi
   {
     echo "VAEOM_DOMAIN=${VAEOM_DOMAIN}"
+    echo "VAEOM_ALIASES=\"${VAEOM_ALIASES:-}\""
     echo "VAEOM_TLS=\"${VAEOM_TLS}\""
     echo "UPDATER_TOKEN=$(secret)"
     echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)"
