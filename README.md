@@ -4,6 +4,28 @@ Gestionnaire de tâches auto-hébergé, sécurisé et mis à jour automatiquemen
 
 ## Installer (serveur Ubuntu)
 
+### Pas à pas sur une Ubuntu Server vierge
+```bash
+# 1. Système à jour, heure synchronisée (indispensable aux certificats)
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y curl ca-certificates
+timedatectl                       # « System clock synchronized: yes » attendu
+sudo reboot                       # si une mise à jour du noyau l'a demandé, puis se reconnecter
+
+# 2. Pare-feu de la machine : SSH d'abord (sinon on se coupe l'accès), puis HTTP, HTTPS et HTTP/3
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 443/udp
+sudo ufw enable
+sudo ufw status verbose
+
+# 3. Installation en une commande (voir ci-dessous) : Docker est installé par le script
+```
+Hors de la machine (pare-feu réseau, box, hyperviseur) : autoriser vers le serveur **443/tcp** et **80/tcp** (et 443/udp, facultatif), **22/tcp** depuis les postes d'administration seulement ; en sortie, le serveur doit joindre Internet en 443 (et 80 pour les dépôts Ubuntu), DNS et NTP. Liste détaillée des destinations : [`docs/INSTALLATION.md`](docs/INSTALLATION.md#2-flux-réseau-à-ouvrir).
+
+### Une commande
+
 Une commande sur une Ubuntu Server vierge : Docker est installé si besoin. **Guide pas à pas, flux et ports à ouvrir : [`docs/INSTALLATION.md`](docs/INSTALLATION.md).**
 
 ```bash

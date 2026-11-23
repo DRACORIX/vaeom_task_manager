@@ -2,6 +2,10 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.14.1f — 2026-11-23
+- Fiche au survol : la flamme « importante » prend la couleur du texte de l'en-tête (elle disparaissait sur une étiquette rouge) ; actions rapides réparties à égale distance.
+- README et guide d'installation : préparation d'une Ubuntu vierge pas à pas (mise à jour, heure, redémarrage, ouverture des ports avec `ufw`, pare-feu réseau).
+
 ## v0.14.0f — 2026-11-23
 **Installation en une commande**
 - `install.sh` installe **Docker** (dépôt officiel) s'il est absent, affiche les **flux et ports à ouvrir**, pose ses questions même lancé par `curl … | sudo bash`, et propose l'IP du serveur par défaut.

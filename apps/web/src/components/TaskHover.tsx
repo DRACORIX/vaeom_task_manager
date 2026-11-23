@@ -133,7 +133,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
           <button className={`ml-auto h-7 shrink-0 px-2 text-xs ${t.labels[0] ? "btn text-current hover:bg-current/15" : "btn-ghost"}`} onClick={onOpen} title="Ouvrir la tâche"><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
         </div>
         <p className={`mt-0.5 text-base leading-snug font-semibold ${done || t.cancelled ? "line-through opacity-70" : ""}`}>
-          {t.important && <Flame aria-label="Importante" className="mr-1 inline size-4 text-danger" strokeWidth={1.5} />}{t.title}
+          {t.important && <Flame aria-label="Importante" className={`mr-1 inline size-4 ${t.labels[0] ? "fill-current/25" : "text-danger"}`} strokeWidth={2} />}{t.title}
         </p>
       </div>
       <div className="space-y-2.5 px-4 py-3 text-sm">
@@ -187,7 +187,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         {mismatch && <p role="alert" className="text-sm text-danger">{mismatch}</p>}
       </div>
       {/* Actions rapides sur une seule ligne. */}
-      <div className="flex flex-nowrap items-center gap-0.5 overflow-x-auto border-t hairline px-2 py-2 [&_.btn-ghost]:px-1.5 [&_.btn-ghost]:whitespace-nowrap">
+      <div className="flex flex-nowrap items-center justify-evenly gap-0.5 overflow-x-auto border-t hairline px-2 py-2 [&_.btn-ghost]:px-1.5 [&_.btn-ghost]:whitespace-nowrap">
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canEdit} title={t.canEdit ? undefined : "Droit « Modifier » requis sur ce calendrier"}
           onClick={() => act({ status: done ? "a_faire" : "fait" }, { status: t.status }, () => (done ? "Tâche rouverte" : "Tâche marquée faite"))}>
           {done ? <><RotateCcw aria-hidden />Rouvrir</> : <><Check aria-hidden className="text-ok" />Faite</>}

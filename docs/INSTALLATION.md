@@ -81,15 +81,23 @@ ssh <utilisateur>@<ip-du-serveur>
 Mettez le système à jour et vérifiez l'heure :
 ```bash
 sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y curl ca-certificates
 timedatectl            # « System clock synchronized: yes » attendu
 ```
+Si `/var/run/reboot-required` existe (nouveau noyau), redémarrez avec `sudo reboot`, puis reconnectez-vous.
 
-Pare-feu (facultatif, conseillé). Ouvrez **d'abord** SSH, pour ne pas vous couper l'accès :
+Pare-feu de la machine (conseillé). Ouvrez **d'abord** SSH, pour ne pas vous couper l'accès :
 ```bash
 sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 443/udp
 sudo ufw enable
+sudo ufw status verbose   # vérifier : 22, 80, 443 « ALLOW »
 ```
-Le script ouvre ensuite lui-même 80/tcp, 443/tcp et 443/udp si `ufw` est actif.
+Le script ouvre aussi lui-même 80/tcp, 443/tcp et 443/udp si `ufw` est actif. Pour limiter SSH à un réseau d'administration : `sudo ufw delete allow OpenSSH && sudo ufw allow from 192.168.1.0/24 to any port 22 proto tcp` (adapter le réseau).
+
+À noter : Docker publie ses ports en passant **avant** les règles `ufw`. Le filtrage des ports 80 et 443 se fait donc surtout au pare-feu réseau, en amont du serveur.
 
 Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant l'installation : elle figure dans l'adresse de l'application.
 
