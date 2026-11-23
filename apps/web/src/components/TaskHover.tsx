@@ -19,15 +19,15 @@ type Bind = { onMouseEnter: (e: MouseEvent<HTMLElement>) => void; onMouseLeave: 
  */
 export function useTaskHover({ task, team, meId, onOpen }: { task: Task; team?: string; meId: number; onOpen: () => void }): { bind: Bind; card: ReactNode } {
   const card = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left?: number; right?: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const show = (el: HTMLElement) => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       const r = el.getBoundingClientRect();
-      const w = 320;
-      const left = r.right + 8 + w < window.innerWidth ? r.right + 8 : Math.max(8, r.left - w - 8);
-      setPos({ top: Math.max(8, Math.min(r.top, window.innerHeight - 340)), left });
+      // Largeur selon le contenu (320 à 460 px) : à droite de la tâche si la place maximale y est, sinon à gauche.
+      const top = Math.max(8, Math.min(r.top, window.innerHeight - 340));
+      setPos(r.right + 8 + 460 < window.innerWidth ? { top, left: r.right + 8 } : { top, right: Math.max(8, window.innerWidth - r.left + 8) });
     }, 280);
   };
   const hide = () => {
@@ -57,9 +57,9 @@ export function useTaskHover({ task, team, meId, onOpen }: { task: Task; team?: 
   return {
     bind,
     card: pos && createPortal(
-        <div ref={card} role="dialog" aria-label={`Détail : ${task.title}`} style={{ top: pos.top, left: pos.left }}
+        <div ref={card} role="dialog" aria-label={`Détail : ${task.title}`} style={{ top: pos.top, left: pos.left, right: pos.right }}
           onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
-          className="pop fixed z-[80] w-[320px] max-w-[calc(100vw-16px)] rounded-xl border hairline bg-surface text-ink shadow-xl">
+          className="pop fixed z-[80] w-max max-w-[min(460px,calc(100vw-16px))] min-w-[min(320px,calc(100vw-16px))] rounded-xl border hairline bg-surface text-ink shadow-xl">
           <Detail task={task} team={team} meId={meId} onOpen={() => { setPos(null); onOpen(); }} onDone={() => setPos(null)} />
         </div>,
         document.body,
@@ -128,9 +128,9 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         <div className="flex items-center gap-2">
           <p className="flex min-w-0 items-center gap-1.5 text-xs opacity-70">
             <CalendarDays aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span className="truncate">{t.date ? longDate(t.date) : "À planifier"}{t.startTime && <span className="tabular-nums"> · {t.startTime}–{t.endTime}</span>}</span>
+            <span className="whitespace-nowrap">{t.date ? longDate(t.date) : "À planifier"}{t.startTime && <span className="tabular-nums"> · {t.startTime}–{t.endTime}</span>}</span>
           </p>
-          <button className="btn-ghost ml-auto h-7 shrink-0 px-2 text-xs" onClick={onOpen} title="Ouvrir la tâche"><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
+          <button className={`ml-auto h-7 shrink-0 px-2 text-xs ${t.labels[0] ? "btn text-current hover:bg-current/15" : "btn-ghost"}`} onClick={onOpen} title="Ouvrir la tâche"><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
         </div>
         <p className={`mt-0.5 text-base leading-snug font-semibold ${done || t.cancelled ? "line-through opacity-70" : ""}`}>
           {t.important && <Flame aria-label="Importante" className="mr-1 inline size-4 text-danger" strokeWidth={1.5} />}{t.title}
@@ -141,7 +141,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         {t.labels.length > 0 && <div className="flex flex-wrap gap-1">{t.labels.map((l) => <LabelBadge key={l.id} label={l} />)}</div>}
         {team && <p className="flex items-center gap-1.5 text-ink"><Users aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />Équipe {team}</p>}
         {t.cancelled && <p className="flex items-center gap-1.5 text-ink-2"><Ban aria-hidden className="size-4" strokeWidth={1.5} />Tâche annulée</p>}
-        {t.description && <p className="line-clamp-5 rounded-md border border-ink-3/50 bg-field/60 px-2.5 py-1.5 whitespace-pre-line text-ink">{t.description}</p>}
+        {t.description && <p className="line-clamp-5 max-w-[420px] rounded-md border border-ink-3/50 bg-field/60 px-2.5 py-1.5 whitespace-pre-line text-ink">{t.description}</p>}
         <ul className="space-y-0.5 text-xs text-ink-3 [&_li]:flex [&_li]:items-start [&_li]:gap-1.5 [&_svg]:mt-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
           {t.deadlineDate && <li><Flag aria-hidden /><span>Échéance : {longDate(t.deadlineDate)}{t.deadlineTime && ` à ${t.deadlineTime}`}</span></li>}
           {t.estimateMinutes && <li><Hourglass aria-hidden /><span>Durée estimée : {formatDuration(t.estimateMinutes)}</span></li>}

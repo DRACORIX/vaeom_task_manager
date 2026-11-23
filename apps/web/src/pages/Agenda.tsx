@@ -597,9 +597,9 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
                     .map(({ e, start, end, lane, lanes: k }) => <Timed key={`${e.src}-${e.task.id}`} e={e} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} split={d.split} />),
                 )}
                 {isToday && nowMin >= h0 * 60 && nowMin <= h1 * 60 && (
-                  <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent" style={{ top: y(nowMin) }}>
-                    <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent" />
-                    <span className="absolute -top-2.5 right-1 rounded bg-accent px-1 text-[0.6875rem] text-on-accent tabular-nums">{now}</span>
+                  <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent shadow-[0_-1.5px_0_var(--color-surface),0_1.5px_0_var(--color-surface)]" style={{ top: y(nowMin) }}>
+                    <span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-accent ring-2 ring-surface" />
+                    <span className="absolute -top-2.5 right-1 rounded bg-accent px-1 text-[0.6875rem] text-on-accent tabular-nums ring-2 ring-surface">{now}</span>
                   </div>
                 )}
               </div>

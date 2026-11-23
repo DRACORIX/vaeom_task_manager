@@ -23,9 +23,11 @@ Avec cet alias, `vaeom reset-admin` équivaut à la commande longue. Sans l'alia
 
 ## 1. Installation
 
+> Installation sur une Ubuntu vierge en une commande, flux et ports à ouvrir, mode « sources » pour tester une branche : **[INSTALLATION.md](../INSTALLATION.md)**. Cette section décrit le mode publié.
+
 ### Prérequis
 - Ubuntu Server 22.04, 24.04 ou 26.04 (amd64 ou arm64), 1 vCPU, 1 Go de RAM, 5 Go de disque.
-- [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) avec le plugin compose. Vérification : `docker compose version`.
+- Docker Engine avec le plugin compose : installé par le script s'il est absent (dépôt officiel Docker).
 - Ports **80** et **443** joignables par les postes.
 - Un nom de domaine qui pointe vers le serveur, ou à défaut son adresse IP.
 

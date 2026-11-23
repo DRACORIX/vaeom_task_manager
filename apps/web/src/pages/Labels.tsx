@@ -132,7 +132,7 @@ export function Labels({ teamId, canManage = true }: { teamId?: number; canManag
                     className={`h-8 rounded-md px-3 text-sm transition-colors duration-200 ${d.text === t.id ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>{t.label}</button>
                 ))}
               </div>
-              <Readability d={d} />
+              <Readability d={d} onAuto={() => set({ text: "auto" })} />
             </Part>
 
             {problem && d.name.trim() && <ErrorText error={new Error(problem)} />}
@@ -196,15 +196,25 @@ function Layer({ title, on, onToggle, children }: { title: string; on: boolean; 
 }
 
 /** Lisibilité du texte sur le fond choisi (seuil WCAG AA : 4,5:1). */
-function Readability({ d }: { d: Draft }) {
+function Readability({ d, onAuto }: { d: Draft; onAuto: () => void }) {
   if (!d.fill) return <p className="text-sm text-ink-3">Sans fond, le texte suit celui de la page.</p>;
   const text = labelTextColor(d);
-  const ratio = contrastRatio(d.fill, text);
-  const ok = ratio >= 4.5;
+  const best = labelTextColor({ fill: d.fill, text: "auto" });
+  const fmt = (c: string) => contrastRatio(d.fill!, c).toFixed(1).replace(".", ",");
+  const name = (c: string) => (c === WHITE ? "blanc" : c === INK ? "noir" : "");
+  // Choix forcé moins lisible que celui d'« Auto » : avertissement et retour en un clic.
+  if (d.text !== "auto" && text !== best && contrastRatio(d.fill, text) < contrastRatio(d.fill, best))
+    return (
+      <p className="flex flex-wrap items-center gap-1.5 text-sm text-danger">
+        <TriangleAlert aria-hidden className="size-4" strokeWidth={1.5} />
+        Texte {name(text)} forcé · contraste {fmt(text)}:1, moins lisible que le {name(best)} ({fmt(best)}:1).
+        <button type="button" className="btn-ghost h-7 px-2 text-sm" onClick={onAuto}>Revenir en Auto</button>
+      </p>
+    );
   return (
-    <p className={`flex items-center gap-1.5 text-sm ${ok ? "text-ink-3" : "text-danger"}`}>
-      {!ok && <TriangleAlert aria-hidden className="size-4" strokeWidth={1.5} />}
-      Texte {text === WHITE ? "blanc" : text === INK ? "noir" : ""} · contraste {ratio.toFixed(1).replace(".", ",")}:1 {ok ? "· lisible" : "· peu lisible, essayez l'autre couleur de texte"}
+    <p className="text-sm text-ink-3">
+      Texte {name(text)}{d.text === "auto" ? " (le plus lisible sur ce fond)" : ""} · contraste {fmt(text)}:1
+      {contrastRatio(d.fill, text) < 4.5 ? " · fond de teinte moyenne : une couleur plus claire ou plus foncée sera encore plus lisible" : ""}
     </p>
   );
 }

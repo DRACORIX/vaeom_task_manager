@@ -1,0 +1,178 @@
+# Installation sur un serveur Ubuntu vierge
+
+Ce guide va d'une Ubuntu Server fraîchement installée jusqu'à l'application ouverte dans un navigateur. L'installation tient en **une commande** : le script installe Docker si besoin, prépare les secrets, démarre l'application en HTTPS et affiche les identifiants administrateur.
+
+Il existe deux modes :
+
+| Mode | Usage | Source |
+|---|---|---|
+| **Sources** | Tester une branche, par exemple `developpement`, avant la publication | Le code est compilé **sur le serveur** depuis le dépôt GitHub |
+| **Publié** | Production | Images signées téléchargées depuis `ghcr.io`, mises à jour automatiques |
+
+> Tant qu'aucune version n'est publiée sur `ghcr.io`, seul le mode **Sources** fonctionne.
+>
+> Le mode **Sources** est réservé aux tests : les images de base sont prises par étiquette et rien n'est signé. En production, utilisez le mode **Publié**, avec des images signées et vérifiées à chaque mise à jour. Le mode est fixé à la première installation : pour en changer, désinstallez (section 9) puis réinstallez.
+
+---
+
+## 1. Prérequis
+
+| Élément | Minimum | Conseillé |
+|---|---|---|
+| Système | Ubuntu Server 22.04, 24.04 ou 26.04 (amd64 ou arm64) | 24.04 LTS ou 26.04 LTS |
+| Processeur | 1 vCPU | 2 vCPU (compilation plus rapide) |
+| Mémoire | 1 Go (mode publié), 2 Go (mode sources) | 4 Go |
+| Disque | 10 Go | 20 Go |
+| Réseau | Adresse IP fixe, ou nom DNS qui pointe vers le serveur | |
+| Accès | Un compte avec `sudo`, en SSH | |
+
+En mode sources, si la mémoire plus l'échange font moins de 3 Go, le script ajoute un fichier d'échange de 2 Go (`/swapfile`, permanent) pour la compilation.
+
+## 2. Flux réseau à ouvrir
+
+Le script affiche aussi ce tableau au démarrage.
+
+### Entrants (postes des utilisateurs vers le serveur)
+
+| Port | Protocole | Rôle | Obligatoire |
+|---|---|---|---|
+| 443 | TCP | HTTPS : l'application | Oui |
+| 80 | TCP | Redirection vers HTTPS ; validation Let's Encrypt si certificat public | Oui |
+| 443 | UDP | HTTP/3 (plus rapide) | Non |
+| 22 | TCP | SSH, administration. À restreindre aux postes d'administration | Pour l'admin |
+
+### Sortants (serveur vers Internet)
+
+En 443/TCP, sauf mention contraire (dépôts Ubuntu : 80 et 443).
+
+| Destination | Rôle | Quand |
+|---|---|---|
+| DNS (53 UDP/TCP), NTP (123 UDP) | Résolution des noms ; heure exacte, indispensable aux certificats | Toujours |
+| `download.docker.com`, `*.archive.ubuntu.com`, `security.ubuntu.com` (80/443) ; `ports.ubuntu.com` sur ARM | Installation de Docker et des mises à jour système | Installation |
+| `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`, `*.r2.cloudflarestorage.com` | Image Caddy (HTTPS) ; images de base en mode sources | Installation, mises à jour |
+| `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com` | Script d'installation et sources | Installation |
+| `ghcr.io`, `pkg-containers.githubusercontent.com` | Images Vaeom | Mode publié |
+| `tuf-repo-cdn.sigstore.dev`, `rekor.sigstore.dev` | Vérification de la signature des mises à jour | Mode publié |
+| `acme-v02.api.letsencrypt.org` | Certificat public | Avec un e-mail Let's Encrypt |
+| `gcr.io`, `storage.googleapis.com`, `dl-cdn.alpinelinux.org`, `registry.npmjs.org`, `proxy.golang.org`, `sum.golang.org` | Compilation sur le serveur | Mode sources |
+
+Les conteneurs communiquent sur un réseau Docker interne : aucun port n'est à ouvrir entre eux. L'API (8080) et le service de mise à jour (8081) ne sont **pas** exposés hors du serveur.
+
+## 3. Créer le jeton GitHub (dépôt privé)
+
+Tant que le dépôt est privé, le serveur a besoin d'un jeton en **lecture seule**.
+
+1. GitHub → photo de profil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+2. Remplir ainsi :
+   - **Expiration** : 7 jours, le temps du test ;
+   - **Repository access** : *Only select repositories* → `DRACORIX/task_manager` ;
+   - **Permissions** → *Repository permissions* → **Contents : Read-only**, et rien d'autre.
+3. Copier le jeton. Il commence par `github_pat_`.
+
+En mode sources, le jeton n'est **pas** conservé sur le serveur : il ne sert qu'au téléchargement. Révoquez-le après le test.
+
+## 4. Préparer Ubuntu
+
+Connectez-vous en SSH :
+```bash
+ssh <utilisateur>@<ip-du-serveur>
+```
+
+Mettez le système à jour et vérifiez l'heure :
+```bash
+sudo apt update && sudo apt full-upgrade -y
+timedatectl            # « System clock synchronized: yes » attendu
+```
+
+Pare-feu (facultatif, conseillé). Ouvrez **d'abord** SSH, pour ne pas vous couper l'accès :
+```bash
+sudo ufw allow OpenSSH
+sudo ufw enable
+```
+Le script ouvre ensuite lui-même 80/tcp, 443/tcp et 443/udp si `ufw` est actif.
+
+Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant l'installation : elle figure dans l'adresse de l'application.
+
+## 5. Installer : une commande
+
+### Mode sources (test de la branche `developpement`)
+
+```bash
+read -rsp "Jeton GitHub : " GH_TOKEN; echo; export GH_TOKEN; printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh | sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash; unset GH_TOKEN
+```
+- `read -rsp` demande le jeton sans l'afficher ni l'écrire dans l'historique. Il passe ensuite par l'environnement (`--preserve-env`) et par un en-tête que curl lit sur son entrée : il n'apparaît jamais dans la liste des processus (`ps`). Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
+- Le script pose deux questions :
+
+| Question | Réponse |
+|---|---|
+| Nom de domaine ou adresse IP du serveur | Entrée pour garder l'IP proposée, ou `vaeom.entreprise.fr` |
+| Certificat | `internal` (Entrée) sur un réseau local ; une adresse e-mail pour Let's Encrypt si le domaine est public |
+
+Il effectue ensuite les étapes suivantes :
+1. Installation de Docker Engine et du plugin compose, depuis le dépôt officiel Docker, s'ils sont absents.
+2. Création de `/opt/vaeom` (droits 700) et de `.env` (droits 600), avec des secrets aléatoires.
+3. Téléchargement des sources de la branche, puis compilation des deux images : 5 à 15 minutes la première fois.
+4. Démarrage de trois conteneurs : `vaeom-app`, `vaeom-updater` et `vaeom-caddy` (HTTPS).
+5. Attente que l'application soit saine (5 minutes au plus), puis ouverture des ports dans `ufw`.
+6. **Affichage des identifiants administrateur**, une seule fois : notez-les.
+
+### Mode publié (production, après publication d'une version)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh | sudo bash
+```
+Tant que le dépôt est privé, utilisez la même forme que le mode sources, avec un jeton classique qui a `repo` en lecture et `read:packages`, sans `VAEOM_REF`.
+
+### Sans questions (parc de serveurs)
+
+```bash
+... | sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement VAEOM_DOMAIN=192.168.1.20 VAEOM_TLS=internal bash -s -- --yes
+```
+
+## 6. Premier accès
+
+1. Ouvrez `https://<ip-ou-domaine>` depuis un poste.
+2. Avec le certificat `internal`, le navigateur avertit. C'est normal : l'autorité de certification est celle du serveur. Pour un test, acceptez l'avertissement. Pour un vrai déploiement, installez l'autorité sur les postes (voir [administration système, certificat `internal`](tutoriels/administration-systeme.md)).
+3. Connectez-vous avec les identifiants affichés, puis suivez [Premier accès](tutoriels/premier-acces.md).
+
+Identifiants perdus avant la première connexion :
+```bash
+cd /opt/vaeom && sudo docker compose exec app /nodejs/bin/node /app/server.mjs reset-admin
+```
+
+## 7. Vérifier
+
+```bash
+cd /opt/vaeom
+sudo docker compose ps                    # 3 conteneurs, vaeom-app « healthy »
+sudo docker compose logs --tail 50 app    # journaux de l'application
+curl -sk https://localhost/healthz        # {"status":"ok"}
+```
+
+## 8. Mettre à jour la version de test
+
+Relancez **la même commande** qu'à l'installation (section 5). Le script retélécharge la branche et recompile. `.env` et les données sont conservés, et la base est sauvegardée avant chaque migration.
+
+En mode sources, la page *Mises à jour* de l'administration affiche « Vérification impossible » : c'est normal, car la version compilée sur place n'est pas suivie sur `ghcr.io`.
+
+## 9. Désinstaller (fin de test)
+
+```bash
+cd /opt/vaeom && sudo docker compose down -v   # -v supprime aussi les DONNÉES
+sudo rm -rf /opt/vaeom
+```
+Pensez ensuite à révoquer le jeton GitHub.
+
+## 10. Dépannage
+
+| Symptôme | Cause probable | Action |
+|---|---|---|
+| `branche introuvable ou dépôt privé sans jeton valide` | Jeton expiré ou sans *Contents : Read-only* sur le dépôt | Recréer le jeton (section 3) |
+| `curl: (22) ... 404` dès la commande | Jeton absent ou mauvais dans `Authorization` | Retaper le jeton |
+| Compilation arrêtée, `Killed` | Mémoire insuffisante | Passer à 4 Go, ou vérifier `swapon --show` |
+| `l'application ne démarre pas` | Voir le journal | `cd /opt/vaeom && sudo docker compose logs app` |
+| Page inaccessible depuis un poste | Pare-feu (serveur ou réseau) | Ouvrir 443/tcp et 80/tcp (section 2), `sudo ufw status` |
+| « Origine refusée » à la connexion | Adresse saisie différente de celle de l'installation | Utiliser exactement l'adresse indiquée à la fin du script ; pour la changer, modifier `VAEOM_DOMAIN` dans `/opt/vaeom/.env` puis `sudo docker compose up -d` |
+| Let's Encrypt échoue | Domaine non public, ou port 80 fermé depuis Internet | Utiliser `internal`, ou ouvrir 80/tcp |
+
+Pour aller plus loin (sauvegardes, mots de passe perdus, journal d'audit) : [Guide d'administration système](tutoriels/administration-systeme.md).

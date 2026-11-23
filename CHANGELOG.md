@@ -2,6 +2,18 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git et l'image Docker portent `vX.Y.Z` sans suffixe.
 
+## v0.14.0f — 2026-11-23
+**Installation en une commande**
+- `install.sh` installe **Docker** (dépôt officiel) s'il est absent, affiche les **flux et ports à ouvrir**, pose ses questions même lancé par `curl … | sudo bash`, et propose l'IP du serveur par défaut.
+- **Mode sources** (`VAEOM_REF=developpement`) : télécharge la branche (jeton en lecture seule, non conservé), compile les images sur le serveur (fichier d'échange de 2 Go ajouté si la mémoire manque), sans mise à jour automatique. Relancer la commande met à jour.
+- Sécurité du script (revue de la v0.14.0) : jeton jamais visible dans `ps` (environnement et en-tête lu par curl sur son entrée), script exécuté seulement une fois entièrement téléchargé, valeurs saisies filtrées par liste blanche avant `.env`, mode (publié ou sources) fixé à l'installation, fichier d'échange ajouté à `/etc/fstab` seulement s'il est actif, liens symboliques refusés dans les sources.
+- Nouveau guide [`docs/INSTALLATION.md`](docs/INSTALLATION.md) : de l'Ubuntu vierge au premier accès, jeton GitHub, flux, vérification, désinstallation, dépannage.
+
+**Interface**
+- Agenda : la ligne de l'heure actuelle a un liseré couleur de page, visible même sur une tâche de la même couleur.
+- Fiche au survol : largeur adaptée au contenu (320 à 460 px), date et heure jamais tronquées ; **Ouvrir** prend la couleur du texte de l'en-tête (blanc sur une étiquette foncée).
+- Étiquettes : « Auto » choisit le texte le plus lisible (noir ou blanc) sans avertissement ; l'avertissement n'apparaît que si l'on force le moins lisible, avec **Revenir en Auto**.
+
 ## v0.13.1f — 2026-11-23
 - **Œil** dans les champs de mot de passe (connexion, mot de passe temporaire, mot de passe actuel) : affiche ou masque la saisie, comme pour le nouveau mot de passe.
 

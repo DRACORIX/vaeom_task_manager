@@ -4,14 +4,13 @@ Gestionnaire de tâches auto-hébergé, sécurisé et mis à jour automatiquemen
 
 ## Installer (serveur Ubuntu)
 
-Prérequis : [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) avec le plugin compose, ports 80 et 443 ouverts.
+Une commande sur une Ubuntu Server vierge : Docker est installé si besoin. **Guide pas à pas, flux et ports à ouvrir : [`docs/INSTALLATION.md`](docs/INSTALLATION.md).**
 
 ```bash
-curl -fsSL -H "Authorization: token <JETON>" -H "Accept: application/vnd.github.raw" \
-  https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh -o install.sh
-sudo bash install.sh
+# Version de test compilée sur le serveur depuis la branche developpement (dépôt privé : jeton en lecture seule)
+read -rsp "Jeton GitHub : " GH_TOKEN; echo; export GH_TOKEN; printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh | sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash; unset GH_TOKEN
 ```
-- Dépôt privé : `<JETON>` = jeton GitHub classique avec les droits `repo` (lecture) et `read:packages`. Une fois le dépôt public, il ne faut plus de jeton.
+- Version publiée (images signées) : même commande depuis la branche `production`, sans `VAEOM_REF`.
 - Le script demande le domaine (ou l'IP), le mode de certificat et l'activation des mises à jour automatiques. Il génère les secrets (`/opt/vaeom/.env`, droits 600), démarre l'outil et affiche **une seule fois** les identifiants administrateur (identifiant, mot de passe, clé de récupération). Tutoriel : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
 **Comptes** (inscription, création par l'admin, règles du mot de passe) : [`docs/tutoriels/comptes-utilisateurs.md`](docs/tutoriels/comptes-utilisateurs.md). **Aide en ligne (wiki utilisateurs et administrateurs)** : page **Aide** de l'application (touche `?`), sources dans [`apps/web/src/wiki/`](apps/web/src/wiki/accueil.md).
