@@ -25,7 +25,12 @@ sudo ufw status verbose
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list
+# Lignes courtes : une longue ligne coupée au copier-coller casse la commande
+CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+curl -fsI https://download.docker.com/linux/ubuntu/dists/$CODENAME/Release >/dev/null || CODENAME=noble
+ARCH=$(dpkg --print-architecture)
+REPO=https://download.docker.com/linux/ubuntu
+echo "deb [arch=$ARCH signed-by=/etc/apt/keyrings/docker.asc] $REPO $CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list
 sudo apt update
 # Docker Engine, Compose et Buildx
 sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -45,7 +50,15 @@ Une commande sur une Ubuntu Server vierge : Docker est installé si besoin. **Gu
 
 ```bash
 # Version de test compilée sur le serveur depuis la branche developpement (dépôt privé : jeton en lecture seule)
-read -rsp "Jeton GitHub : " GH_TOKEN; echo; export GH_TOKEN; printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh | sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash; unset GH_TOKEN
+# a. Seule, puis coller le jeton (rien ne s'affiche) et Entrée
+read -rsp "Jeton GitHub : " GH_TOKEN; echo
+
+# b. Puis ce bloc
+export GH_TOKEN
+URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
+printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
+sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash install.sh
+unset GH_TOKEN; rm -f install.sh
 ```
 - Version publiée (images signées) : même commande depuis la branche `production`, sans `VAEOM_REF`.
 - Le script demande le domaine (ou l'IP), le mode de certificat et l'activation des mises à jour automatiques. Il génère les secrets (`/opt/vaeom/.env`, droits 600), démarre l'outil et affiche **une seule fois** les identifiants administrateur (identifiant, mot de passe, clé de récupération). Tutoriel : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).

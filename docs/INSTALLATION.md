@@ -105,7 +105,12 @@ Docker (facultatif : le script l'installe lui-même s'il est absent ; à faire �
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list
+# Lignes courtes : une longue ligne coupée au copier-coller casse la commande
+CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+curl -fsI https://download.docker.com/linux/ubuntu/dists/$CODENAME/Release >/dev/null || CODENAME=noble
+ARCH=$(dpkg --print-architecture)
+REPO=https://download.docker.com/linux/ubuntu
+echo "deb [arch=$ARCH signed-by=/etc/apt/keyrings/docker.asc] $REPO $CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list
 sudo apt update
 # Docker Engine, Compose et Buildx
 sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -115,7 +120,7 @@ sudo docker version
 sudo docker compose version
 sudo docker run --rm hello-world
 ```
-`hello-world` doit afficher « Hello from Docker! ». Si la version d'Ubuntu est trop récente pour le dépôt Docker (`apt update` en erreur 404 sur `download.docker.com`), remplacer le nom de version par `noble` dans `/etc/apt/sources.list.d/docker.list`.
+`hello-world` doit afficher « Hello from Docker! ». Si Docker ne publie pas encore pour la version d'Ubuntu, la 2e ligne bascule sur le dépôt de la 24.04 (`noble`). Ubuntu 26.04 (`resolute`) est publiée par Docker (vérifié le 2026-11-23).
 
 Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant l'installation : elle figure dans l'adresse de l'application.
 
@@ -124,8 +129,17 @@ Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant l'installati
 ### Mode sources (test de la branche `developpement`)
 
 ```bash
-read -rsp "Jeton GitHub : " GH_TOKEN; echo; export GH_TOKEN; printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh | sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash; unset GH_TOKEN
+# a. Seule, puis coller le jeton (rien ne s'affiche) et Entrée
+read -rsp "Jeton GitHub : " GH_TOKEN; echo
+
+# b. Puis ce bloc
+export GH_TOKEN
+URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
+printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
+sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash install.sh
+unset GH_TOKEN; rm -f install.sh
 ```
+- Lancez la ligne **a** seule : collée avec la suite, elle prendrait la ligne suivante pour le jeton.
 - `read -rsp` demande le jeton sans l'afficher ni l'écrire dans l'historique. Il passe ensuite par l'environnement (`--preserve-env`) et par un en-tête que curl lit sur son entrée : il n'apparaît jamais dans la liste des processus (`ps`). Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
 - Le script pose deux questions :
 
