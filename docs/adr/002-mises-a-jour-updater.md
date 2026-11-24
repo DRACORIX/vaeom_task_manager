@@ -1,7 +1,9 @@
 # ADR-002 : mises à jour par un service « updater » dédié
 
 ## Statut
-Acceptée (2026-11-18), validée par l'humain le 2026-11-18.
+**Remplacée par [ADR-006](006-installation-native.md)** (2026-11-24, v0.15.0) : installation native, plus de Docker ni de registre. Le principe d'un updater séparé, joint par jeton sur 3 routes fixes, avec contrôle de santé et retour arrière, est conservé ; images, cosign et socket Docker disparaissent.
+
+Historique : acceptée (2026-11-18), validée par l'humain le 2026-11-18. Code Docker archivé sous le tag `archive-docker-v0.14.4`.
 
 ## Contexte
 Exigences : installation avec Docker seul ; mise à jour au démarrage ou par un bouton dans l'interface ; passage direct de la version N à la dernière ; source GHCR privé puis public.

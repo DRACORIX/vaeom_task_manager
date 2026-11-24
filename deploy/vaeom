@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Vaeom Task Manager : commande d'administration, installée par deploy/install.sh dans /usr/local/bin/vaeom.
+#   vaeom premier-acces          identifiants administrateur initiaux (affichage unique)
+#   vaeom reset-admin            nouvel accès administrateur avec la clé de récupération (saisie masquée)
+#   vaeom reset-mdp <identifiant>  mot de passe temporaire pour un utilisateur
+#   vaeom statut                 état des services, version, santé
+#   vaeom journaux [app|maj|caddy] [-f] [-n N] [--since QUAND]   (ex. --since "2026-11-24 08:00", --since -1h)
+#   vaeom version                version installée (et commit)
+#   vaeom maj-verifier           demande à l'updater de chercher une nouvelle version
+#   vaeom maj-etat               état de l'updater (phase, dernière version connue)
+# Les commandes de l'application s'exécutent sous le compte vaeom, avec /etc/vaeom/vaeom.env et le jeton.
+set -Eeuo pipefail
+
+APP_DIR=/opt/vaeom/current
+ENV_FILE=/etc/vaeom/vaeom.env
+TOKEN_FILE=/etc/vaeom/updater-token
+NODE=/usr/bin/node
+UPDATER=http://127.0.0.1:8081
+APP=http://127.0.0.1:8080
+SYS_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+die() { echo "ERREUR : $*" >&2; exit 1; }
+
+usage() {
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# Commande sous le compte vaeom. Avec un terminal : nouveau pseudo-terminal (runuser --pty), le terminal de root
+# n'est jamais transmis ; sans terminal : nouvelle session sans terminal de contrôle (setsid).
+as_vaeom() {
+  if [[ -t 0 ]]; then
+    runuser --pty -u vaeom -- "$@"
+  else
+    # Sorties via un tube : le terminal de root n'est jamais transmis.
+    setsid -w runuser -u vaeom -- "$@" 2>&1 | cat
+    return "${PIPESTATUS[0]}"
+  fi
+}
+
+# Lancement de server.mjs sous le compte vaeom, dans les mêmes conditions que le service
+# (mêmes variables, masque de création 0027, fuseau UTC, dossier de travail). Le jeton passe par l'environnement
+# du processus (lisible seulement par vaeom et root), jamais par la ligne de commande.
+run_cli() {
+  [[ -f "$APP_DIR/server.mjs" ]] || die "application absente ($APP_DIR/server.mjs) : relancer l'installation"
+  [[ -r "$ENV_FILE" && -r "$TOKEN_FILE" ]] || die "configuration absente ($ENV_FILE, $TOKEN_FILE)"
+  (
+    umask 0027
+    cd /var/lib/vaeom
+    set -a
+    # shellcheck source=/dev/null
+    . "$ENV_FILE"
+    set +a
+    UPDATER_TOKEN=$(<"$TOKEN_FILE")
+    export UPDATER_TOKEN HOME=/var/lib/vaeom TZ=UTC PATH="$SYS_PATH"
+    # Commande console : jamais de restauration de base (réservée au démarrage du service).
+    unset UPDATER_TOKEN_FILE RESTORE_REQUEST_FILE
+    as_vaeom "$NODE" "$APP_DIR/server.mjs" "$@"
+  )
+}
+
+# Appel de l'updater : en-tête d'authentification lu par curl sur son entrée (invisible dans « ps »).
+updater_call() {
+  local method=$1 path=$2
+  printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" \
+    | curl -fsS --max-time "${3:-30}" -X "$method" -H @- "$UPDATER$path"
+  echo
+}
+
+# Fichier de la version en service (dossier de vaeom-maj) : lu par vaeom, jamais par root, et filtré à l'affichage.
+release_field() {
+  setsid -w runuser -u vaeom -- head -c 100 "$APP_DIR/$1" </dev/null 2>/dev/null | head -n 1 | tr -cd '0-9A-Za-z.+-' || true
+}
+
+version() {
+  local v
+  v=$(release_field VERSION)
+  if [[ -n "$v" ]]; then
+    printf 'Version  : %s\n' "$v"
+    printf 'Commit   : %s\n' "$(release_field REVISION)"
+    printf 'Dossier  : %s\n' "$(readlink -f "$APP_DIR" | tr -cd '0-9A-Za-z./_-')"
+  else
+    echo "Aucune version installée ($APP_DIR absent)."
+  fi
+}
+
+# Journaux : liste blanche d'options (aucune autre option de journalctl n'est transmise).
+journaux() {
+  local units=(-u vaeom.service -u vaeom-maj.service -u caddy.service) follow=() since=() lines=200
+  case "${1:-}" in
+    app) units=(-u vaeom.service); shift ;;
+    maj) units=(-u vaeom-maj.service); shift ;;
+    caddy) units=(-u caddy.service); shift ;;
+  esac
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--follow) follow=(--follow) ;;
+      -n|--lines)
+        [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]{0,5}$ ]] || die "-n attend un nombre de lignes (1 à 999999)"
+        lines=$2; shift ;;
+      --since)
+        [[ $# -ge 2 && "$2" =~ ^[A-Za-z0-9:.+\ -]{1,40}$ ]] || die "--since attend une date (ex. \"2026-11-24 08:00\", -1h, today)"
+        since=("--since=$2"); shift ;;
+      *) die "option inconnue : $1 (vaeom journaux [app|maj|caddy] [-f] [-n N] [--since QUAND])" ;;
+    esac
+    shift
+  done
+  exec journalctl --no-pager "--lines=$lines" "${since[@]}" "${follow[@]}" "${units[@]}"
+}
+
+main() {
+  local cmd="${1:-aide}"
+  [[ $# -gt 0 ]] && shift
+  case "$cmd" in
+    aide|-h|--help|help) usage; return 0 ;;
+  esac
+  if [[ $EUID -ne 0 ]]; then
+    command -v sudo >/dev/null || die "lancer en root"
+    exec sudo -- "$0" "$cmd" "$@"
+  fi
+  case "$cmd" in
+    premier-acces)
+      [[ $# -eq 0 ]] || die "usage : vaeom premier-acces"
+      run_cli premier-acces
+      ;;
+    reset-admin)
+      local key
+      [[ $# -eq 0 ]] || die "usage : vaeom reset-admin"
+      [[ -t 0 ]] || die "commande interactive : lancer depuis un terminal"
+      read -rsp "Clé de récupération : " key
+      echo
+      [[ -n "$key" ]] || die "clé vide"
+      # La clé passe par l'entrée standard (un tube, pas le terminal), jamais en argument.
+      printf '%s\n' "$key" | run_cli reset-admin
+      ;;
+    reset-mdp)
+      [[ $# -eq 1 && -n "$1" && "$1" != -* && ${#1} -le 200 ]] || die "usage : vaeom reset-mdp <identifiant>"
+      run_cli reset-mdp "$1"
+      ;;
+    statut)
+      version
+      echo
+      systemctl --no-pager --lines=0 status vaeom.service vaeom-maj.service caddy.service || true
+      echo
+      local body
+      # Avec le jeton, /healthz annonce aussi la version en service.
+      if body=$(printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" | curl -fsS --max-time 5 -H @- "$APP/healthz" 2>/dev/null); then
+        echo "Application : en bonne santé $(printf '%s' "$body" | tr -cd '[:print:]')"
+      else
+        echo "Application : NE RÉPOND PAS"
+      fi
+      if curl -fsS --max-time 5 "$UPDATER/healthz" >/dev/null 2>&1; then echo "Updater     : en service"; else echo "Updater     : NE RÉPOND PAS"; fi
+      ;;
+    journaux)
+      journaux "$@"
+      ;;
+    version)
+      version
+      ;;
+    maj-verifier)
+      updater_call POST /check 120
+      ;;
+    maj-etat)
+      updater_call GET /status
+      ;;
+    *)
+      echo "Commande inconnue : $cmd" >&2
+      usage >&2
+      return 2
+      ;;
+  esac
+}
+
+main "$@"

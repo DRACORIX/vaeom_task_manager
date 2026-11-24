@@ -1,0 +1,66 @@
+# Vaeom Task Manager : application (Node.js), installée par deploy/install.sh dans /etc/systemd/system/.
+# Écoute sur 127.0.0.1:8080 uniquement ; Caddy publie l'application en HTTPS (443/TCP).
+[Unit]
+Description=Vaeom Task Manager (application)
+Documentation=https://github.com/DRACORIX/task_manager
+After=network-online.target
+Wants=network-online.target
+# Pas de redémarrage en boucle sans fin : 30 démarrages en 5 minutes arrêtent les tentatives (voir « vaeom journaux »).
+# Marge suffisante pour une mise à jour suivie d'un retour arrière ; l'updater et install.sh font « reset-failed »
+# avant chaque démarrage (autorisé par polkit).
+StartLimitIntervalSec=300
+StartLimitBurst=30
+
+[Service]
+Type=simple
+User=vaeom
+Group=vaeom
+EnvironmentFile=/etc/vaeom/vaeom.env
+# Jeton partagé avec l'updater : copié par systemd dans un dossier privé au service, jamais dans l'environnement.
+LoadCredential=updater-token:/etc/vaeom/updater-token
+Environment=UPDATER_TOKEN_FILE=%d/updater-token
+# Heure du processus en UTC (comme l'ancien conteneur) : l'application gère elle-même les fuseaux des utilisateurs.
+Environment=TZ=UTC
+# /opt/vaeom/current -> releases/courante -> releases/<X.Y.Z>-<sha7> (bascule par l'updater sur « courante »).
+WorkingDirectory=/opt/vaeom/current
+ExecStart=/usr/bin/node /opt/vaeom/current/server.mjs
+Restart=on-failure
+RestartSec=5
+# Code 3 : base plus récente que l'application (retour arrière interdit) ; redémarrer n'y changerait rien.
+RestartPreventExitStatus=3
+TimeoutStopSec=20
+# Données privées : /var/lib/vaeom en 0750, aucun autre compte n'y écrit (la base est restaurée par l'application
+# elle-même, sur demande de l'updater : RESTORE_REQUEST_FILE dans vaeom.env).
+UMask=0027
+
+# Durcissement. Pas de MemoryDenyWriteExecute : le compilateur à la volée de V8 en a besoin.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vaeom
+InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/etc/vaeom/deploy_key
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=512M
+TasksMax=200
+
+[Install]
+WantedBy=multi-user.target

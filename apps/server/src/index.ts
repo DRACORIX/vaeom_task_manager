@@ -6,9 +6,19 @@ import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, resetUserPassword, takeFirs
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { DowngradeError, migrate } from "./migrations.js";
+import { restoreIfRequested } from "./restore.js";
 
 const cfg = loadConfig();
 mkdirSync(cfg.DATA_DIR, { recursive: true, mode: 0o700 });
+// Commandes console (serveur) : vaeom <commande>, qui lance server.mjs avec la configuration du service.
+const cmd = process.argv[2];
+// Retour arrière demandé par l'updater : remettre la sauvegarde d'avant migration AVANT d'ouvrir la base (jamais bloquant).
+// Uniquement au démarrage du service web : une commande console (premier-acces, reset-admin, reset-mdp…) ne restaure jamais.
+if (!cmd) {
+  const restore = restoreIfRequested({ requestFile: cfg.RESTORE_REQUEST_FILE, dataDir: cfg.DATA_DIR, appVersion: cfg.APP_VERSION });
+  if (restore.status === "restauree") console.log(JSON.stringify({ msg: "base restaurée", detail: restore.detail }));
+  else if (restore.status === "ignoree") console.warn(JSON.stringify({ msg: "restauration de la base non effectuée", detail: restore.detail }));
+}
 const db = openDb(join(cfg.DATA_DIR, "vaeom.db"));
 
 try {
@@ -19,8 +29,6 @@ try {
   process.exit(e instanceof DowngradeError ? 3 : 1);
 }
 
-// Commandes console : docker compose exec app /nodejs/bin/node /app/server.mjs <commande>
-const cmd = process.argv[2];
 if (cmd === "premier-acces") {
   console.log(takeFirstAccess(cfg.DATA_DIR) ?? "Identifiants initiaux déjà récupérés (affichage unique). En cas de perte : commande reset-admin.");
   process.exit(0);

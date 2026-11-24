@@ -34,7 +34,7 @@ CDC §3-5 : échéances, blocs de temps, récurrence, curseur « maintenant ». 
    - les occurrences sont **calculées dans le fuseau** (9 h reste 9 h toute l'année) et pas stockées ;
    - exceptions (`EXDATE`) et occurrences déplacées stockées à part ;
    - ce format est exportable tel quel en ICS (export, suppression de compte, future synchronisation).
-6. **Données de fuseau** : celles de l'ICU embarquée dans Node (`process.versions.tz`), mises à jour avec l'image à chaque version. Il n'y a pas de dépendance au fuseau de l'hôte : le conteneur reste en UTC.
+6. **Données de fuseau** : celles de l'ICU embarquée dans Node (`process.versions.tz`), mises à jour avec le paquet Node.js du serveur (apt, NodeSource) depuis l'installation native (v0.15.0). Il n'y a pas de dépendance au fuseau de l'hôte : les calculs utilisent le fuseau explicite de l'instance ou UTC, jamais le fuseau du système.
 7. **Tests obligatoires** :
    - passage à l'heure d'été (`2027-03-28`) et à l'heure d'hiver (`2027-10-31`) en `Europe/Paris` ;
    - un fuseau de l'hémisphère sud (`Australia/Sydney`) et un sans changement d'heure (`Asia/Tokyo`) ;

@@ -1,9 +1,29 @@
+# Vaeom Task Manager : Caddy natif (paquet officiel), copié dans /etc/caddy/Caddyfile par deploy/install.sh.
+# Variables lues dans /etc/vaeom/caddy.env (drop-in systemd caddy.service.d/vaeom.conf) :
+#   VAEOM_DOMAIN  adresse officielle ; VAEOM_ALIASES  autres adresses (facultatif) ;
+#   VAEOM_TLS     internal | /etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem | e-mail Let's Encrypt.
+# Un seul port ouvert : 443/TCP. Ni port 80, ni HTTP/3 (UDP).
 {
-	admin off
-	# Conteneur en lecture seule : ne pas tenter d’installer l’autorité interne dans le système.
+	# API d'administration sur un socket Unix (droits 0200, propriétaire caddy) et non sur localhost:2019 :
+	# aucun port TCP, inaccessible aux autres comptes locaux, et « systemctl reload caddy » reste possible
+	# (rechargement sans coupure, par exemple après renouvellement d'un certificat fourni).
+	admin unix//run/caddy/admin.sock
+	# Ne pas tenter d'installer l'autorité interne dans le magasin de certificats du système.
 	skip_install_trust
 	# Connexion sans nom (adresse IP tapée dans le navigateur) : certificat de l'adresse officielle.
 	default_sni {$VAEOM_DOMAIN}
+	# Pas de serveur de redirection HTTP -> HTTPS : rien n'écoute sur le port 80.
+	auto_https disable_redirects
+	# Let's Encrypt (mode e-mail) : défi TLS-ALPN sur 443 uniquement ; le défi HTTP ouvrirait le port 80.
+	# Vérifié avec « caddy adapt » (Caddy 2.11.9) : l'émetteur ACME du site créé par « tls <e-mail> » reprend
+	# challenges.http.disabled=true (ainsi que la politique par défaut).
+	cert_issuer acme {
+		disable_http_challenge
+	}
+	# HTTP/1.1 et HTTP/2 seulement : pas de HTTP/3, donc aucune écoute UDP.
+	servers {
+		protocols h1 h2
+	}
 }
 
 # Adresse officielle, puis autres adresses facultatives (VAEOM_ALIASES, ex. IP et nom court).
@@ -20,5 +40,6 @@
 	# L'application n'accepte qu'une origine : les autres adresses redirigent vers l'adresse officielle.
 	@autre not host {$VAEOM_DOMAIN}
 	redir @autre https://{$VAEOM_DOMAIN}{uri} permanent
-	reverse_proxy app:8080
+	# Application : boucle locale uniquement (127.0.0.1:8080), jamais exposée sur le réseau.
+	reverse_proxy 127.0.0.1:8080
 }

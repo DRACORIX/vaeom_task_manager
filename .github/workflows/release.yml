@@ -1,5 +1,10 @@
 name: Release
 
+# Installation native (sans Docker) : le serveur suit les tags vX.Y.Z du dépôt et compile lui-même.
+# La release GitHub ne porte donc que le script d'installation et la nomenclature (SBOM) des dépendances npm.
+# Séparation des droits : tout ce qui exécute du code tiers (npm, npx) tourne en lecture seule ;
+# le job qui écrit (création de la release) ne fait que télécharger l'artefact et publier, sans cache.
+
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -12,70 +17,41 @@ jobs:
     uses: ./.github/workflows/ci.yml
     permissions: { contents: read, actions: read }
 
-  publish:
+  sbom:
     needs: verify
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-    strategy:
-      matrix:
-        include:
-          - { name: task_manager, file: Dockerfile }
-          - { name: task_manager-updater, file: Dockerfile.updater }
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version-file: .nvmrc, cache: npm }
       - id: v
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - name: Le tag doit correspondre à package.json
         run: test "$(node -p 'require("./package.json").version')" = "${{ steps.v.outputs.version }}"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
-      - id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ${{ matrix.file }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          provenance: mode=max
-          sbom: true
-          build-args: |
-            VERSION=${{ steps.v.outputs.version }}
-            REVISION=${{ github.sha }}
-          tags: |
-            ghcr.io/dracorix/${{ matrix.name }}:${{ steps.v.outputs.version }}
-            ghcr.io/dracorix/${{ matrix.name }}:latest
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-      - name: Signature sans clé (Sigstore, identité = ce workflow)
-        run: cosign sign --yes "ghcr.io/dracorix/${{ matrix.name }}@${{ steps.build.outputs.digest }}"
-      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
-        with:
-          image: ghcr.io/dracorix/${{ matrix.name }}@${{ steps.build.outputs.digest }}
-          format: cyclonedx-json
-          output-file: sbom-${{ matrix.name }}.cdx.json
-          upload-release-assets: false
+      - run: npm ci --ignore-scripts
+      - name: SBOM CycloneDX des dépendances npm de production
+        run: |
+          npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --omit dev --output-format JSON \
+            --output-file "sbom-vaeom-${{ steps.v.outputs.version }}.cdx.json"
+          test -s "sbom-vaeom-${{ steps.v.outputs.version }}.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "sbom-${{ matrix.name }}", path: "sbom-${{ matrix.name }}.cdx.json" }
+        with: { name: release-fichiers, path: "sbom-vaeom-*.cdx.json", if-no-files-found: error }
 
   github-release:
-    needs: publish
+    needs: sbom
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: "sbom-*", merge-multiple: true }
+        with: { name: release-fichiers }
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            sbom-*.cdx.json
+            sbom-vaeom-*.cdx.json
             deploy/install.sh
-            deploy/docker-compose.yml
-            deploy/Caddyfile

@@ -9,7 +9,7 @@ import { authRoutes } from "./auth.js";
 import { avatarRoutes } from "./avatars.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
-import { security } from "./security.js";
+import { safeEqual, security } from "./security.js";
 import { taskRoutes } from "./tasks.js";
 import { updateRoutes } from "./update.js";
 import { userRoutes } from "./users.js";
@@ -46,7 +46,10 @@ export async function buildApp(cfg: Config, db: Db) {
   await app.register(cookie);
   await security(app, db, cfg);
 
-  app.get("/healthz", { config: { public: true }, logLevel: "warn" }, async () => ({ status: "ok" }));
+  // Version donnée au seul updater (jeton partagé) : contrôle après bascule, rien de public.
+  app.get("/healthz", { config: { public: true }, logLevel: "warn" }, async (req) =>
+    safeEqual(req.headers.authorization ?? "", `Bearer ${cfg.UPDATER_TOKEN}`) ? { status: "ok", version: cfg.APP_VERSION } : { status: "ok" },
+  );
   await authRoutes(app, db, cfg);
   await taskRoutes(app, db);
   await updateRoutes(app, db, cfg);

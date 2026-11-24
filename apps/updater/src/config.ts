@@ -1,32 +1,95 @@
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
+import { basename, dirname, isAbsolute } from "node:path";
+import { SSH_PATH_RE } from "./git.js";
+import { UNIT_RE } from "./systemd.js";
 
-function env(name: string, def?: string): string {
-  const file = process.env[`${name}_FILE`];
-  const v = file ? readFileSync(file, "utf8").trim() : (process.env[name] ?? def);
-  if (v === undefined || v === "") throw new Error(`Variable manquante : ${name}`);
-  return v;
-}
+type Env = Record<string, string | undefined>;
 
-export function loadConfig() {
+// Configuration lue une fois au démarrage, validée strictement : toute valeur douteuse empêche le démarrage.
+export function loadConfig(e: Env = process.env) {
+  const env = (name: string, def?: string): string => {
+    const file = e[`${name}_FILE`];
+    const v = file ? readFileSync(file, "utf8").trim() : (e[name] ?? def);
+    if (v === undefined || v === "") throw new Error(`Variable manquante : ${name}`);
+    return v;
+  };
+  const int = (name: string, def: number, min: number, max: number) => {
+    const v = env(name, String(def));
+    const n = Number(v);
+    if (!/^\d+$/.test(v) || n < min || n > max) throw new Error(`${name} invalide : entier de ${min} à ${max} attendu`);
+    return n;
+  };
+  const bool = (name: string, def: boolean) => {
+    const v = env(name, String(def));
+    if (v !== "true" && v !== "false") throw new Error(`${name} invalide : true ou false attendu`);
+    return v === "true";
+  };
+  const path = (name: string, def: string) => {
+    const v = env(name, def);
+    if (!isAbsolute(v) || v.includes("\0") || v.split(/[\\/]/).includes("..")) throw new Error(`${name} invalide : chemin absolu attendu`);
+    return v.length > 1 ? v.replace(/[\\/]+$/, "") : v;
+  };
+  // Chemin repris dans GIT_SSH_COMMAND (interprété par un shell côté git) : jeu de caractères strict.
+  const sshPath = (name: string, def: string) => {
+    const v = env(name, def);
+    if (!SSH_PATH_RE.test(v) || v.split("/").includes("..")) throw new Error(`${name} invalide : chemin absolu simple attendu (lettres, chiffres, . _ - /)`);
+    return v;
+  };
+  const unit = (name: string, def: string) => {
+    const v = env(name, def);
+    if (!UNIT_RE.test(v)) throw new Error(`${name} invalide : unité systemd attendue (ex. vaeom.service)`);
+    return v;
+  };
+
   const token = env("UPDATER_TOKEN");
   if (token.length < 32) throw new Error("UPDATER_TOKEN : 32 caractères minimum");
-  const image = env("VAEOM_IMAGE", "ghcr.io/dracorix/task_manager");
-  const [host, ...path] = image.split("/");
-  if (!/^[a-z0-9.:-]+$/.test(host ?? "") || !path.length || !path.every((p) => /^[a-z0-9._-]+$/.test(p))) throw new Error("VAEOM_IMAGE invalide");
-  return {
-    port: Number(env("UPDATER_PORT", "8081")),
+  const host = env("UPDATER_HOST", "127.0.0.1");
+  if (!isIP(host)) throw new Error("UPDATER_HOST invalide : adresse IP attendue");
+  const health = env("HEALTH_URL", "http://127.0.0.1:8080");
+  let healthUrl: URL;
+  try {
+    healthUrl = new URL(health);
+  } catch {
+    throw new Error("HEALTH_URL invalide");
+  }
+  if (!["http:", "https:"].includes(healthUrl.protocol) || healthUrl.username || healthUrl.password || healthUrl.pathname !== "/" || healthUrl.search || healthUrl.hash) {
+    throw new Error("HEALTH_URL invalide : origine http(s) sans chemin attendue");
+  }
+
+  const cfg = {
+    host,
+    port: int("UPDATER_PORT", 8081, 1, 65535),
     token,
-    image,
-    registryUser: process.env.REGISTRY_USER ?? "",
-    registryToken: process.env.REGISTRY_TOKEN_FILE ? readFileSync(process.env.REGISTRY_TOKEN_FILE, "utf8").trim() : (process.env.REGISTRY_TOKEN ?? ""),
-    autoUpdate: env("AUTO_UPDATE", "true") === "true",
-    checkIntervalHours: Number(env("CHECK_INTERVAL_HOURS", "6")),
-    verifySignature: env("VERIFY_SIGNATURE", "true") === "true",
-    signerIdentity: env("COSIGN_IDENTITY_REGEXP", "^https://github\\.com/DRACORIX/task_manager/\\.github/workflows/release\\.yml@refs/tags/v"),
-    appLabel: env("APP_LABEL", "vaeom.role=app"),
-    healthTimeoutSec: Number(env("HEALTH_TIMEOUT_SEC", "120")),
-    dataDir: env("DATA_DIR", "/data"),
-    stateFile: env("STATE_FILE", "/state/updater.json"),
+    repoDir: path("REPO_DIR", "/opt/vaeom/repo"),
+    releasesDir: path("RELEASES_DIR", "/opt/vaeom/releases"),
+    // Lien basculé par l'updater, DANS le dossier des versions (/opt/vaeom/current -> releases/courante, posé une fois par install.sh).
+    currentLink: path("CURRENT_LINK", "/opt/vaeom/releases/courante"),
+    buildDir: path("BUILD_DIR", "/var/lib/vaeom-maj/build"),
+    // Clé de déploiement (lecture seule) et clés GitHub épinglées : passées à ssh par GIT_SSH_COMMAND.
+    deployKey: sshPath("DEPLOY_KEY", "/etc/vaeom/deploy_key"),
+    knownHosts: sshPath("KNOWN_HOSTS", "/etc/vaeom/github_known_hosts"),
+    stateFile: path("STATE_FILE", "/var/lib/vaeom-maj/etat.json"),
+    appUnit: unit("APP_UNIT", "vaeom.service"),
+    selfUnit: unit("SELF_UNIT", "vaeom-maj.service"),
+    healthUrl: healthUrl.origin,
+    healthTimeoutSec: int("HEALTH_TIMEOUT_SEC", 120, 10, 3600),
+    keepReleases: int("KEEP_RELEASES", 3, 1, 50),
+    autoUpdate: bool("AUTO_UPDATE", false),
+    checkIntervalHours: int("CHECK_INTERVAL_HOURS", 6, 1, 168),
   };
+  if (cfg.appUnit === cfg.selfUnit) throw new Error("APP_UNIT et SELF_UNIT doivent différer");
+  const dirs = [cfg.repoDir, cfg.releasesDir, cfg.currentLink, cfg.buildDir];
+  if (new Set(dirs).size !== dirs.length) throw new Error("REPO_DIR, RELEASES_DIR, CURRENT_LINK et BUILD_DIR doivent être distincts");
+  const linkName = basename(cfg.currentLink);
+  if (dirname(cfg.currentLink) !== cfg.releasesDir || !/^[a-z][a-z0-9_-]*$/.test(linkName) || linkName === "restauration") {
+    throw new Error("CURRENT_LINK invalide : lien directement dans RELEASES_DIR attendu (ex. /opt/vaeom/releases/courante)");
+  }
+  // Le dossier des versions est lu par l'application : rien de l'updater (dépôt, compilation, état) ne doit s'y trouver.
+  const inside = (p: string, dir: string) => p.startsWith(`${dir}/`) || p.startsWith(`${dir}\\`);
+  for (const [name, p] of [["REPO_DIR", cfg.repoDir], ["BUILD_DIR", cfg.buildDir], ["STATE_FILE", cfg.stateFile]] as const) {
+    if (inside(p, cfg.releasesDir) || inside(cfg.releasesDir, p)) throw new Error(`${name} et RELEASES_DIR ne doivent pas s'imbriquer`);
+  }
+  return cfg;
 }
 export type Config = ReturnType<typeof loadConfig>;

@@ -1,6 +1,6 @@
 # Guide d'administration système
 
-Ce guide s'adresse à la personne qui gère le serveur Ubuntu. Toutes les commandes se lancent **sur le serveur**, depuis `/opt/vaeom`, avec `sudo`.
+Ce guide s'adresse à la personne qui gère le serveur Ubuntu. Toutes les commandes se lancent **sur le serveur**, en SSH, avec un compte `sudo`. Depuis la v0.15.0, Vaeom est installé **nativement** (services systemd, sans Docker).
 
 | Besoin | Section |
 |---|---|
@@ -12,62 +12,37 @@ Ce guide s'adresse à la personne qui gère le serveur Ubuntu. Toutes les comman
 | Mettre à jour | 6. Mises à jour |
 | Panne | 8. Dépannage |
 
-Raccourci utilisé dans ce guide :
-```bash
-cd /opt/vaeom
-alias vaeom='sudo docker compose exec app /nodejs/bin/node /app/server.mjs'
-```
-Avec cet alias, `vaeom reset-admin` équivaut à la commande longue. Sans l'alias, remplacez `vaeom` par `sudo docker compose exec app /nodejs/bin/node /app/server.mjs`.
+La commande d'administration `vaeom` est installée dans `/usr/local/bin/vaeom` (`vaeom aide` liste les commandes). Elle se relance elle-même avec `sudo` si besoin, et exécute l'application sous le compte `vaeom`, avec la même configuration que le service (dans un nouveau pseudo-terminal : le terminal de root n'est jamais transmis au compte `vaeom`).
 
 ---
 
 ## 1. Installation
 
-> Installation sur une Ubuntu vierge en une commande, flux et ports à ouvrir, mode « sources » pour tester une branche : **[INSTALLATION.md](../INSTALLATION.md)**. Cette section décrit le mode publié.
+> Installation sur une Ubuntu vierge en une commande, jeton GitHub, clé de déploiement, flux et ports, certificats, arborescence, désinstallation, passage depuis Docker : **[INSTALLATION.md](../INSTALLATION.md)**.
 
-### Prérequis
-- Ubuntu Server 22.04, 24.04 ou 26.04 (amd64 ou arm64), 1 vCPU, 1 Go de RAM, 5 Go de disque.
-- Docker Engine avec le plugin compose : installé par le script s'il est absent (dépôt officiel Docker).
-- Ports **80** et **443** joignables par les postes.
-- Un nom de domaine qui pointe vers le serveur, ou à défaut son adresse IP.
+En résumé :
+- Ubuntu Server 24.04 ou 26.04 (amd64 ou arm64), 2 Go de RAM au minimum (4 Go conseillés), 10 Go de disque.
+- **443/TCP** joignable par les postes (seul port exposé), SSH pour l'administration.
+- `install.sh` installe Node.js 26 et Caddy, crée les comptes `vaeom` et `vaeom-maj`, affiche la **clé de déploiement** à ajouter dans GitHub (Settings → Deploy keys, lecture seule ; clé dans `/etc/vaeom/deploy_key`), compile la version, démarre les services et affiche les identifiants.
 
-### Lancer l'installation
-```bash
-curl -fsSL -H "Authorization: token <JETON>" -H "Accept: application/vnd.github.raw" \
-  https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh -o install.sh
-sudo bash install.sh
-```
-`<JETON>` n'est nécessaire que tant que le dépôt est privé (jeton GitHub avec `repo` en lecture et `read:packages`).
+### Services
+| Service | Compte | Rôle | Écoute | Écrit dans |
+|---|---|---|---|---|
+| `vaeom.service` | `vaeom` | Application | `127.0.0.1:8080` | `/var/lib/vaeom` seulement |
+| `vaeom-maj.service` | `vaeom-maj` | Mises à jour | `127.0.0.1:8081` | `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj` (jamais les données) |
+| `caddy.service` | `caddy` | HTTPS | `443/TCP` | son stockage (`/var/lib/caddy`) |
 
-Le script pose ces questions :
-
-| Question | Réponse |
-|---|---|
-| Nom de domaine ou IP | `vaeom.entreprise.fr` ou `192.168.1.20` |
-| Certificat | Une adresse e-mail pour un certificat Let's Encrypt (domaine accessible depuis Internet), sinon `internal` (réseau local, certificat interne) |
-| Jeton GitHub / utilisateur | Vide si le dépôt est public |
-| Mise à jour automatique | `true` (recommandé) |
-
-Il effectue ensuite les opérations suivantes :
-1. Création de `/opt/vaeom` (droits 700) et de `.env` (droits 600), qui contient les secrets générés.
-2. Téléchargement de `docker-compose.yml` et de `Caddyfile`, puis démarrage de trois conteneurs : `vaeom-app` (l'application), `vaeom-updater` (les mises à jour) et `vaeom-caddy` (HTTPS).
-3. Attente que l'application soit saine (3 minutes au plus), puis ouverture des ports dans `ufw` s'il est actif.
-4. **Affichage des identifiants administrateur**, une seule fois. Voir la section 2.
-
-### Installation sans questions (parc de serveurs)
-```bash
-sudo VAEOM_DOMAIN=vaeom.entreprise.fr VAEOM_TLS=admin@entreprise.fr AUTO_UPDATE=true bash install.sh --yes
-```
+Les deux comptes n'ont aucun groupe commun : `vaeom-maj` n'accède pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
 
 ### Relancer le script
-Relancer `install.sh` sur une installation existante **conserve** `.env` et les données. C'est la procédure à suivre quand une version modifie `docker-compose.yml`, ce qu'indiquent les notes de version.
+Relancer `sudo bash install.sh` sur une installation existante **conserve** la configuration, le jeton, la clé de déploiement et les données. C'est la procédure pour : mettre à jour une version de test, changer d'adresse (`VAEOM_DOMAIN=…`), de certificat (`VAEOM_TLS=…`, `VAEOM_CERT=…`), d'autres adresses (`VAEOM_ALIASES=…`), et appliquer une évolution des fichiers d'installation (unités, Caddyfile, polkit) indiquée dans les notes de version.
 
 ### Certificat `internal`
 Les navigateurs afficheront un avertissement tant que l'autorité racine de Caddy n'est pas installée sur les postes. Pour l'exporter :
 ```bash
-sudo docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./vaeom-racine.crt
+sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt ./vaeom-racine.crt
 ```
-Déployez ensuite `vaeom-racine.crt` sur les postes, par exemple avec une GPO Windows (« Autorités de certification racines de confiance »).
+Déployez ensuite `vaeom-racine.crt` sur les postes, par exemple avec une GPO Windows (« Autorités de certification racines de confiance »). Sans rien déployer : certificat fourni ou signé par l'autorité de l'AD ([INSTALLATION.md](../INSTALLATION.md), sections 6 bis et 6 ter).
 
 ---
 
@@ -81,7 +56,7 @@ Déployez ensuite `vaeom-racine.crt` sur les postes, par exemple avec une GPO Wi
 | Clé de récupération | `XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX` |
 
 1. **Rangez-les immédiatement** dans un gestionnaire de mots de passe (KeePass, Bitwarden…). Rangez la clé de récupération à part : c'est la clé de secours. Ne les envoyez jamais par e-mail ou messagerie.
-2. Si l'affichage a été manqué : `vaeom premier-acces`. Cette commande ne fonctionne qu'une fois ; le fichier temporaire est ensuite détruit.
+2. Si l'affichage a été manqué : `sudo vaeom premier-acces`. Cette commande ne fonctionne qu'une fois ; le fichier temporaire est ensuite détruit.
 3. Ouvrez `https://<domaine>`, connectez-vous, puis allez dans **Compte → Changer le mot de passe**.
 
 Le serveur ne stocke que des **empreintes argon2id**. Personne, pas même l'administrateur système, ne peut relire un mot de passe ou la clé.
@@ -98,9 +73,9 @@ Au bout de **10 échecs de connexion**, le compte est verrouillé pendant **15 m
 ### 3.1 Admin local : `reset-admin`
 À utiliser si le mot de passe administrateur est perdu, ou si le compte est verrouillé et qu'on ne peut pas attendre.
 ```bash
-vaeom reset-admin
+sudo vaeom reset-admin
 ```
-1. Collez la clé de récupération, puis appuyez sur Entrée. La casse, les tirets et les espaces sont ignorés.
+1. Collez la clé de récupération (rien ne s'affiche), puis appuyez sur Entrée. La casse, les tirets et les espaces sont ignorés.
    - La clé est lue au clavier, jamais en argument : elle n'apparaît donc ni dans l'historique du shell ni dans la liste des processus.
 2. La commande affiche un **nouveau mot de passe** et une **nouvelle clé de récupération**. **L'ancienne clé ne fonctionne plus.**
 3. Les sessions de l'admin sont fermées et le compte est déverrouillé.
@@ -111,7 +86,7 @@ Une clé fausse affiche « Clé invalide. Tentative journalisée. » et ne chang
 ### 3.2 Autres comptes : `reset-mdp`
 À utiliser pour un utilisateur ou un sous-admin qui a oublié son mot de passe ou dont le compte est verrouillé.
 ```bash
-vaeom reset-mdp <identifiant>
+sudo vaeom reset-mdp <identifiant>
 ```
 - Résultat : un **mot de passe temporaire** s'affiche, le compte est déverrouillé et ses sessions sont fermées.
 - Transmettez le mot de passe par un canal sûr : en main propre ou par téléphone, **jamais par e-mail ou messagerie**. La personne doit le remplacer à sa prochaine connexion (écran imposé, depuis la v0.7.0).
@@ -121,7 +96,15 @@ vaeom reset-mdp <identifiant>
 ### 3.3 Clé de récupération perdue **et** mot de passe admin perdu
 Il n'y a aucune porte dérobée, par conception. Deux solutions :
 - **Restaurer une sauvegarde** prise à une date où vous aviez encore le mot de passe (section 5.3). Les données saisies depuis seront perdues.
-- **Repartir de zéro** : `sudo docker compose down -v` efface **toutes les données**, puis `sudo bash install.sh` recrée l'installation.
+- **Repartir de zéro**, ce qui efface **toutes les données** :
+  ```bash
+  cd /
+  sudo systemctl stop vaeom-maj vaeom
+  sudo runuser -u vaeom -- find /var/lib/vaeom -mindepth 1 -delete
+  sudo runuser -u vaeom -- mkdir -p -m 0700 /var/lib/vaeom/backups
+  sudo systemctl start vaeom vaeom-maj
+  sudo vaeom premier-acces        # nouveaux identifiants
+  ```
 
 ---
 
@@ -129,6 +112,7 @@ Il n'y a aucune porte dérobée, par conception. Deux solutions :
 - **Dans l'interface** : Admin → Audit (connexions, échecs, verrouillages, réinitialisations, mises à jour).
 - Les actions faites en console (`reset-admin`, `reset-mdp`) y apparaissent avec l'adresse `local` et le détail « console serveur ».
 - Conservation : 365 jours (purge au démarrage du serveur).
+- Journaux techniques des services : `sudo vaeom journaux app`, `maj` ou `caddy` (journald).
 
 ---
 
@@ -137,99 +121,105 @@ Il n'y a aucune porte dérobée, par conception. Deux solutions :
 ### 5.1 Ce qu'il faut sauvegarder
 | Élément | Contenu |
 |---|---|
-| Volume Docker `vaeom_vaeom-data` | La base `vaeom.db` et les sauvegardes automatiques avant migration (`backups/`) |
-| `/opt/vaeom/.env` | Les secrets de l'installation (droits 600) |
+| `/var/lib/vaeom` | La base `vaeom.db`, les sauvegardes automatiques avant migration (`backups/`), les photos de profil |
+| `/etc/vaeom` | La configuration, le jeton de l'updater et la clé de déploiement (secrets) |
+| `/etc/caddy/certs` | Le certificat fourni et sa clé privée, s'il y en a un |
+
+Inutile de sauvegarder `/opt/vaeom` (versions recompilables) ni `/var/lib/vaeom-install` (miroir du dépôt, récupéré de nouveau). Sans la clé de déploiement, une nouvelle est créée et s'ajoute dans GitHub.
 
 ### 5.2 Sauvegarder
-L'application est arrêtée moins d'une minute, ce qui garantit une copie cohérente :
+L'application est arrêtée quelques secondes, ce qui garantit une copie cohérente :
 ```bash
-cd /opt/vaeom
-sudo docker compose stop app
-sudo docker run --rm -v vaeom_vaeom-data:/data:ro -v /var/backups:/out alpine \
-  tar czf /out/vaeom-$(date +%F).tar.gz -C /data .
-sudo docker compose start app
-sudo cp .env /var/backups/vaeom-env-$(date +%F)
+sudo systemctl stop vaeom-maj vaeom
+sudo tar czf /var/backups/vaeom-$(date +%F).tar.gz -C /var/lib/vaeom .
+sudo systemctl start vaeom vaeom-maj
+sudo tar czf /var/backups/vaeom-config-$(date +%F).tar.gz -C /etc vaeom
 ```
 - Automatisation : placez ces lignes dans `/etc/cron.daily/vaeom-sauvegarde` (script `#!/bin/bash`, `chmod 700`).
 - Copiez `/var/backups/vaeom-*` **hors du serveur**.
-- Le fichier `.env` contient des secrets : stockez-le chiffré.
+- La sauvegarde de `/etc/vaeom` contient des secrets : stockez-la chiffrée.
 
 ### 5.3 Restaurer
 ```bash
-cd /opt/vaeom
-sudo docker compose stop app
-sudo docker run --rm -v vaeom_vaeom-data:/data -v /var/backups:/in:ro alpine \
-  sh -c 'rm -rf /data/* && tar xzf /in/vaeom-AAAA-MM-JJ.tar.gz -C /data && chown -R 65532:65532 /data'
-sudo docker compose start app
+cd /
+sudo systemctl stop vaeom-maj vaeom
+sudo install -o vaeom -g vaeom -m 0600 /var/backups/vaeom-AAAA-MM-JJ.tar.gz /var/tmp/vaeom-restauration.tar.gz
+sudo runuser -u vaeom -- find /var/lib/vaeom -mindepth 1 -delete
+sudo runuser -u vaeom -- tar xzf /var/tmp/vaeom-restauration.tar.gz --no-same-owner -C /var/lib/vaeom
+sudo runuser -u vaeom -- sh -c 'chmod -R g-w,o-rwx /var/lib/vaeom && mkdir -p /var/lib/vaeom/backups && chmod 0700 /var/lib/vaeom/backups'
+sudo rm -f /var/tmp/vaeom-restauration.tar.gz
+sudo systemctl start vaeom vaeom-maj
+sudo vaeom statut
 ```
-La base restaurée peut provenir d'une version plus ancienne que l'application : les migrations s'appliquent seules au démarrage. Dans le cas inverse (base plus récente que l'application), l'application refuse de démarrer (code 3) pour éviter toute corruption.
+Les fichiers sont écrits par le compte `vaeom` lui-même (root ne les crée ni ne les modifie dans le dossier des données). La base restaurée peut provenir d'une version plus ancienne que l'application : les migrations s'appliquent seules au démarrage. Dans le cas inverse (base plus récente que l'application), l'application refuse de démarrer (code 3) pour éviter toute corruption.
 
 ### 5.4 Sauvegardes automatiques
-Avant chaque migration de base, l'application copie la base dans `backups/pre-<date>-<version>.db`. En cas de mise à jour ratée, l'updater la restaure seul.
+Avant chaque migration de base, l'application copie la base dans `backups/pre-<date>-<version>.db` et note la migration dans `backups/last-migration.json`. En cas de mise à jour ratée, l'updater (qui n'a aucun accès aux données) dépose une demande de restauration (`/opt/vaeom/releases/restauration.json`) et relance la version précédente : **l'application restaure elle-même** cette sauvegarde au démarrage, après vérifications, et l'écrit au journal (« base restaurée », ou « restauration de la base non effectuée » avec la raison : `sudo vaeom journaux app`). Détails : [MISE-A-JOUR.md](../MISE-A-JOUR.md).
 
 ---
 
 ## 6. Mises à jour
-- **Automatiques** par défaut : au démarrage, puis toutes les 6 heures. L'outil passe directement à la dernière version, sans étape intermédiaire. Chaque image est vérifiée (signature Sigstore) avant d'être installée.
-- **Manuelles** : dans l'interface, Mises à jour → Vérifier → Mettre à jour.
-- **Retour automatique** : si la nouvelle version ne démarre pas sainement, l'ancienne revient avec sa base.
-- **Désactiver** : `AUTO_UPDATE=false` dans `.env`, puis `sudo docker compose up -d`.
-- **Mettre à jour l'updater et Caddy** : ils ne se mettent pas à jour seuls.
-  ```bash
-  cd /opt/vaeom && sudo docker compose pull updater caddy && sudo docker compose up -d
-  ```
-- **Vérifier une image à la main** :
-  ```bash
-  cosign verify ghcr.io/dracorix/task_manager:X.Y.Z \
-    --certificate-identity-regexp '^https://github.com/DRACORIX/task_manager/\.github/workflows/release\.yml@refs/tags/v' \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com
-  ```
+- **Manuelles** : dans l'interface, Mises à jour → Vérifier → Mettre à jour. En console : `sudo vaeom maj-verifier` (vérifier), `sudo vaeom maj-etat` (suivre).
+- **Automatiques** si `AUTO_UPDATE=true` : au démarrage de l'updater, puis toutes les 6 heures. L'outil passe directement à la dernière version publiée (tag `vX.Y.Z`), sans étape intermédiaire.
+- **Fonctionnement** : récupération du tag par la clé de déploiement, compilation sur le serveur (3 à 10 minutes, application en service pendant ce temps), bascule atomique, contrôle de santé.
+- **Retour automatique** : si la nouvelle version ne répond pas sainement, l'ancienne revient, et l'application remet elle-même la base d'avant la migration.
+- **Activer ou désactiver l'automatique** : modifier `AUTO_UPDATE=` dans `/etc/vaeom/maj.env`, puis `sudo systemctl restart vaeom-maj` (ou relancer `install.sh` avec `AUTO_UPDATE=true`).
+- **L'updater se met à jour lui-même** (il fait partie de chaque version). Node.js et Caddy suivent les mises à jour du système (`sudo apt update && sudo apt upgrade`).
+- **Version de test** (`VAEOM_REF`) : relancer `sudo bash install.sh`.
 
 Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 
 ---
 
 ## 7. Exploitation courante
-| Action | Commande (dans `/opt/vaeom`) |
+| Action | Commande |
 |---|---|
-| État des conteneurs | `sudo docker compose ps` |
-| Journaux en direct | `sudo docker compose logs -f app` (ou `updater`, `caddy`) |
-| Redémarrer | `sudo docker compose restart` |
-| Arrêter / démarrer | `sudo docker compose stop` / `sudo docker compose up -d` |
-| Version en service | `curl -s https://<domaine>/api/version` (`-k` en mode `internal`) |
-| Santé | `curl -s https://<domaine>/healthz`, ou `sudo docker compose ps` (colonne *healthy*) |
-| Changer le domaine | Modifier `VAEOM_DOMAIN` dans `.env`, puis `sudo docker compose up -d` |
-| Désinstaller (garder les données) | `sudo docker compose down` |
-| Désinstaller **et effacer les données** | `sudo docker compose down -v && sudo rm -rf /opt/vaeom` |
+| État des services, version, santé | `sudo vaeom statut` |
+| Journaux | `sudo vaeom journaux app` (ou `maj`, `caddy`) ; en direct : `sudo vaeom journaux app -f` ; `-n 500` (lignes) ; `--since -1h` ou `--since "2026-11-24 08:00"` |
+| Version installée (et commit) | `sudo vaeom version` |
+| Redémarrer l'application | `sudo systemctl restart vaeom` |
+| Arrêter / démarrer | `sudo systemctl stop vaeom-maj vaeom` / `sudo systemctl start vaeom vaeom-maj` |
+| Recharger HTTPS (certificat, alias) sans coupure | `sudo systemctl reload caddy` |
+| Version en service, vue d'un poste | `curl -s https://<domaine>/api/version` (`-k` en mode `internal`) |
+| Santé | `curl -s https://<domaine>/healthz` |
+| Ports en écoute | `sudo ss -ltnup` : `:22`, `:443` (TCP), `127.0.0.1:8080`, `127.0.0.1:8081` |
+| Changer le domaine | `sudo VAEOM_DOMAIN=vaeom.entreprise.fr bash install.sh` |
+| Désinstaller (garder les données) | `sudo bash install.sh --desinstaller` |
+| Désinstaller **et effacer les données** | `sudo VAEOM_PURGE=oui bash install.sh --desinstaller` |
 
-### Variables de `.env`
-| Variable | Rôle | Défaut |
-|---|---|---|
-| `VAEOM_DOMAIN` | Domaine ou IP servi en HTTPS ; seule origine acceptée par l'application | — (obligatoire) |
-| `VAEOM_TLS` | E-mail Let's Encrypt, ou `internal` | `internal` |
-| `UPDATER_TOKEN` | Secret partagé entre l'application et l'updater (généré) | — |
-| `REGISTRY_USER` / `REGISTRY_TOKEN` | Accès au registre tant que le dépôt est privé | vide |
-| `AUTO_UPDATE` | Mises à jour automatiques | `true` |
-| `CHECK_INTERVAL_HOURS` | Fréquence de vérification | `6` |
-| `LOG_LEVEL` | `error`, `warn`, `info`, `debug` | `info` |
-| `DOCKER_GID` | Groupe du socket Docker (détecté) | — |
+### Fichiers de configuration (`/etc/vaeom`)
+| Fichier | Variable | Rôle | Défaut |
+|---|---|---|---|
+| `caddy.env` | `VAEOM_DOMAIN` | Domaine ou IP servi en HTTPS ; seule origine acceptée par l'application | — (obligatoire) |
+| `caddy.env` | `VAEOM_TLS` | `internal`, e-mail Let's Encrypt, ou chemins du certificat fourni | `internal` |
+| `caddy.env` | `VAEOM_ALIASES` | Autres adresses redirigées vers `VAEOM_DOMAIN` | vide |
+| `vaeom.env` | `PUBLIC_ORIGIN` | `https://<VAEOM_DOMAIN>` (suit le domaine) | — |
+| `vaeom.env` | `LOG_LEVEL` | `error`, `warn`, `info`, `debug` | `info` |
+| `maj.env` | `AUTO_UPDATE` | Mises à jour automatiques | `false` |
+| `maj.env` | `CHECK_INTERVAL_HOURS` | Fréquence de vérification | `6` |
+| `maj.env` | `KEEP_RELEASES` | Versions compilées gardées | `3` |
+| `updater-token` | — | Secret partagé entre l'application et l'updater (généré, transmis par systemd) | — |
 
-**Après toute modification de `.env`** : `sudo docker compose up -d`.
+**Le domaine se change en relançant `install.sh`** (il figure dans `caddy.env` et `vaeom.env`). Après une autre modification : `sudo systemctl restart vaeom` (`vaeom.env`), `sudo systemctl restart vaeom-maj` (`maj.env`) ou `sudo systemctl reload caddy` (`caddy.env`).
 
 ---
 
 ## 8. Dépannage
 | Symptôme | Cause probable | Solution |
 |---|---|---|
-| « Origine refusée » à la connexion | L'adresse dans le navigateur n'est pas exactement `https://<VAEOM_DOMAIN>` (IP au lieu du nom, ou l'inverse) | Utiliser l'adresse de `VAEOM_DOMAIN`, ou corriger `.env`, puis `up -d` |
-| Avertissement de certificat | Mode `internal` | Installer l'autorité racine sur les postes (section 1) |
-| Let's Encrypt échoue | Port 80 fermé ou DNS incorrect | `sudo docker compose logs caddy` ; vérifier le DNS et le pare-feu |
-| `install.sh` : « l'application ne démarre pas » | Voir les journaux | `sudo docker compose logs app` |
-| L'application redémarre en boucle avec le code 3 | Base plus récente que l'application | Restaurer la bonne sauvegarde, ou mettre l'application à jour |
-| « Identifiants initiaux déjà récupérés » | Affichage unique déjà consommé | `vaeom reset-admin` avec la clé |
-| Compte verrouillé | 10 échecs | Attendre 15 minutes, ou `vaeom reset-mdp <identifiant>` (`reset-admin` pour l'admin local) |
-| La mise à jour ne se fait pas | Signature invalide ou version en échec mise de côté | `sudo docker compose logs updater` ; relancer depuis l'interface |
-| Disque plein | Journaux ou sauvegardes de migration | `sudo docker system df` ; supprimer les vieux `backups/pre-*.db` |
+| « Origine refusée » à la connexion | L'adresse dans le navigateur n'est pas exactement `https://<VAEOM_DOMAIN>` (IP au lieu du nom, ou l'inverse) | Utiliser l'adresse officielle, ajouter l'autre en alias (`VAEOM_ALIASES`), ou relancer `install.sh` avec `VAEOM_DOMAIN=…` |
+| Avertissement de certificat | Mode `internal` | Installer l'autorité racine sur les postes (section 1), ou certificat fourni |
+| Let's Encrypt échoue | Nom non public, DNS incorrect, ou 443/TCP fermé depuis Internet | `sudo vaeom journaux caddy` ; vérifier le DNS et le pare-feu |
+| `install.sh` : « l'application ne démarre pas » | Voir les journaux | `sudo vaeom journaux app` |
+| L'application s'arrête avec le code 3 | Base plus récente que l'application | Restaurer la bonne sauvegarde, ou installer la bonne version |
+| `vaeom.service` arrêté après plusieurs échecs | 30 démarrages en 5 minutes (limite de systemd) | Corriger la cause (journaux), puis `sudo systemctl reset-failed vaeom && sudo systemctl start vaeom` |
+| Journal « restauration de la base non effectuée » après un retour arrière | Une vérification a échoué (sauvegarde absente, autre version, lien, propriétaire…) : la base n'est pas touchée | Lire la raison (`sudo vaeom journaux app`) ; si l'application s'arrête avec le code 3, restaurer à la main (section 5.3) ou la sauvegarde `backups/pre-*.db` voulue |
+| « Identifiants initiaux déjà récupérés » | Affichage unique déjà consommé | `sudo vaeom reset-admin` avec la clé |
+| Compte verrouillé | 10 échecs | Attendre 15 minutes, ou `sudo vaeom reset-mdp <identifiant>` (`reset-admin` pour l'admin local) |
+| La mise à jour ne se fait pas | Accès au dépôt (clé de déploiement révoquée, `ssh.github.com:443` bloqué), compilation en échec, ou version en échec mise de côté | `sudo vaeom maj-etat`, `sudo vaeom journaux maj` ; relancer depuis l'interface |
+| Disque plein | Versions, sauvegardes de migration, cache npm, journaux | `sudo du -sh /opt/vaeom/releases /var/lib/vaeom/backups /var/lib/vaeom-maj/npm-cache` ; supprimer les vieux `backups/pre-*.db` ; `sudo journalctl --vacuum-size=200M` |
+
+Plus de cas (clé de déploiement, DNS, heure, mémoire) : [INSTALLATION.md, section 12](../INSTALLATION.md).
 
 ---
 
@@ -239,5 +229,9 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 | `vaeom premier-acces` | Affiche les identifiants initiaux, une seule fois | oui (création) |
 | `vaeom reset-admin` | Admin local : nouveau mot de passe et nouvelle clé, avec la clé de récupération | oui (réussite et refus) |
 | `vaeom reset-mdp <identifiant>` | Autre compte : mot de passe temporaire, déverrouillage, sessions fermées | oui |
+| `vaeom statut` | Version, état des 3 services, santé de l'application et de l'updater | — |
+| `vaeom journaux [app\|maj\|caddy] [-f] [-n N] [--since QUAND]` | Journal (tous les services par défaut), 200 dernières lignes ou `N` ; `-f` pour suivre ; `--since` : date (`"2026-11-24 08:00"`), durée (`-1h`) ou `today`. Aucune autre option n'est acceptée (liste blanche) | — |
+| `vaeom version` | Version installée, commit, dossier | — |
+| `vaeom maj-verifier` / `vaeom maj-etat` | Demande une vérification à l'updater / affiche son état (phase, dernière version, historique) | journal de l'updater |
 
-**En développement** (poste local, sans Docker) : `npm run premier-acces`, `npm run reset-admin`, `npm run reset-mdp -- <identifiant>`. Sous PowerShell : `npm.cmd`.
+**En développement** (poste local) : `npm run premier-acces`, `npm run reset-admin`, `npm run reset-mdp -- <identifiant>`. Sous PowerShell : `npm.cmd`.

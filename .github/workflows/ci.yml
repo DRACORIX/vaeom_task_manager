@@ -61,34 +61,92 @@ jobs:
             --config p/owasp-top-ten --config p/nodejs --config p/typescript --config p/secrets \
             --exclude NV_PROJET_IA --exclude '**/test/**' /src
 
-  image:
+  scripts:
     runs-on: ubuntu-24.04
-    needs: verify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Construire les images
+      - name: Scripts d'installation et d'administration (syntaxe bash + shellcheck)
         run: |
-          docker build -t vaeom:ci --build-arg VERSION=0.0.0-ci .
-          docker build -f Dockerfile.updater -t vaeom-updater:ci .
-      - name: "Trivy : vulnérabilités HIGH/CRITICAL corrigeables (bloquant)"
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with: { image-ref: "vaeom:ci", severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "1", scanners: "vuln,secret,misconfig" }
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with: { image-ref: "vaeom-updater:ci", severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "1" }
-      - name: Démarrer l'application (durcissement identique à la production)
+          bash -n deploy/install.sh
+          bash -n deploy/vaeom
+          shellcheck --version
+          shellcheck -x deploy/install.sh deploy/vaeom
+
+  natif:
+    runs-on: ubuntu-24.04
+    needs: verify
+    env:
+      HOST: 127.0.0.1
+      PORT: "8080"
+      PUBLIC_ORIGIN: http://localhost:8080
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Assembler le dossier de version (comme l'updater et install.sh)
         run: |
-          docker run -d --name vaeom --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-            -p 8080:8080 -e PUBLIC_ORIGIN=http://localhost:8080 \
-            -e UPDATER_TOKEN=$(openssl rand -hex 24) vaeom:ci
-          for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' vaeom)" = healthy ] && break; sleep 2; done
-          docker inspect -f '{{.State.Health.Status}}' vaeom | grep -q healthy
-          test "$(docker exec vaeom /nodejs/bin/node -e 'console.log(process.getuid())')" = 65532
+          # Même assemblage que sur le serveur : /opt/vaeom/releases/<X.Y.Z>-<sha7>/
+          VERSION_DIR="$RUNNER_TEMP/releases/version"
+          DATA_DIR="$RUNNER_TEMP/data"
+          echo "VERSION_DIR=$VERSION_DIR" >> "$GITHUB_ENV"
+          echo "DATA_DIR=$DATA_DIR" >> "$GITHUB_ENV"
+          version="$(node -p 'require("./package.json").version')"
+          mkdir -p "$VERSION_DIR/web" "$DATA_DIR"
+          cp -a apps/server/dist/. "$VERSION_DIR/"
+          cp -a apps/web/dist/. "$VERSION_DIR/web/"
+          cp apps/updater/dist/updater.mjs "$VERSION_DIR/"
+          printf '%s\n' "$version" > "$VERSION_DIR/VERSION"
+          printf '%s\n' "$GITHUB_SHA" > "$VERSION_DIR/REVISION"
+          for f in server.mjs healthcheck.mjs updater.mjs VERSION REVISION web/index.html; do
+            test -s "$VERSION_DIR/$f" || { echo "Fichier manquant dans le dossier de version : $f"; exit 1; }
+          done
+          # Fichiers en lecture seule, comme en production
+          chmod -R a-w "$VERSION_DIR"
+          echo "VAEOM_VERSION=$version" >> "$GITHUB_ENV"
+          # Jeton éphémère, masqué dans les journaux
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "UPDATER_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Démarrer l'application (node natif, écoute sur 127.0.0.1 uniquement)
+        run: |
+          WEB_DIR="$VERSION_DIR/web" nohup node "$VERSION_DIR/server.mjs" > "$RUNNER_TEMP/vaeom.log" 2>&1 &
+          echo "VAEOM_PID=$!" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz > /dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          echo
+          # Le contrôle de santé livré (healthcheck.mjs) doit aussi répondre OK
+          WEB_DIR="$VERSION_DIR/web" node "$VERSION_DIR/healthcheck.mjs"
+      - name: La version servie est celle de package.json
+        run: |
+          servie="$(curl -fsS http://127.0.0.1:8080/api/version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')"
+          echo "Version servie : $servie, attendue : $VAEOM_VERSION"
+          test "$servie" = "$VAEOM_VERSION"
+      - name: Le serveur n'écoute que sur 127.0.0.1
+        run: |
+          ss -Hlntp
+          # Toutes les sockets en écoute du processus Vaeom doivent être en 127.0.0.1
+          ecoutes="$(ss -Hlntp | grep "pid=$VAEOM_PID," | awk '{print $4}')"
+          test -n "$ecoutes" || { echo "Aucune socket en écoute trouvée pour le processus $VAEOM_PID"; exit 1; }
+          echo "$ecoutes"
+          if echo "$ecoutes" | grep -v '^127\.0\.0\.1:'; then
+            echo "Le serveur écoute sur une adresse autre que 127.0.0.1"; exit 1
+          fi
+          echo "$ecoutes" | grep -qx '127\.0\.0\.1:8080'
       - name: Premier accès affiché une seule fois
         run: |
-          docker exec vaeom /nodejs/bin/node /app/server.mjs premier-acces | grep -Eq 'Identifiant +: [a-hj-km-np-z]{20}$'
-          docker exec vaeom /nodejs/bin/node /app/server.mjs premier-acces | grep -q 'déjà récupérés'
+          export WEB_DIR="$VERSION_DIR/web"
+          node "$VERSION_DIR/server.mjs" premier-acces | grep -Eq 'Identifiant +: [a-hj-km-np-z]{20}$'
+          node "$VERSION_DIR/server.mjs" premier-acces | grep -q 'déjà récupérés'
+      # L'action ZAP lance son propre conteneur (outil de CI, pas l'application) avec --network=host :
+      # elle joint donc le serveur qui n'écoute que sur 127.0.0.1 du runner.
       - name: OWASP ZAP baseline (DAST)
         uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
         with:
@@ -96,3 +154,12 @@ jobs:
           rules_file_name: .zap/rules.tsv
           allow_issue_writing: false
           fail_action: true
+      - name: Journal de l'application
+        if: always()
+        run: cat "$RUNNER_TEMP/vaeom.log" || true
+      - name: Arrêter l'application
+        if: always()
+        run: |
+          kill "$VAEOM_PID" 2>/dev/null || true
+          # Rend le dossier de version de nouveau inscriptible pour le nettoyage du runner
+          chmod -R u+w "$VERSION_DIR" 2>/dev/null || true

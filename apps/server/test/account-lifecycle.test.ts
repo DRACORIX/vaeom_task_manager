@@ -108,7 +108,7 @@ describe("suppression de compte", () => {
 
     expect(db.prepare("SELECT 1 FROM users WHERE id=?").get(uid!)).toBeUndefined();
     expect(db.prepare("SELECT title, owner_id FROM tasks").all()).toEqual([{ title: "Bilan", owner_id: rid }]);
-    expect((db.prepare("SELECT detail FROM audit WHERE action='admin.compte_supprime'").get() as { detail: string }).detail).toMatch(/partant\.durand : 1 .*1 .*Martin|reprend/);
+    expect((db.prepare("SELECT detail FROM audit WHERE action='admin.compte_supprime'").get() as { detail: string }).detail).toMatch(/partant.durand : 1 .*1 .*Martin|reprend/);
   });
 
   it("refusée : soi-même, l'admin local, le dernier admin actif, un utilisateur non admin", async () => {

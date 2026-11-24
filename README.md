@@ -1,34 +1,37 @@
 # Vaeom Task Manager
 
-Gestionnaire de tâches auto-hébergé, sécurisé et mis à jour automatiquement. Déployé par Docker, conçu pour des centaines d'installations indépendantes (Ubuntu Server en priorité).
+Gestionnaire de tâches auto-hébergé, sécurisé et mis à jour automatiquement. Installation **native** (systemd, sans Docker), conçue pour des centaines d'installations indépendantes (Ubuntu Server en priorité).
 
 ## Installer (serveur Ubuntu)
 
-Sur une **Ubuntu Server vierge** (22.04, 24.04 ou 26.04), connecté en SSH avec un compte `sudo`, **un seul script fait tout** :
+Sur une **Ubuntu Server vierge** (24.04, 26.04 conseillée), connecté en SSH avec un compte `sudo`, **un seul script fait tout** :
 1. système à jour (`apt full-upgrade`), outils de base, heure synchronisée ;
-2. pare-feu `ufw` : port SSH détecté et gardé ouvert, puis 80/tcp, 443/tcp, 443/udp ;
-3. Docker Engine et compose (dépôt officiel Docker) ;
-4. application : secrets, compilation, HTTPS, **identifiants administrateur affichés une seule fois**.
+2. pare-feu `ufw` : port SSH détecté et gardé ouvert, puis **443/tcp seulement** ;
+3. Node.js 26 (NodeSource) et Caddy (dépôt officiel) ;
+4. comptes système `vaeom` et `vaeom-maj`, **clé de déploiement** en lecture seule pour accéder au dépôt ;
+5. compilation sur le serveur, services systemd, HTTPS, **identifiants administrateur affichés une seule fois**.
 
 ```bash
 # a. Seule, puis coller le jeton (rien ne s'affiche) et Entrée
 read -rsp "Jeton GitHub : " GH_TOKEN; echo
 
 # b. Puis ce bloc
-export GH_TOKEN
 URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
 printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
-sudo --preserve-env=GH_TOKEN VAEOM_REF=developpement bash install.sh
-unset GH_TOKEN; rm -f install.sh
+unset GH_TOKEN
+sudo VAEOM_REF=developpement bash install.sh
 ```
-- Jeton GitHub (dépôt privé) : *fine-grained*, limité au dépôt `task_manager`, **Contents : Read-only**, 7 jours. Il n'est conservé nulle part.
-- Questions : adresse (Entrée = IP proposée) et certificat (Entrée = `internal`, seul choix possible pour une IP ou un nom interne).
-- Relancer les mêmes commandes met à jour (données et secrets conservés).
-- Version publiée (images signées) : même chose depuis la branche `production`, sans `VAEOM_REF`.
+- Jeton GitHub (dépôt privé) : *fine-grained*, limité au dépôt `task_manager`, **Contents : Read-only**, 7 jours. Il ne sert **qu'à télécharger `install.sh`** : le script ne le demande pas, ne le stocke pas et n'en a plus besoin ensuite. Révoquez-le après l'installation.
+- **Pause pendant l'installation** : le script affiche la clé publique du serveur. L'ajouter dans GitHub : dépôt → **Settings → Deploy keys → Add deploy key**, **lecture seule** (ne pas cocher *Allow write access*), puis appuyer sur Entrée. Le serveur accède ensuite seul au dépôt (SSH par `ssh.github.com:443`).
+- `VAEOM_REF=developpement` : version de test, tant qu'aucun tag `v0.15.0` n'est publié. Ensuite : URL avec `production`, et `sudo bash install.sh` sans `VAEOM_REF` (dernier tag `vX.Y.Z`).
+- Questions : adresse (Entrée = IP proposée), certificat (Entrée = `internal` ; `fichiers` pour un certificat fourni), autres adresses redirigées (IP, nom court).
+- Garder `install.sh` : le relancer met à jour une version de test, change l'adresse ou le certificat (configuration, clé et données conservées) ; `--desinstaller` désinstalle.
 
-**Hors de la machine** (pare-feu réseau, hyperviseur) : autoriser vers le serveur **443/tcp** et **80/tcp** (443/udp facultatif), **22/tcp** depuis les postes d'administration seulement ; en sortie, Internet en 443 (et 80 pour les dépôts Ubuntu), DNS et NTP.
+**Hors de la machine** (pare-feu réseau, hyperviseur) : autoriser vers le serveur **443/tcp** seulement, et **22/tcp** depuis les postes d'administration ; en sortie : DNS, NTP (123/udp et 4460/tcp, 443/tcp vers `ntp-bootstrap.ubuntu.com`, ou contrôleurs de domaine), dépôts Ubuntu, `deb.nodesource.com`, `dl.cloudsmith.io`, `ssh.github.com:443`, `github.com`, `raw.githubusercontent.com`, `registry.npmjs.org`. Aucun port 80, aucun UDP entrant, aucun sous-réseau interne créé (application et updater sur `127.0.0.1`).
 
-**Guide complet** (jeton pas à pas, flux détaillés, vérification, désinstallation, dépannage, étapes manuelles) : [`docs/INSTALLATION.md`](docs/INSTALLATION.md). Premier accès : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
+Administration en console : `sudo vaeom statut`, `sudo vaeom journaux [app|maj|caddy] [-f] [-n N] [--since QUAND]`, `sudo vaeom premier-acces`, `sudo vaeom reset-admin`, `sudo vaeom reset-mdp <identifiant>`.
+
+**Guide complet** (jeton pas à pas, clé de déploiement, flux détaillés, certificats, vérification, arborescence, désinstallation, dépannage, passage depuis Docker) : [`docs/INSTALLATION.md`](docs/INSTALLATION.md). Premier accès : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
 **Comptes** (inscription, création par l'admin, règles du mot de passe) : [`docs/tutoriels/comptes-utilisateurs.md`](docs/tutoriels/comptes-utilisateurs.md). **Aide en ligne (wiki utilisateurs et administrateurs)** : page **Aide** de l'application (touche `?`), sources dans [`apps/web/src/wiki/`](apps/web/src/wiki/accueil.md).
 
@@ -37,15 +40,15 @@ unset GH_TOKEN; rm -f install.sh
 **Administration système** (installation détaillée, mots de passe perdus, comptes verrouillés, sauvegarde, restauration, dépannage) : [`docs/tutoriels/administration-systeme.md`](docs/tutoriels/administration-systeme.md).
 
 ## Mettre à jour
-Rien à faire : l'outil vérifie au démarrage et toutes les 6 h, puis se met à jour vers la dernière version (sans passer par les versions intermédiaires). Le bouton **Mises à jour → Mettre à jour** est aussi disponible. En cas d'échec, l'ancienne version et la base sont restaurées automatiquement. Détails : [`docs/MISE-A-JOUR.md`](docs/MISE-A-JOUR.md).
+Le serveur suit les tags `vX.Y.Z` du dépôt : bouton **Mises à jour → Mettre à jour**, ou automatiquement toutes les 6 h si `AUTO_UPDATE=true` (directement vers la dernière version). La version est compilée sur le serveur, puis la bascule est atomique ; en cas d'échec du contrôle de santé, l'ancienne version revient automatiquement et l'application restaure elle-même sa base (le service de mise à jour n'a aucun accès aux données). Version de test : relancer `install.sh`. Détails : [`docs/MISE-A-JOUR.md`](docs/MISE-A-JOUR.md).
 
 ## Sauvegarder
-Volume Docker `vaeom_vaeom-data` (base SQLite et sauvegardes de migration) + `/opt/vaeom/.env`.
+`/var/lib/vaeom` (base SQLite, sauvegardes de migration, avatars) + `/etc/vaeom` (configuration, jeton, clé de déploiement).
 
 ## Sécurité
-OWASP Top 10 2025 et ASVS 5.0 niveau 2, chaque contrôle étant prouvé par un test ou un job CI : [`docs/securite/OWASP-TOP10.md`](docs/securite/OWASP-TOP10.md). Images signées (Sigstore), SBOM et provenance publiés à chaque version. Signalement : [`SECURITY.md`](SECURITY.md).
+OWASP Top 10 2025 et ASVS 5.0 niveau 2, chaque contrôle étant prouvé par un test ou un job CI : [`docs/securite/OWASP-TOP10.md`](docs/securite/OWASP-TOP10.md). Services systemd durcis, comptes séparés (le service de mise à jour n'accède pas aux données ; root n'agit jamais à travers un chemin d'un compte non privilégié), droits polkit limités, un seul port exposé ; sources récupérées par clé de déploiement en lecture seule, clés d'hôte GitHub épinglées ; SBOM publiée à chaque version. Signalement : [`SECURITY.md`](SECURITY.md).
 
-## Développer / tester en local (sans Docker)
+## Développer / tester en local
 Prérequis : Node 26 (`node -v`).
 ```bash
 npm ci --ignore-scripts
@@ -58,5 +61,5 @@ npm run build
 3. Accès perdu : `npm run reset-admin` (demande la clé de récupération). Autre compte : `npm run reset-mdp -- <identifiant>`.
 4. Base locale : `data/vaeom.db`. Pour repartir de zéro : arrêter, supprimer `data/`, relancer.
 
-La page **Mises à jour** affiche une erreur en dev : l'updater n'existe qu'avec Docker.
+La page **Mises à jour** affiche une erreur en dev : l'updater n'est installé que sur le serveur (`vaeom-maj.service`).
 Architecture et décisions : [`docs/adr/`](docs/adr/).

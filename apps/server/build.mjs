@@ -1,6 +1,11 @@
 import { build } from "esbuild";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
+// Version par défaut (APP_VERSION) : celle du package.json racine, figée dans le bundle.
+const { version } = JSON.parse(readFileSync("../../package.json", "utf8"));
+
+// dist/ : server.mjs, server.mjs.LEGAL.txt, healthcheck.mjs, copiés tels quels dans le dossier de version.
+rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist", { recursive: true });
 await build({
   entryPoints: ["src/index.ts"],
@@ -12,6 +17,7 @@ await build({
   minify: true,
   sourcemap: false,
   legalComments: "external",
+  define: { __VAEOM_VERSION__: JSON.stringify(version) },
   banner: { js: "import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);" },
 });
 writeFileSync(

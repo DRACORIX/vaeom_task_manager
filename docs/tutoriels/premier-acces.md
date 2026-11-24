@@ -16,8 +16,7 @@ Ces trois éléments ne sont affichés **qu'une seule fois**. Le serveur ne gard
 
 **Sinon** (installation manuelle, ou affichage manqué), sur le serveur :
 ```bash
-cd /opt/vaeom
-sudo docker compose exec app /nodejs/bin/node /app/server.mjs premier-acces
+sudo vaeom premier-acces
 ```
 - La première exécution affiche les identifiants et les détruit.
 - Les suivantes répondent « déjà récupérés ».
@@ -32,17 +31,16 @@ sudo docker compose exec app /nodejs/bin/node /app/server.mjs premier-acces
 ## 3. Accès perdu (mot de passe oublié, compte verrouillé)
 Sur le serveur :
 ```bash
-cd /opt/vaeom
-sudo docker compose exec app /nodejs/bin/node /app/server.mjs reset-admin
+sudo vaeom reset-admin
 ```
-1. Coller la clé de récupération, puis appuyer sur Entrée. Les tirets et la casse sont ignorés.
+1. Coller la clé de récupération (rien ne s'affiche), puis appuyer sur Entrée. Les tirets et la casse sont ignorés.
 2. Le serveur affiche un **nouveau mot de passe** et une **nouvelle clé de récupération**. L'ancienne clé ne fonctionne plus.
 3. Les sessions ouvertes de l'administrateur sont fermées, et le compte est déverrouillé.
 4. Ranger la nouvelle clé à la place de l'ancienne.
 
 Chaque tentative, réussie ou non, est inscrite au journal d'audit (Admin → Audit).
 
-Autres comptes (utilisateur, sous-admin) : `reset-mdp <identifiant>`, voir [`administration-systeme.md`](administration-systeme.md) §3.2.
+Autres comptes (utilisateur, sous-admin) : `sudo vaeom reset-mdp <identifiant>`, voir [`administration-systeme.md`](administration-systeme.md) §3.2.
 
 ## 4. Clé de récupération perdue aussi
 Il faut un accès root au serveur et une restauration de sauvegarde. Aucune porte dérobée n'existe, par conception.

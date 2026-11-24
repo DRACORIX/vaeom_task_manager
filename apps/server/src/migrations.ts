@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Db, now, tx } from "./db.js";
 
@@ -444,15 +444,15 @@ export function migrate(db: Db, opts: { dataDir: string | null; appVersion: stri
 
 function snapshot(db: Db, dataDir: string, appVersion: string, from: number, to: number): string {
   const dir = join(dataDir, "backups");
+  // Privé à l'application : seule elle restaure la base (restore.ts), aucun autre compte ne lit les sauvegardes.
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
   const file = join(dir, `pre-${Date.now()}-${appVersion.replace(/[^\w.-]/g, "_")}.db`);
   db.prepare("VACUUM INTO ?").run(file);
-  // Lu par l'updater pour restaurer la base en cas de retour arrière.
-  writeFileSync(
-    join(dir, "last-migration.json"),
-    JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now() }),
-    { mode: 0o600 },
-  );
+  // Lu au démarrage suivant par restore.ts si l'updater demande un retour arrière de cette version.
+  const meta = join(dir, "last-migration.json");
+  writeFileSync(meta, JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now() }), { mode: 0o600 });
+  chmodSync(meta, 0o600);
   const olds = readdirSync(dir).filter((f) => f.startsWith("pre-") && f.endsWith(".db")).sort();
   for (const f of olds.slice(0, Math.max(0, olds.length - KEEP_BACKUPS))) rmSync(join(dir, f));
   return file;

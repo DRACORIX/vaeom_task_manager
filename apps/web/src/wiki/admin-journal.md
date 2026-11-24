@@ -16,7 +16,7 @@ Un point rouge signale un événement à surveiller (échecs, verrouillages, ten
 
 ## Mises à jour
 **Administration → Mises à jour.**
-- **Automatiques** par défaut : au démarrage, puis toutes les 6 heures. Vaeom passe directement à la dernière version.
-- **Vérifier maintenant**, puis **Mettre à jour vers X.Y.Z**, puis **Confirmer** : environ une minute d'indisponibilité.
-- Chaque version est **signée** et vérifiée avant installation.
+- **Automatiques** si l'option a été choisie à l'installation : au démarrage du service de mise à jour, puis toutes les 6 heures. Vaeom passe directement à la dernière version publiée.
+- **Vérifier maintenant**, puis **Mettre à jour vers X.Y.Z**, puis **Confirmer** : la nouvelle version est préparée sur le serveur (quelques minutes, Vaeom reste utilisable), puis l'interruption ne dure que quelques secondes.
+- Chaque version vient du dépôt officiel, par un accès en lecture seule propre au serveur, et doit répondre correctement avant d'être gardée.
 - En cas d'échec, l'ancienne version revient seule, avec ses données.

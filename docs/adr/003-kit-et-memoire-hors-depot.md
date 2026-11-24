@@ -7,7 +7,7 @@ Acceptée (2026-11-18), validée par l'humain le 2026-11-18.
 `NV_PROJET_IA/` (kit, mémoire Obsidian, profil utilisateur) et `pilotage/` vivent à la racine du dossier de travail. Le dépôt est privé aujourd'hui et sera public demain.
 
 ## Décision
-`NV_PROJET_IA/`, `pilotage/`, `.claude/` et `CLAUDE.md` sont dans `.gitignore` (et `.dockerignore`). Le dépôt ne contient que le produit, ses tests, sa CI et sa documentation technique (`docs/`).
+`NV_PROJET_IA/`, `pilotage/`, `.claude/` et `CLAUDE.md` sont dans `.gitignore`. Le dépôt ne contient que le produit, ses tests, sa CI et sa documentation technique (`docs/`).
 
 **Révision du 2026-11-22** (demande de l'humain) : `CLAUDE.md` est un fichier de travail ; il sort du dépôt et de son historique. Aucun fichier de travail n'est jamais poussé.
 

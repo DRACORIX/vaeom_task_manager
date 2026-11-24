@@ -2,31 +2,51 @@
 
 ## Périmètre et flux
 
+Installation native depuis la v0.15.0 ([ADR-006](../adr/006-installation-native.md)) : aucun conteneur, aucun sous-réseau interne.
+
 ```
-Navigateur ──HTTPS──> Caddy :443 ──HTTP réseau Docker──> app :8080 ──> SQLite (/data)
-                                                           │ Bearer (jeton partagé)
-                                                           v
-                                     updater :8081 (non publié) ──> socket Docker (hôte)
-                                                           └──HTTPS──> ghcr.io (tags, images) + Sigstore (signature)
+Navigateur ──HTTPS 443/TCP──> Caddy (compte caddy) ──HTTP 127.0.0.1──> app :8080 (compte vaeom) ──> SQLite (/var/lib/vaeom, 0750)
+                                                                        │ Bearer (jeton partagé,       ^ restauration de la base
+                                                                        │ LoadCredential)              │ par l'application elle-même
+                                                                        v                              │
+                         updater 127.0.0.1:8081 (compte vaeom-maj) ──> /opt/vaeom/releases/restauration.json (demande lue par l'app)
+                                                                        ├──D-Bus + polkit──> systemctl start/stop/restart/reset-failed
+                                                                        │                    vaeom.service, restart vaeom-maj.service
+                                                                        ├──SSH ssh.github.com:443──> dépôt (clé /etc/vaeom/deploy_key, lecture seule)
+                                                                        └──HTTPS──> registry.npmjs.org (npm ci --ignore-scripts)
+install.sh (root) ──> miroir de root /var/lib/vaeom-install/depot.git ──git archive | tube──> compilation par vaeom-maj
 ```
 
-Actifs : comptes et sessions, données métier, **socket Docker (équivalent root sur l'hôte)**, jetons `.env`.
+Frontières de privilège : **app (`vaeom`) → updater (`vaeom-maj`) → root**. Règles : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un compte non privilégié ; `vaeom-maj` n'a aucun accès à `/var/lib/vaeom` (pas membre du groupe `vaeom`, `ReadWritePaths` limités à `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj`) ; la base n'est restaurée que par l'application.
+
+Actifs : comptes et sessions, données métier (`/var/lib/vaeom`), **clé de déploiement** (`/etc/vaeom/deploy_key`), jeton de l'updater (`/etc/vaeom/updater-token`), clé privée du certificat (`/etc/caddy/certs`), **chaîne de compilation** (code compilé puis exécuté sur le serveur).
 
 | Menace | Vecteur | Atténuation |
 |---|---|---|
 | **Usurpation** | Vol de session, devinette de mot de passe | Cookie `__Host-` HttpOnly Secure Strict ; argon2id ; verrouillage + limitation ; rotation de session |
-| **Altération** | Image malveillante poussée sur le registre ou registre compromis | L'updater vérifie la signature cosign (identité = `release.yml` du dépôt, émetteur GitHub OIDC) avant tout remplacement ; vérification par empreinte `@sha256`, pas par tag |
+| **Usurpation** | Faux serveur GitHub (DNS, interception) | Clés d'hôte de `[ssh.github.com]:443` épinglées dans `install.sh` et contrôlées contre les empreintes publiées ; `StrictHostKeyChecking yes`, `UpdateHostKeys no` |
+| **Altération** | Tag malveillant poussé sur le dépôt (compte développeur compromis) | Écriture sur le dépôt réservée au développeur ; règle GitHub (ruleset, à poser par l'administrateur du dépôt) réservant la création des tags `v*` aux administrateurs ; tags jamais récupérés de force (un tag déplacé arrête `install.sh` et la vérification de l'updater) ; tag = version de `package.json`, versions avec suffixe refusées par `install.sh` ; contrôle de santé et retour arrière ; mise à jour automatique désactivée par défaut. **Risque résiduel** : tags non signés jusqu'à la v0.15.1 (`EXCEPTIONS.md`) |
+| **Altération** | Paquet npm compromis exécuté à la compilation | `npm ci --ignore-scripts` (aucun script d'installation), `package-lock.json` intègre (versions et empreintes figées), délai de 14 jours avant adoption d'une version, `npm audit` en CI ; compilation sous `vaeom-maj` durci, jamais root ; arbre extrait par `git archive` du seul commit du tag |
+| **Altération** | Modification d'une version installée | Dossiers de version en lecture seule (0555/0444), assemblés à part puis renommés ; `/opt/vaeom` à root (0755) et `/opt/vaeom/current -> releases/courante` lien de root posé une fois ; `releases/` en `vaeom-maj:vaeom` 2750 : l'application (`vaeom`) lit sans pouvoir écrire (`ProtectSystem=strict`, `ReadWritePaths=/var/lib/vaeom`) |
 | **Altération** | CSRF sur une action d'administration (lancer une mise à jour) | Origin + jeton synchroniseur + SameSite=Strict ; rôle admin ; limite 3 lancements / 10 min |
-| **Répudiation** | Action d'admin niée | Journal `audit` (acteur, IP, date) |
-| **Divulgation** | Erreurs verbeuses, journaux | Erreur 5xx générique ; masquage pino ; `.env` en 600 ; jetons jamais renvoyés par l'API |
-| **Déni de service** | Rafales de requêtes, gros corps | Limitation globale 300/min/IP, connexion 10/5 min ; corps 64 Kio ; limites mémoire/PID par conteneur |
-| **Élévation de privilèges** | Compromission de l'app → socket Docker | L'app n'a **pas** le socket ; elle ne parle à l'updater que par 3 routes fixes (`/status`, `/check`, `/apply`) sans paramètre ; l'updater n'agit que sur le conteneur `vaeom.role=app` et l'image configurée |
-| **Élévation de privilèges** | Compromission de l'updater | Code minimal sans dépendance d'exécution, non-root (groupe docker uniquement), FS en lecture seule, `cap_drop: ALL`, aucun port publié. **Risque résiduel accepté** : qui contrôle l'updater contrôle Docker. Alternative sans socket documentée dans l'ADR-002 |
-
+| **Répudiation** | Action d'admin niée | Journal `audit` (acteur, IP, date) ; journald pour les services |
+| **Divulgation** | Erreurs verbeuses, journaux | Erreur 5xx générique ; masquage pino ; jetons jamais renvoyés par l'API ; version donnée par `/healthz` au seul porteur du jeton |
+| **Divulgation** | Lecture des secrets par un autre compte local | Jeton root 0600 transmis par `LoadCredential` (copie privée au service, jamais dans l'environnement) ; `*.env` en 0640 pour le seul groupe concerné ; clé de déploiement générée par root dans `/etc/vaeom/deploy_key` (`root:vaeom-maj` 0640 : lisible par l'updater, modifiable par root seul ; root n'en utilise qu'une copie privée 0600, effacée en fin de script) ; clé du certificat `root:caddy` 0640 ; `ProtectProc=invisible` |
+| **Divulgation** | Vol de la clé de déploiement | Lecture seule sur un seul dépôt, propre à un serveur, révocable dans GitHub (Settings → Deploy keys) sans toucher aux autres |
+| **Déni de service** | Rafales de requêtes, gros corps | Limitation globale 300/min/IP, connexion 10/5 min ; corps 64 Kio (app), 1 Mio (Caddy) ; `MemoryMax`/`TasksMax` par service ; limite de démarrages systemd (application : 30 en 5 min, marge pour une mise à jour suivie d'un retour arrière ; updater : 5 en 5 min), `reset-failed` (autorisé par polkit) avant chaque démarrage par l'updater ou `install.sh` |
+| **Déni de service** | Compilation qui épuise la mémoire ou le disque | `MemoryMax=1536M` pour l'updater, fichier d'échange ajouté à l'installation, 2 Go libres exigés ; échec de compilation = rien n'est touché ; nettoyage : 3 versions les plus récentes + courante + précédente |
+| **Élévation de privilèges** | Compromission de l'app | Compte `vaeom` sans shell, aucune capacité, `NoNewPrivileges`, filtre d'appels système, écriture limitée à `/var/lib/vaeom` ; l'app ne parle à l'updater que par 3 routes fixes (`/status`, `/check`, `/apply`) sans paramètre, sur la boucle locale |
+| **Élévation de privilèges** | Compromission de l'updater | Compte `vaeom-maj` non root, aucune capacité, `NoNewPrivileges` ; polkit limité à start/stop/restart/reset-failed de `vaeom.service` et restart de `vaeom-maj.service`, toute autre demande refusée sans mot de passe possible ; aucun accès aux données (ni groupe `vaeom`, ni `ReadWritePaths`) ; écriture limitée à `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj`. **Risque résiduel accepté** : qui contrôle l'updater peut remplacer le code de l'application (il compile et bascule `releases/courante`), donc à terme agir comme elle ; il ne peut ni lire ni remplacer la base directement, ni agir comme root |
+| **Élévation de privilèges** | Chaîne app → `vaeom-maj` → root : un compte non privilégié pose un lien symbolique ou un fichier piégé là où root (`install.sh`) lit, écrit, supprime ou change des droits | Corrigé en v0.15.0 : root n'agit jamais à travers un chemin contrôlé par un autre compte. Les opérations dans `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj` et `/var/lib/vaeom` sont faites par le compte propriétaire lui-même (`runuser`, environnement vide, `setsid` sans terminal, entrée fermée) ; root garde ses propres chemins (`/opt/vaeom`, `/etc/vaeom`, `/var/lib/vaeom-install`) et refuse tout lien à leur place ; **miroir git de root** (`/var/lib/vaeom-install/depot.git`), seule source du choix de version et des fichiers `deploy/` (unités, polkit, Caddyfile, commande `vaeom`), jamais le dépôt de l'updater ; archive du commit passée à `vaeom-maj` par un tube ; clé de déploiement générée et détenue par root dans `/etc/vaeom` ; `install.sh` arrête l'updater pendant tout son travail |
+| **Élévation de privilèges** | Updater compromis qui remplace la base par un fichier de son choix (restauration) | Corrigé en v0.15.0 : la base est **restaurée par l'application** (`restore.ts`), sur simple demande `releases/restauration.json` = `{"version":"X.Y.Z"}`. L'application n'en tire qu'un numéro de version et vérifie tout elle-même, sans suivre de lien : demande et `last-migration.json` en fichiers ordinaires de 4 Kio au plus, version = auteur de la dernière migration, nom de sauvegarde `pre-<n>-<…>.db`, sauvegarde lui appartenant (uid) et vraie base SQLite, base courante au schéma attendu ; jamais pour sa propre version ; toute anomalie = avertissement et démarrage normal (tests `restore.test.ts`) |
+| **Élévation de privilèges** | Injection dans le terminal de root, options détournées de la commande `vaeom` | Commandes des autres comptes en session sans terminal (`setsid`) ou dans un nouveau pseudo-terminal (`runuser --pty`) ; `vaeom journaux` n'accepte que `app`, `maj`, `caddy`, `-f`, `-n N` (entier) et `--since` (valeur filtrée) ; fichiers de version lus par le compte `vaeom` et filtrés à l'affichage |
+| **Élévation de privilèges** | Accès réseau aux services internes | Application et updater sur `127.0.0.1` seulement ; un seul port exposé (443/TCP) ; ni sous-réseau ni pont créé |
 | **Divulgation** | Motif d'absence (arrêt maladie, maternité : donnée de santé, RGPD art. 9) vu par les collègues | Le serveur n'envoie le motif et la note qu'à leur auteur ; un collègue avec « voir » sur l'équipe reçoit seulement « absent » et la période (`absences.ts`, test `preferences-absences.test.ts`) ; depuis la v0.8.0, l'auteur peut le montrer à une de ses équipes ou à une personne avec qui il partage son calendrier, case à case (`absence_reason_grants`, destinataires vérifiés par le serveur, retirés avec le partage ; test `shares.test.ts`) |
 | **Altération** | Client modifié qui envoie des valeurs hors contrat (horodatage « fait », couleur principale d'étiquette, préférences incohérentes) | Schémas Zod `.strict()` côté serveur ; horodatages et couleur principale calculés par le serveur ; préférences fusionnées puis revalidées en entier |
 
 ## Risques résiduels suivis
-1. Socket Docker dans l'updater (ADR-002) : revoir si un mode « hôte » (systemd) est demandé.
-2. Un jeton de registre privé est stocké dans `.env` (lecture seule `read:packages`). Disparaît quand le dépôt devient public.
-3. CA interne Caddy (`tls internal`) : avertissement navigateur tant que la racine n'est pas distribuée.
+1. Tags non signés jusqu'à la v0.15.1 : l'intégrité repose sur la protection en écriture du dépôt (`EXCEPTIONS.md`). **À faire par l'administrateur du dépôt GitHub** : règle (ruleset) de tags, cible `v*`, création, mise à jour et suppression réservées aux administrateurs (*bypass list* : *Repository admin*).
+2. Compilation npm sur chaque serveur : dépendances téléchargées à chaque version (atténué par `--ignore-scripts` et le `package-lock`).
+3. Clé de déploiement stockée sur le serveur (`/etc/vaeom/deploy_key`, lecture seule, un dépôt) : à révoquer dans GitHub à la désinstallation ou en cas de compromission.
+4. CA interne Caddy (`tls internal`) : avertissement navigateur tant que la racine n'est pas distribuée (ou certificat fourni).
+5. Updater compromis : peut remplacer le code de l'application (inhérent à un updater), donc à terme agir comme elle ; mais il ne lit ni ne remplace la base directement, et n'a aucun chemin vers root.

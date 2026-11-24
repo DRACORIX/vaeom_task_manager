@@ -1,0 +1,66 @@
+# Vaeom Task Manager : service de mise à jour (updater), installé par deploy/install.sh dans /etc/systemd/system/.
+# Écoute sur 127.0.0.1:8081 uniquement (jeton obligatoire). Suit les tags vX.Y.Z du dépôt par git (clé de déploiement
+# /etc/vaeom/deploy_key, ssh.github.com:443), compile la version sur le serveur, bascule /opt/vaeom/releases/courante,
+# redémarre vaeom.service (autorisé par polkit : /etc/polkit-1/rules.d/50-vaeom-maj.rules), retour arrière automatique.
+# Ne touche jamais aux données (/var/lib/vaeom) : en retour arrière, il dépose une demande de restauration
+# (/opt/vaeom/releases/restauration.json) que l'application traite elle-même au démarrage.
+[Unit]
+Description=Vaeom Task Manager (mises à jour)
+Documentation=https://github.com/DRACORIX/task_manager
+After=network-online.target vaeom.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=vaeom-maj
+Group=vaeom-maj
+EnvironmentFile=/etc/vaeom/maj.env
+LoadCredential=updater-token:/etc/vaeom/updater-token
+Environment=UPDATER_TOKEN_FILE=%d/updater-token
+WorkingDirectory=/var/lib/vaeom-maj
+ExecStart=/usr/bin/node /opt/vaeom/current/updater.mjs
+Restart=on-failure
+RestartSec=10
+# Laisser une compilation en cours se terminer proprement avant l'arrêt forcé.
+TimeoutStopSec=60
+# Versions compilées lisibles par le groupe vaeom (l'application, via le setgid de /opt/vaeom/releases),
+# rien pour les autres comptes.
+UMask=0027
+
+# Durcissement. Le service doit joindre le bus système (systemctl via D-Bus, autorisé par polkit) et Internet
+# en 443/TCP (git par SSH sur ssh.github.com:443, npm). Pas de MemoryDenyWriteExecute (V8), pas de filtre
+# d'appels système : git, ssh, tar, npm, esbuild et Vite y sont exécutés, une compilation ne doit pas échouer
+# sur un appel système rare.
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Écriture : versions et lien « courante », dépôt de l'updater, état et compilations. Rien d'autre
+# (ni /opt/vaeom, ni /opt/vaeom/current, ni /var/lib/vaeom ; /etc/vaeom/deploy_key en lecture seule).
+ReadWritePaths=/opt/vaeom/releases /opt/vaeom/repo /var/lib/vaeom-maj
+InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-install
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Compilation Vite : 1,5 Go au plus.
+MemoryMax=1536M
+TasksMax=400
+
+[Install]
+WantedBy=multi-user.target

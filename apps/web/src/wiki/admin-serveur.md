@@ -1,35 +1,36 @@
 <!-- titre: Serveur : secours et sauvegardes | public: admin | ordre: 14 -->
 # Serveur : secours et sauvegardes
 
-Ces opérations se font **sur le serveur** (Ubuntu), dans `/opt/vaeom`, par la personne qui l'administre. Le guide complet, avec l'installation, le dépannage et toutes les commandes, est dans le dépôt : `docs/tutoriels/administration-systeme.md`.
+Ces opérations se font **sur le serveur** (Ubuntu), en SSH avec un compte `sudo`, par la personne qui l'administre. Le guide complet, avec l'installation, le dépannage et toutes les commandes, est dans le dépôt : `docs/tutoriels/administration-systeme.md`.
 
-Raccourci utilisé ci-dessous :
-```bash
-cd /opt/vaeom
-alias vaeom='sudo docker compose exec app /nodejs/bin/node /app/server.mjs'
-```
+Toutes les commandes passent par `vaeom` (installée avec l'application) : `vaeom aide` les liste.
 
 ## Commandes de secours
 | Besoin | Commande |
 |---|---|
-| Revoir les identifiants de l'installation (une seule fois) | `vaeom premier-acces` |
-| Admin local : mot de passe perdu ou compte bloqué | `vaeom reset-admin`, puis coller la clé de récupération |
-| Autre compte : mot de passe perdu ou compte bloqué | `vaeom reset-mdp <identifiant>` |
+| Revoir les identifiants de l'installation (une seule fois) | `sudo vaeom premier-acces` |
+| Admin local : mot de passe perdu ou compte bloqué | `sudo vaeom reset-admin`, puis coller la clé de récupération |
+| Autre compte : mot de passe perdu ou compte bloqué | `sudo vaeom reset-mdp <identifiant>` |
+| État des services, version, santé | `sudo vaeom statut` |
+| Journaux (application, mises à jour, HTTPS) | `sudo vaeom journaux app` (ou `maj`, `caddy`) |
+| Journaux : suivre en direct, plus de lignes, depuis une date | `sudo vaeom journaux app -f`, `-n 500`, `--since -1h` ou `--since "2026-11-24 08:00"` |
 
 - `reset-admin` donne un nouveau mot de passe **et** une nouvelle clé de récupération : l'ancienne clé ne fonctionne plus.
 - `reset-mdp` donne un mot de passe temporaire (à changer à la connexion), débloque le compte et ferme ses sessions. Un administrateur peut aussi le faire depuis **Utilisateurs** (bouton clé).
 
 Tout est inscrit au journal.
 
+`vaeom journaux` n'accepte que ces options : `app`, `maj` ou `caddy` (sinon les trois services), `-f` (suivre), `-n N` (nombre de lignes, 200 par défaut) et `--since` (date, durée comme `-1h`, ou `today`). Toute autre option est refusée.
+
 ## Sauvegarder
 À programmer chaque jour (cron) :
 ```bash
-cd /opt/vaeom
-sudo docker compose stop app
-sudo docker run --rm -v vaeom_vaeom-data:/data:ro -v /var/backups:/out alpine tar czf /out/vaeom-$(date +%F).tar.gz -C /data .
-sudo docker compose start app
+sudo systemctl stop vaeom-maj vaeom
+sudo tar czf /var/backups/vaeom-$(date +%F).tar.gz -C /var/lib/vaeom .
+sudo systemctl start vaeom vaeom-maj
+sudo tar czf /var/backups/vaeom-config-$(date +%F).tar.gz -C /etc vaeom
 ```
-Copier aussi `/opt/vaeom/.env`, qui contient des secrets, et tout conserver **hors du serveur**.
+`/var/lib/vaeom` contient les données, `/etc/vaeom` la configuration et des secrets : tout conserver **hors du serveur**, la configuration chiffrée.
 
 ## Restaurer
-Voir §5.3 du guide d'administration système.
+Voir §5.3 du guide d'administration système. Après une mise à jour ratée, rien à faire : la version précédente revient et l'application remet elle-même la base d'avant la migration (journal « base restaurée »).
