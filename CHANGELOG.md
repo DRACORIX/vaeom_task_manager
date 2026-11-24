@@ -2,6 +2,9 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.15.1b — en cours
+- `install.sh` : un accès à `ssh.github.com:443` coupé par le réseau (pare-feu, inspection TLS) est signalé comme tel, avec la règle à demander, au lieu de redemander la clé de déploiement (le message générique de git laissait croire à une clé absente).
+
 ## v0.15.0f — 2026-11-24
 **Installation native, sans Docker** ([ADR-006](docs/adr/006-installation-native.md))
 - Docker retiré du projet (Dockerfiles, `docker-compose.yml`, cosign, images GHCR), archivé sous le tag `archive-docker-v0.14.4`. Plus aucun sous-réseau interne (fin des conflits des ponts Docker en 172.x avec le réseau local).

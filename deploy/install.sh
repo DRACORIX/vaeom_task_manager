@@ -640,6 +640,18 @@ setup_key() {
       echo "Accès au dépôt ${REPO} : OK (ssh.github.com:443, clé de déploiement)."
       return 0
     fi
+    # Problème réseau (pare-feu, inspection TLS, DNS) : inutile de redemander la clé
+    if printf '%s' "$out" | grep -Eqi 'kex_exchange_identification|connection (reset|refused|timed out|closed)|could not resolve|network is unreachable|no route to host'; then
+      cat <<EOF
+
+ssh.github.com:443 est injoignable depuis ce serveur (la clé de déploiement n'est pas en cause) :
+  $(printf '%s' "$out" | grep -Ei 'kex_exchange_identification|connection|resolve|unreachable|route' | head -n 2 | tr '\n' ' ' | tr -cd '[:print:]')
+Cause habituelle : pare-feu d'entreprise qui inspecte le 443 (inspection TLS, contrôle applicatif) et coupe SSH.
+Faire autoriser : ce serveur -> ssh.github.com, 443/tcp, SANS inspection TLS ni contrôle applicatif (ou application SSH permise).
+Test : sudo ssh -F /dev/null -i $DEPLOY_KEY -o UserKnownHostsFile=$KNOWN_HOSTS -p 443 git@ssh.github.com
+EOF
+      die "accès réseau à ssh.github.com:443 impossible : relancer la même commande une fois le pare-feu corrigé"
+    fi
     cat <<EOF
 
 Le serveur n'a pas encore accès au dépôt ${REPO}.
