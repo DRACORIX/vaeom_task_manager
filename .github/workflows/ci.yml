@@ -126,9 +126,12 @@ jobs:
           WEB_DIR="$VERSION_DIR/web" node "$VERSION_DIR/healthcheck.mjs"
       - name: La version servie est celle de package.json
         run: |
-          servie="$(curl -fsS http://127.0.0.1:8080/api/version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')"
+          # /api/version exige une session : la version n'est donnée qu'au porteur du jeton, sur /healthz (comme l'updater)
+          servie="$(curl -fsS -H "Authorization: Bearer $UPDATER_TOKEN" http://127.0.0.1:8080/healthz | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')"
           echo "Version servie : $servie, attendue : $VAEOM_VERSION"
           test "$servie" = "$VAEOM_VERSION"
+          # Sans jeton : aucune version divulguée
+          if curl -fsS http://127.0.0.1:8080/healthz | grep -q version; then echo "Version divulguée sans jeton"; exit 1; fi
       - name: Le serveur n'écoute que sur 127.0.0.1
         run: |
           ss -Hlntp
