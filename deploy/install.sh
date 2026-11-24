@@ -5,16 +5,13 @@
 #    3. pare-feu ufw : SSH + 443/tcp         9. configuration, jeton, services systemd, polkit, certificat
 #    4. Node.js 26 (NodeSource) et Caddy     10. démarrage et contrôle de santé (retour arrière si échec)
 #    5. comptes système et dossiers          11. HTTPS (Caddy, 443/TCP uniquement)
-#    6. accès au dépôt GitHub par clé de déploiement (ssh.github.com:443)
+#    6. accès au dépôt public (HTTPS, lecture seule, sans identifiant)
 #
-# Téléchargement du script (dépôt privé) : voir docs/INSTALLATION.md, en résumé
-#   read -rsp "Jeton GitHub : " GH_TOKEN; echo        (seule, puis coller le jeton)
-#   URL=https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh
-#   printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh; unset GH_TOKEN
+# Téléchargement du script, sans jeton (dépôt public) : voir docs/INSTALLATION.md
+#   curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
 #   sudo bash install.sh                               version publiée : dernier tag vX.Y.Z
-#   sudo VAEOM_REF=developpement bash install.sh       version de test (branche ou tag)
-# Le jeton GitHub ne sert QU'À télécharger ce script : il n'est ni demandé, ni utilisé, ni conservé ici.
-# L'accès aux sources passe ensuite par une clé de déploiement en lecture seule propre au serveur (/etc/vaeom/deploy_key).
+#   sudo VAEOM_REF=v0.15.1 bash install.sh             version précise (tag vX.Y.Z du dépôt)
+# Les sources viennent du dépôt public miroir (github.com, 443/tcp, HTTPS) : aucun identifiant, aucune clé sur le serveur.
 #
 # Sans questions : VAEOM_DOMAIN=… VAEOM_TLS=… devant bash et « --yes » après.
 #   VAEOM_TLS : internal (adresse IP ou réseau local) | fichiers (certificat fourni) | e-mail Let's Encrypt (domaine public)
@@ -24,10 +21,10 @@
 #   VAEOM_NTP="ip-dc1 ip-dc2" : serveurs de temps internes (ex. contrôleurs de domaine) si l'heure n'est pas synchronisée.
 #   AUTO_UPDATE=true|false : mise à jour automatique (versions publiées seulement).
 #   VAEOM_REF=publiee : revenir aux versions publiées après une installation de test.
-#   VAEOM_REPO=propriétaire/dépôt : autre dépôt GitHub (retenu pour les relances).
+#   VAEOM_REPO=propriétaire/dépôt : autre dépôt GitHub public (retenu pour les relances ; défaut DRACORIX/vaeom_task_manager).
 # Étapes facultatives : VAEOM_UPGRADE=false (pas d'apt full-upgrade), VAEOM_FIREWALL=false (ufw non touché).
 #
-# Relancer la même commande met à jour ou répare (jeton, configuration, clé, données conservés).
+# Relancer la même commande met à jour ou répare (jeton, configuration, données conservés).
 # Changer d'adresse ou de certificat : relancer avec les nouvelles variables (ex. VAEOM_DOMAIN=…, VAEOM_CERT=…).
 # Un tag publié n'est jamais déplacé : s'il l'a été dans GitHub, le script s'arrête (voir docs/MISE-A-JOUR.md).
 # Désinstaller : sudo bash install.sh --desinstaller   (données conservées, sauf VAEOM_PURGE=oui)
@@ -36,7 +33,7 @@
 set -Eeuo pipefail
 umask 077
 cd /
-# Le jeton de téléchargement ne doit être transmis à aucun programme lancé ensuite.
+# Aucun jeton ne doit être transmis aux programmes lancés ensuite (l'accès aux sources est anonyme).
 unset GH_TOKEN REGISTRY_TOKEN GITHUB_TOKEN 2>/dev/null || true
 
 # --- Constantes ---------------------------------------------------------------------------------------------------
@@ -45,7 +42,7 @@ unset GH_TOKEN REGISTRY_TOKEN GITHUB_TOKEN 2>/dev/null || true
 # Ces opérations passent par as_maj / as_vaeom (le compte propriétaire agit lui-même) ; root garde ses propres chemins
 # (/opt/vaeom, /etc/vaeom, /var/lib/vaeom-install) et refuse tout lien symbolique à leur place.
 REPO_SET=0; [[ -n "${VAEOM_REPO+x}" ]] && REPO_SET=1
-REPO="${VAEOM_REPO:-DRACORIX/task_manager}"
+REPO="${VAEOM_REPO:-DRACORIX/vaeom_task_manager}"
 REMOTE=""
 OPT=/opt/vaeom
 REPO_DIR=$OPT/repo
@@ -65,8 +62,6 @@ MAJ_ENV=$ETC/maj.env
 CADDY_ENV=$ETC/caddy.env
 INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
-DEPLOY_KEY=$ETC/deploy_key
-KNOWN_HOSTS=$ETC/github_known_hosts
 CERT_DIR=/etc/caddy/certs
 CERT_FILES="$CERT_DIR/fullchain.pem $CERT_DIR/key.pem"
 APP_URL=http://127.0.0.1:8080
@@ -75,28 +70,15 @@ NODE_MAJOR=26
 KEEP_RELEASES=3
 SYS_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RELEASE_RE='^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7}$'
-# Commande SSH commune (install.sh ET updater) : aucun fichier ~/.ssh, clés d'hôte épinglées, jamais de question.
-SSH_BASE="ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=$KNOWN_HOSTS"
-SSH_MAJ="$SSH_BASE -i $DEPLOY_KEY"
-
-# Clés d'hôte de GitHub, épinglées pour [ssh.github.com]:443 (pas de confiance au premier contact).
-# Source : documentation GitHub « GitHub's SSH key fingerprints »
-#   https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
-# (identiques à https://api.github.com/meta, champ ssh_keys ; relevées le 2026-11-24). Empreintes publiées :
-#   SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU (Ed25519)
-#   SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM (ECDSA)
-#   SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s (RSA)
-# Si GitHub change ses clés : mettre à jour ces lignes ET les empreintes ci-dessous, depuis la documentation.
-GITHUB_HOSTKEYS=(
-  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-  "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg="
-  "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk="
-)
-GITHUB_FINGERPRINTS=(
-  "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
-  "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM"
-  "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
-)
+# Environnement fermé de TOUTES les commandes git (install.sh ET updater, apps/updater/src/git.ts) : HTTPS seul,
+# aucune question, configurations système et globale ignorées (proxy, url.insteadOf, assistants), aucun identifiant ;
+# options sensibles forcées en ligne de commande sur chaque commande : aucun assistant d'identifiants, certificat TLS
+# toujours vérifié, ni fsmonitor ni hooks. Lecture seule : rien n'est jamais poussé.
+GIT_ENV=(GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GCM_INTERACTIVE=never)
+GIT_NOCRED=(git -c credential.helper= -c http.sslVerify=true -c core.fsmonitor= -c core.hooksPath=/dev/null)
+# Git de root : environnement vidé (env -i) comme pour vaeom-maj : ni GIT_SSL_NO_VERIFY, ni GIT_CONFIG_*, ni GIT_ASKPASS,
+# ni ~/.netrc (HOME inexistant) hérités. Proxy HTTP non pris en charge (accès direct à github.com:443 requis).
+GIT=(env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/nonexistent LANG=C.UTF-8 "${GIT_ENV[@]}" "${GIT_NOCRED[@]}")
 
 YES=0
 ASK=1
@@ -107,8 +89,6 @@ POLICY_RC_CREATED=0
 MAJ_STOPPED=0
 CHILD=""
 DEPLOY_SRC=""
-ROOT_KEY_DIR=""
-ROOT_KEY=""
 VERSION=""
 SHA=""
 RELEASE_NAME=""
@@ -140,7 +120,6 @@ cleanup() {
   local rc=$?
   if (( POLICY_RC_CREATED )); then rm -f /usr/sbin/policy-rc.d; fi
   if [[ -n "$DEPLOY_SRC" && -d "$DEPLOY_SRC" ]]; then rm -rf "$DEPLOY_SRC"; fi
-  if [[ -n "$ROOT_KEY_DIR" && -d "$ROOT_KEY_DIR" ]]; then rm -rf "$ROOT_KEY_DIR"; fi
   if (( rc != 0 && MAJ_STOPPED )); then
     printf 'Le service de mise à jour (vaeom-maj) reste arrêté jusqu%sà la fin d%sune installation réussie.\n' "'" "'" >&2
   fi
@@ -205,7 +184,7 @@ run_as() {
   esac
   # shellcheck disable=SC2016 # $1 et $@ sont développés par /bin/sh, pas ici.
   setsid -w runuser -u "$user" -- env -i HOME="$home" USER="$user" LOGNAME="$user" PATH="$SYS_PATH" LANG=C.UTF-8 TZ=UTC \
-    npm_config_cache="$MAJ_HOME/npm-cache" npm_config_update_notifier=false GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$SSH_MAJ" \
+    npm_config_cache="$MAJ_HOME/npm-cache" npm_config_update_notifier=false "${GIT_ENV[@]}" \
     /bin/sh -c 'umask 0027 && cd "$1" && shift && exec "$@"' "$user" "$dir" "$@"
 }
 # Entrée standard fermée ; lancé en arrière-plan puis attendu, pour que Ctrl+C reste possible (wait est interruptible).
@@ -230,9 +209,8 @@ maj_remove() {
   # shellcheck disable=SC2016
   as_maj /bin/sh -c 'if [ -L "$1" ]; then rm -f "$1"; elif [ -e "$1" ]; then chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; fi' sh "$1"
 }
-# git de root, uniquement sur SON miroir (/var/lib/vaeom-install/depot.git) ou pour un test d'accès.
-root_git() { GIT_SSH_COMMAND="$SSH_BASE -i $ROOT_KEY" GIT_TERMINAL_PROMPT=0 git "$@"; }
-mirror_git() { root_git -C "$MIRROR" "$@"; }
+# git de root (environnement fermé), uniquement sur SON miroir (/var/lib/vaeom-install/depot.git) ou pour un test d'accès.
+mirror_git() { "${GIT[@]}" -C "$MIRROR" "$@"; }
 # Versions : X.Y.Z uniquement (les versions avec suffixe sont refusées).
 ver_lt() {
   [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" == "$1" ]]
@@ -265,8 +243,8 @@ Flux réseau
       ou un serveur NTP interne (VAEOM_NTP)
     80+443/tcp : *.archive.ubuntu.com, security.ubuntu.com (ports.ubuntu.com sur ARM)
     deb.nodesource.com : Node.js 26 ; dl.cloudsmith.io : Caddy
-    ssh.github.com (443/tcp, SSH) : sources et mises à jour (clé de déploiement en lecture seule)
-    github.com, raw.githubusercontent.com : téléchargement de ce script, ajout de la clé de déploiement
+    github.com (443/tcp, HTTPS) : sources et mises à jour, lecture seule sans identifiant
+    raw.githubusercontent.com : téléchargement de ce script
     registry.npmjs.org : dépendances, à chaque compilation (installation et mises à jour)
     acme-v02.api.letsencrypt.org : certificat public (seulement avec un e-mail Let's Encrypt)
   INTERNE : application 127.0.0.1:8080, updater 127.0.0.1:8081 (boucle locale uniquement, aucun sous-réseau créé)
@@ -302,7 +280,7 @@ collect_config() {
   local saved_tls saved_repo
   if [[ -f "$CADDY_ENV" ]]; then
     ASK=0
-    echo "Installation existante détectée : configuration, jeton, clé et données conservés."
+    echo "Installation existante détectée : configuration, jeton et données conservés."
     [[ -n "${VAEOM_DOMAIN+x}" ]] || VAEOM_DOMAIN=$(env_get "$CADDY_ENV" VAEOM_DOMAIN)
     [[ -n "${VAEOM_ALIASES+x}" ]] || VAEOM_ALIASES=$(env_get "$CADDY_ENV" VAEOM_ALIASES)
     if [[ -z "${VAEOM_TLS+x}" ]]; then
@@ -320,7 +298,9 @@ collect_config() {
   check VAEOM_REF '^([A-Za-z0-9._][A-Za-z0-9._/-]*)?$' "nom de branche ou de tag"
   [[ "$VAEOM_REF" != *..* ]] || die "VAEOM_REF invalide : « .. » interdit"
   check REPO '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' "propriétaire/dépôt"
-  REMOTE="ssh://git@ssh.github.com:443/${REPO}.git"
+  # Segments « . » et « .. » refusés, comme dans l'updater (assertRepoUrl).
+  [[ "/$REPO/" != */./* && "/$REPO/" != */../* ]] || die "VAEOM_REPO invalide : segment « . » ou « .. » interdit"
+  REMOTE="https://github.com/${REPO}.git"
 
   local guess; guess=$(hostname -I 2>/dev/null | awk '{print $1}')
   ask VAEOM_DOMAIN "Nom de domaine ou adresse IP du serveur [${guess}] :" "$guess"
@@ -422,7 +402,7 @@ prepare_system() {
     "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade >/dev/null
   fi
   "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-    install ca-certificates curl gnupg git openssh-client openssl ufw polkitd tar util-linux >/dev/null
+    install ca-certificates curl gnupg git openssl ufw polkitd tar util-linux >/dev/null
   configure_ntp
 }
 
@@ -543,7 +523,7 @@ EOF
 }
 
 # --- 5. Comptes système et dossiers ---------------------------------------------------------------------------------
-# Arborescence (relance et migration depuis la première arborescence native comprises) :
+# Arborescence :
 #   /opt/vaeom root:root 0755 ; current -> releases/courante (lien de root, posé une fois)
 #   /opt/vaeom/releases vaeom-maj:vaeom 2750 (versions, lien « courante », demande restauration.json)
 #   /opt/vaeom/repo vaeom-maj 0700 (dépôt de l'updater) ; /var/lib/vaeom-install root 0700 (miroir de ce script)
@@ -555,11 +535,8 @@ ensure_users() {
   getent group vaeom-maj >/dev/null || groupadd --system vaeom-maj
   id -u vaeom-maj >/dev/null 2>&1 || useradd --system --gid vaeom-maj --home-dir "$MAJ_HOME" --no-create-home \
     --shell /usr/sbin/nologin --comment "Vaeom Task Manager, mises a jour" vaeom-maj
-  # Ancienne arborescence : vaeom-maj était membre du groupe vaeom (restauration de la base) ; plus maintenant.
-  if id -nG vaeom-maj | tr ' ' '\n' | grep -qx vaeom; then
-    gpasswd -d vaeom-maj vaeom >/dev/null
-    echo "vaeom-maj retiré du groupe vaeom (la base est désormais restaurée par l'application elle-même)."
-  fi
+  # vaeom-maj ne doit jamais être membre du groupe vaeom (aucun accès aux données).
+  ! id -nG vaeom-maj | tr ' ' '\n' | grep -qx vaeom || die "vaeom-maj est membre du groupe vaeom : à examiner"
 }
 ensure_layout() {
   # /opt/vaeom à root EN PREMIER : ensuite vaeom-maj ne peut plus y créer, renommer ni remplacer quoi que ce soit.
@@ -572,25 +549,15 @@ ensure_layout() {
   ensure_dir "$MAJ_HOME" vaeom-maj vaeom-maj 0700
   as_maj mkdir -p "$BUILD_DIR" "$MAJ_HOME/npm-cache"
   ensure_dir "$DATA_DIR" vaeom vaeom 0750
-  # Contenu de /var/lib/vaeom : par vaeom lui-même (anciens dossiers en 2770 ramenés à 0700, sans setgid).
-  # shellcheck disable=SC2016
-  as_vaeom /bin/sh -c 'mkdir -p backups && chmod 0700 backups && chmod g-s backups'
+  # Contenu de /var/lib/vaeom : créé par vaeom lui-même.
+  as_vaeom /bin/sh -c 'mkdir -p backups && chmod 0700 backups'
   ensure_current_link
   echo "Comptes vaeom (application) et vaeom-maj (mises à jour) et dossiers prêts."
 }
 # /opt/vaeom/current : lien de root vers releases/courante, jamais modifié ensuite (la bascule se fait sur « courante »).
-# Ancienne arborescence : current -> releases/<version>, lien de vaeom-maj ; converti sans interrompre l'application.
 ensure_current_link() {
-  local old name
-  find "$OPT" -mindepth 1 -maxdepth 1 -type l -name 'current.tmp-*' -delete
   if [[ -L "$CURRENT_LINK" ]]; then
-    old=$(readlink "$CURRENT_LINK")
-    if [[ "$old" == releases/courante && "$(stat -c %u "$CURRENT_LINK")" == 0 ]]; then return 0; fi
-    name=${old##*/}
-    if [[ "$name" =~ $RELEASE_RE ]] && ! as_maj test -L "$COURANTE"; then
-      as_maj ln -s "$name" "$COURANTE"
-      echo "Ancienne arborescence convertie : releases/courante -> $name."
-    fi
+    if [[ "$(readlink "$CURRENT_LINK")" == releases/courante && "$(stat -c %u "$CURRENT_LINK")" == 0 ]]; then return 0; fi
   elif [[ -e "$CURRENT_LINK" ]]; then
     die "$CURRENT_LINK existe et n'est pas un lien symbolique : à examiner"
   fi
@@ -599,71 +566,29 @@ ensure_current_link() {
   mv -T "$OPT/.current.tmp" "$CURRENT_LINK"
 }
 
-# --- 6. Accès au dépôt : clé de déploiement ed25519 (root), clés d'hôte de GitHub épinglées -----------------------------
-setup_key() {
-  local tmpd pub fp k
-  root_path "$DEPLOY_KEY"; root_path "$DEPLOY_KEY.pub"; root_path "$KNOWN_HOSTS"
-  # ssh refuse une clé de root lisible par un groupe : root utilise une copie privée (0600), effacée en fin de script.
-  ROOT_KEY_DIR=$(mktemp -d "$INSTALL_STATE/cle.XXXXXX")
-  if [[ ! -s "$DEPLOY_KEY" ]]; then
-    tmpd=$ROOT_KEY_DIR
-    # Ancienne arborescence : clé dans ~vaeom-maj/.ssh, lue par vaeom-maj lui-même (root ne suit aucun de ses chemins),
-    # puis contrôlée ici : clé ed25519 valide, sans phrase de passe. Sinon, nouvelle clé.
-    if as_maj test -f "$MAJ_HOME/.ssh/id_ed25519" \
-      && as_maj head -c 4096 "$MAJ_HOME/.ssh/id_ed25519" >"$tmpd/k" 2>/dev/null \
-      && pub=$(ssh-keygen -y -P "" -f "$tmpd/k" 2>/dev/null) && [[ "$pub" == "ssh-ed25519 "* ]]; then
-      echo "Clé de déploiement existante reprise (déjà enregistrée dans GitHub)."
-    else
-      rm -f "$tmpd/k"
-      ssh-keygen -q -t ed25519 -N "" -C "vaeom-maj@$(hostname -s)" -f "$tmpd/k" </dev/null
-      echo "Nouvelle clé de déploiement créée."
-    fi
-    install -o root -g vaeom-maj -m 0640 "$tmpd/k" "$DEPLOY_KEY"
-    rm -f "$tmpd/k" "$tmpd/k.pub"
+# --- 6. Accès au dépôt : HTTPS, lecture seule, sans identifiant -------------------------------------------------------
+# Test sur les tags de version (ce que le serveur installe) : code 2 = aucun tag vX.Y.Z, dépôt vide.
+check_access() {
+  local out rc=0
+  out=$(timeout 60 "${GIT[@]}" ls-remote --exit-code --tags "$REMOTE" 'refs/tags/v*' 2>&1) || rc=$?
+  if (( rc == 0 )); then
+    echo "Accès au dépôt ${REPO} : OK (github.com:443, HTTPS, lecture seule, sans identifiant)."
+    return 0
   fi
-  chown root:vaeom-maj "$DEPLOY_KEY"; chmod 0640 "$DEPLOY_KEY"
-  ROOT_KEY="$ROOT_KEY_DIR/cle"
-  install -o root -g root -m 0600 "$DEPLOY_KEY" "$ROOT_KEY"
-  pub=$(ssh-keygen -y -P "" -f "$ROOT_KEY" 2>/dev/null) || die "clé de déploiement illisible : $DEPLOY_KEY"
-  [[ "$pub" == "ssh-ed25519 "* ]] || die "clé de déploiement inattendue (ed25519 attendue) : $DEPLOY_KEY"
-  printf '%s vaeom-maj@%s\n' "$(printf '%s' "$pub" | awk '{print $1, $2}')" "$(hostname -s)" | put_file root root 0644 "$DEPLOY_KEY.pub"
-  # Ancienne arborescence : plus aucune clé ni configuration SSH chez vaeom-maj (supprimées par lui-même).
-  maj_remove "$MAJ_HOME/.ssh"
-  for k in "${GITHUB_HOSTKEYS[@]}"; do echo "[ssh.github.com]:443 $k"; done | put_file root root 0644 "$KNOWN_HOSTS"
-  # Contrôle des clés écrites contre les empreintes publiées par GitHub.
-  for fp in "${GITHUB_FINGERPRINTS[@]}"; do
-    ssh-keygen -l -f "$KNOWN_HOSTS" | grep -qF " $fp " || die "clé d'hôte GitHub altérée dans ce script (empreinte $fp absente)"
-  done
-  local out
-  while :; do
-    if out=$(timeout 60 env GIT_SSH_COMMAND="$SSH_BASE -i $ROOT_KEY" GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code "$REMOTE" HEAD 2>&1); then
-      echo "Accès au dépôt ${REPO} : OK (ssh.github.com:443, clé de déploiement)."
-      return 0
-    fi
-    # Problème réseau (pare-feu, inspection TLS, DNS) : inutile de redemander la clé
-    if printf '%s' "$out" | grep -Eqi 'kex_exchange_identification|connection (reset|refused|timed out|closed)|could not resolve|network is unreachable|no route to host'; then
-      cat <<EOF
+  (( rc != 2 )) || die "dépôt ${REPO} joignable mais sans tag vX.Y.Z : aucune version publiée pour l'instant"
+  cat >&2 <<EOF
 
-ssh.github.com:443 est injoignable depuis ce serveur (la clé de déploiement n'est pas en cause) :
-  $(printf '%s' "$out" | grep -Ei 'kex_exchange_identification|connection|resolve|unreachable|route' | head -n 2 | tr '\n' ' ' | tr -cd '[:print:]')
-Cause habituelle : pare-feu d'entreprise qui inspecte le 443 (inspection TLS, contrôle applicatif) et coupe SSH.
-Faire autoriser : ce serveur -> ssh.github.com, 443/tcp, SANS inspection TLS ni contrôle applicatif (ou application SSH permise).
-Test : sudo ssh -F /dev/null -i $DEPLOY_KEY -o UserKnownHostsFile=$KNOWN_HOSTS -p 443 git@ssh.github.com
+Le dépôt ${REMOTE} est inaccessible depuis ce serveur :
+  $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ' | tr -cd '[:print:]' | cut -c1-300)
+Causes habituelles :
+  - pare-feu qui bloque ce serveur -> github.com, 443/tcp (délai dépassé, connexion refusée ou coupée) ;
+    un proxy HTTP n'est pas pris en charge : l'accès direct est requis ;
+  - inspection TLS (« SSL certificate problem », « server certificate verification failed ») : exclure github.com ;
+  - nom de dépôt erroné ou dépôt privé (« could not read Username », « not found ») : VAEOM_REPO.
+Faire autoriser : ce serveur -> github.com, 443/tcp (HTTPS), sans inspection TLS. Aucune clé ni aucun jeton n'est nécessaire.
+Test depuis ce serveur : git ls-remote ${REMOTE}
 EOF
-      die "accès réseau à ssh.github.com:443 impossible : relancer la même commande une fois le pare-feu corrigé"
-    fi
-    cat <<EOF
-
-Le serveur n'a pas encore accès au dépôt ${REPO}.
-Ajoutez cette clé publique dans GitHub : dépôt ${REPO} > Settings > Deploy keys > Add deploy key
-  Titre : vaeom-$(hostname -s)
-  Clé   : $(cat "$DEPLOY_KEY.pub")
-  NE PAS cocher « Allow write access » (lecture seule).
-Réponse de GitHub : $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ')
-EOF
-    interactive || die "clé de déploiement à ajouter dans GitHub (ci-dessus), puis relancer la même commande"
-    read -r -p "Appuyez sur Entrée une fois la clé ajoutée (Ctrl+C pour abandonner)… " _ </dev/tty
-  done
+  die "accès au dépôt ${REPO} impossible : relancer la même commande une fois le réseau corrigé"
 }
 
 # --- 7. Sources -----------------------------------------------------------------------------------------------------
@@ -681,8 +606,9 @@ sync_mirror() {
   root_path "$MIRROR"
   if [[ ! -f "$MIRROR/HEAD" ]]; then
     rm -rf "$MIRROR"
-    git init -q --bare "$MIRROR"
+    "${GIT[@]}" init -q --bare "$MIRROR"
   fi
+  # Remote toujours ramené sur REMOTE (VAEOM_REPO a pu changer) ; refspecs réécrites.
   mirror_git config remote.origin.url "$REMOTE"
   mirror_git config --unset-all remote.origin.fetch || true
   # Branches forcées (une branche de test peut être réécrite) ; tags JAMAIS forcés (un tag déplacé arrête tout).
@@ -690,7 +616,7 @@ sync_mirror() {
   mirror_git config --add remote.origin.fetch 'refs/tags/*:refs/tags/*'
   mirror_git config transfer.fsckObjects true
   local out
-  if ! out=$(timeout 600 env GIT_SSH_COMMAND="$SSH_BASE -i $ROOT_KEY" GIT_TERMINAL_PROMPT=0 git -C "$MIRROR" fetch --quiet --prune --no-tags origin 2>&1); then
+  if ! out=$(timeout 600 "${GIT[@]}" -C "$MIRROR" fetch --quiet --prune --no-tags origin 2>&1); then
     printf '%s\n' "$out" | tail -n 5 >&2
     if [[ "$out" == *"would clobber existing tag"* || "$out" == *"rejected"* ]]; then tag_moved_help; fi
     die "récupération des sources impossible (dépôt ${REPO})"
@@ -700,7 +626,7 @@ resolve_target() {
   local ref want="" tag
   if [[ -z "$VAEOM_REF" ]]; then
     tag=$(mirror_git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
-    [[ -n "$tag" ]] || die "aucune version publiée (tag vX.Y.Z) dans ${REPO} ; pour un test : VAEOM_REF=<branche>"
+    [[ -n "$tag" ]] || die "aucune version publiée (tag vX.Y.Z) dans ${REPO} ; version précise : VAEOM_REF=vX.Y.Z"
     ref="refs/tags/$tag"; want=${tag#v}
   elif mirror_git rev-parse -q --verify "refs/tags/${VAEOM_REF}^{commit}" >/dev/null; then
     ref="refs/tags/$VAEOM_REF"
@@ -713,10 +639,14 @@ resolve_target() {
   SHA=$(mirror_git rev-parse --verify "${ref}^{commit}")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "commit inattendu : $SHA"
   mirror_git cat-file -e "${SHA}:deploy/systemd/vaeom.service" 2>/dev/null \
-    || die "la version choisie (${ref#refs/*/}) est antérieure à l'installation sans Docker (0.15.0) ; pour un test : VAEOM_REF=developpement"
+    || die "la version choisie (${ref#refs/*/}) est antérieure à l'installation native (0.15.1 au minimum) : non prise en charge par ce script"
   VERSION=$(mirror_git show "${SHA}:package.json" | /usr/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).version??"")))')
   [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version « $VERSION » (package.json) refusée : X.Y.Z attendu, sans suffixe"
   [[ -z "$want" || "$VERSION" == "$want" ]] || die "le tag v$want contient la version $VERSION (package.json) : tag incohérent"
+  # Versions antérieures à 0.15.1 (0.15.0 : accès aux sources par SSH) : non installables par ce script.
+  if ver_lt "$VERSION" 0.15.1; then
+    die "version $VERSION antérieure à 0.15.1 : non prise en charge par ce script"
+  fi
   RELEASE_NAME="$VERSION-${SHA:0:7}"
   local cur_name cur=""
   cur_name=$(current_name)
@@ -729,16 +659,20 @@ resolve_target() {
   DEPLOY_SRC=$(mktemp -d /tmp/vaeom-deploy.XXXXXX)
   mirror_git archive --format=tar "$SHA" deploy | tar -x -C "$DEPLOY_SRC" --no-same-owner --no-same-permissions
 }
-# Dépôt de l'updater : créé et mis à jour par vaeom-maj lui-même (même commande SSH que l'updater).
+# Dépôt de l'updater : créé et mis à jour par vaeom-maj lui-même, dans l'environnement git fermé (comme l'updater).
 sync_updater_repo() {
   local out
   if ! as_maj test -d "$REPO_DIR/.git"; then
     # shellcheck disable=SC2016
     as_maj /bin/sh -c 'find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} +' sh "$REPO_DIR"
-    as_maj timeout 600 git clone --quiet --no-checkout "$REMOTE" "$REPO_DIR"
+    as_maj timeout 600 "${GIT_NOCRED[@]}" clone --quiet --no-checkout "$REMOTE" "$REPO_DIR"
   else
-    as_maj git -C "$REPO_DIR" remote set-url origin "$REMOTE"
-    if ! out=$(as_maj timeout 600 git -C "$REPO_DIR" fetch --quiet --prune --prune-tags --tags origin 2>&1); then
+    # Remote ramené sur REMOTE (VAEOM_REPO a pu changer).
+    if [[ "$(as_maj "${GIT_NOCRED[@]}" -C "$REPO_DIR" remote get-url origin 2>/dev/null || true)" != "$REMOTE" ]]; then
+      as_maj "${GIT_NOCRED[@]}" -C "$REPO_DIR" remote set-url origin "$REMOTE" \
+        || as_maj "${GIT_NOCRED[@]}" -C "$REPO_DIR" remote add origin "$REMOTE"
+    fi
+    if ! out=$(as_maj timeout 600 "${GIT_NOCRED[@]}" -C "$REPO_DIR" fetch --quiet --prune --prune-tags --tags origin 2>&1); then
       printf '%s\n' "$out" | tail -n 5 >&2
       if [[ "$out" == *"would clobber existing tag"* || "$out" == *"rejected"* ]]; then tag_moved_help; fi
       die "mise à jour du dépôt de l'updater impossible ($REPO_DIR)"
@@ -876,8 +810,8 @@ RELEASES_DIR=${RELEASES_DIR}
 CURRENT_LINK=${COURANTE}
 BUILD_DIR=${BUILD_DIR}
 STATE_FILE=${MAJ_HOME}/etat.json
-DEPLOY_KEY=${DEPLOY_KEY}
-KNOWN_HOSTS=${KNOWN_HOSTS}
+# Dépôt public suivi en HTTPS anonyme (aucun identifiant).
+REPO_URL=${REMOTE}
 APP_UNIT=vaeom.service
 SELF_UNIT=vaeom-maj.service
 HEALTH_URL=${APP_URL}
@@ -914,7 +848,7 @@ EOF
   fi
   deploy_file Caddyfile /etc/caddy/Caddyfile 0644
   systemctl daemon-reload
-  echo "Fichiers : $ETC (vaeom.env, maj.env, caddy.env, updater-token, deploy_key), unités systemd, règle polkit, /usr/local/bin/vaeom."
+  echo "Fichiers : $ETC (vaeom.env, maj.env, caddy.env, updater-token), unités systemd, règle polkit, /usr/local/bin/vaeom."
 }
 
 # --- 10. Démarrage, contrôle de santé, retour arrière ---------------------------------------------------------------
@@ -1050,7 +984,7 @@ empty_as() {
 uninstall() {
   [[ $EUID -eq 0 ]] || die "lancer avec sudo"
   say "Désinstallation de Vaeom Task Manager"
-  echo "Supprimés : services vaeom et vaeom-maj, $OPT (versions, dépôt), $ETC (configuration, jeton, clé de déploiement),"
+  echo "Supprimés : services vaeom et vaeom-maj, $OPT (versions, dépôt), $ETC (configuration, jeton),"
   echo "  $INSTALL_STATE, règle polkit, /usr/local/bin/vaeom, configuration Caddy de Vaeom (Caddyfile d'origine remis)."
   echo "  Caddy est arrêté ; les paquets nodejs et caddy restent."
   if [[ "${VAEOM_PURGE:-}" == oui ]]; then
@@ -1074,7 +1008,7 @@ uninstall() {
   rmdir /etc/systemd/system/caddy.service.d 2>/dev/null || true
   systemctl daemon-reload
   if [[ -d "$OPT" && ! -L "$OPT" ]]; then
-    # Première arborescence native : /opt/vaeom appartenait à vaeom-maj ; repris par root avant d'y supprimer quoi que ce soit.
+    # /opt/vaeom à root avant d'y supprimer quoi que ce soit ; contenu de vaeom-maj vidé par lui-même.
     chown root:root "$OPT"; chmod 0755 "$OPT"
     empty_as vaeom-maj "$RELEASES_DIR"
     empty_as vaeom-maj "$REPO_DIR"
@@ -1094,7 +1028,7 @@ uninstall() {
     userdel vaeom-maj 2>/dev/null || true; userdel vaeom 2>/dev/null || true
     groupdel vaeom-maj 2>/dev/null || true; groupdel vaeom 2>/dev/null || true
   fi
-  echo "Terminé. Pensez à supprimer la clé de déploiement « vaeom-$(hostname -s) » dans GitHub (Settings > Deploy keys)."
+  echo "Terminé."
 }
 
 # --- Programme principal ------------------------------------------------------------------------------------------------
@@ -1132,8 +1066,8 @@ main() {
   ensure_users
   ensure_layout
 
-  step "Accès au dépôt GitHub (clé de déploiement)"
-  setup_key
+  step "Accès au dépôt (HTTPS, lecture seule, sans identifiant)"
+  check_access
 
   step "Sources"
   sync_mirror
@@ -1168,7 +1102,6 @@ ${first}
 
 Administration : vaeom statut | vaeom journaux [app|maj|caddy] [-f] [-n N] [--since X] | vaeom version | vaeom reset-admin | vaeom reset-mdp <identifiant>
 Configuration : ${ETC} ; données : ${DATA_DIR} (à sauvegarder) ; versions : ${RELEASES_DIR}
-Le jeton GitHub de téléchargement n'est plus utile : il peut être révoqué.
 Guide : docs/INSTALLATION.md et docs/tutoriels/administration-systeme.md dans le dépôt.
 $([[ -f /var/run/reboot-required ]] && echo "
 Redémarrage conseillé (nouveau noyau) : sudo reboot. L'application redémarre toute seule.")

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { npmBuilder } from "../src/build.js";
 import { loadConfig } from "../src/config.js";
 import { type Run, run } from "../src/exec.js";
-import { gitRepo, sshCommand } from "../src/git.js";
+import { GIT_ENV, GIT_OPTS, gitRepo } from "../src/git.js";
 import { httpHealth } from "../src/health.js";
 import { RESTORE_REQUEST, fsLinks, prune, removeRestoreRequest, writeRestoreRequest } from "../src/release.js";
 import { systemctl } from "../src/systemd.js";
@@ -24,16 +24,18 @@ function recorder(out = "", fail: (cmd: string, args: string[]) => boolean = () 
   return { calls, envs, fake };
 }
 
-const SSH = { deployKey: "/etc/vaeom/deploy_key", knownHosts: "/etc/vaeom/github_known_hosts" };
-const SSH_CMD =
-  "ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=/etc/vaeom/github_known_hosts -i /etc/vaeom/deploy_key";
+const URL = "https://github.com/DRACORIX/vaeom_task_manager.git";
+const CLOSED_ENV = {
+  GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GCM_INTERACTIVE: "never",
+};
+const G = ["git", "-c", "credential.helper=", "-c", "http.sslVerify=true", "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null"];
 
 describe("configuration", () => {
   it("défauts de l'installation native", () => {
     const c = loadConfig({ UPDATER_TOKEN: TOKEN, DATA_DIR: "/var/lib/vaeom" });
     expect(c).toEqual({
       host: "127.0.0.1", port: 8081, token: TOKEN, repoDir: "/opt/vaeom/repo", releasesDir: "/opt/vaeom/releases", currentLink: "/opt/vaeom/releases/courante",
-      buildDir: "/var/lib/vaeom-maj/build", deployKey: "/etc/vaeom/deploy_key", knownHosts: "/etc/vaeom/github_known_hosts",
+      buildDir: "/var/lib/vaeom-maj/build", repoUrl: URL,
       stateFile: "/var/lib/vaeom-maj/etat.json", appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthUrl: "http://127.0.0.1:8080",
       healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6,
     });
@@ -61,60 +63,99 @@ describe("configuration", () => {
     [{ CURRENT_LINK: "/opt/vaeom/releases/1.2.0-abcdef1" }, "CURRENT_LINK"],
     [{ BUILD_DIR: "/opt/vaeom/releases/build" }, "BUILD_DIR"],
     [{ REPO_DIR: "/opt" }, "REPO_DIR"],
-    [{ DEPLOY_KEY: "/etc/vaeom/deploy key" }, "DEPLOY_KEY"],
-    [{ DEPLOY_KEY: "/etc/vaeom/k;reboot" }, "DEPLOY_KEY"],
-    [{ DEPLOY_KEY: "etc/vaeom/deploy_key" }, "DEPLOY_KEY"],
-    [{ KNOWN_HOSTS: "/etc/../tmp/kh" }, "KNOWN_HOSTS"],
-    [{ KNOWN_HOSTS: "/etc/vaeom/$(id)" }, "KNOWN_HOSTS"],
+    [{ REPO_URL: "ssh://git@github.com/DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
+    [{ REPO_URL: "git@github.com:DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
+    [{ REPO_URL: "http://github.com/DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
+    [{ REPO_URL: "file:///opt/vaeom/repo" }, "REPO_URL"],
+    [{ REPO_URL: "--upload-pack=touch /tmp/x" }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com/DRACORIX/vaeom_task_manager.git --upload-pack=x" }, "REPO_URL"],
+    [{ REPO_URL: "https://jeton@github.com/DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com:8443/DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com/DRACORIX/vaeom_task_manager/autre" }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com/../vaeom" }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com/DRACORIX/.." }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com/./vaeom_task_manager.git" }, "REPO_URL"],
+    [{ REPO_URL: "https://github.com/DRACORIX/vaeom_task_manager.git\n" }, "REPO_URL"],
   ])("refuse %o", (over, err) => {
     expect(() => loadConfig({ UPDATER_TOKEN: TOKEN, ...over })).toThrow(err);
+  });
+  it.each(["https://github.com/DRACORIX/vaeom_task_manager", "https://git.exemple.fr/equipe/vaeom.git", "https://github.com/a_b/c_d.git"])("REPO_URL accepté : %s", (u) => {
+    expect(loadConfig({ UPDATER_TOKEN: TOKEN, REPO_URL: u }).repoUrl).toBe(u);
   });
 });
 
 describe("git", () => {
   it("ne suit que les tags vX.Y.Z", async () => {
     const { fake } = recorder("v1.2.0\nv1.3.0-rc.1\nv01.2.3\nlatest\nv1.4.0\nv1.4\n");
-    expect(await gitRepo("/opt/vaeom/repo", SSH, fake).versions()).toEqual(["1.2.0", "1.4.0"]);
+    expect(await gitRepo("/opt/vaeom/repo", URL, fake).versions()).toEqual(["1.2.0", "1.4.0"]);
   });
   it("valide la version avant de la passer à git", async () => {
     const { calls, fake } = recorder(`${"a".repeat(40)}\n`);
-    const g = gitRepo("/opt/vaeom/repo", SSH, fake);
+    const g = gitRepo("/opt/vaeom/repo", URL, fake);
     await expect(g.commitOf("1.4.0 --upload-pack=x")).rejects.toThrow("version invalide");
     await expect(g.commitOf("HEAD")).rejects.toThrow("version invalide");
     expect(calls).toEqual([]);
     expect(await g.commitOf("1.4.0")).toBe("a".repeat(40));
-    expect(calls[0]).toEqual(["git", "-C", "/opt/vaeom/repo", "rev-parse", "--verify", "--quiet", "refs/tags/v1.4.0^{commit}"]);
+    expect(calls[0]).toEqual([...G, "-C", "/opt/vaeom/repo", "rev-parse", "--verify", "--quiet", "refs/tags/v1.4.0^{commit}"]);
   });
-  it("fetch des tags avec élagage, sans invite", async () => {
-    const { calls, fake } = recorder();
-    await gitRepo("/r", SSH, fake).fetch();
-    expect(calls[0]).toEqual(["git", "-C", "/r", "fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"]);
+  it("fetch des tags avec élagage, jamais forcé ; remote déjà sur REPO_URL laissé tel quel", async () => {
+    const { calls, fake } = recorder(`${URL}\n`);
+    await gitRepo("/r", URL, fake).fetch();
+    expect(calls).toEqual([
+      [...G, "-C", "/r", "remote", "get-url", "origin"],
+      [...G, "-C", "/r", "fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"],
+    ]);
+    expect(calls.flat()).not.toContain("--force");
+    expect(calls.flat().some((a) => a.startsWith("+"))).toBe(false);
   });
-  it("export : archive puis extraction, révision validée ; GIT_SSH_COMMAND pour git seulement", async () => {
+  it("remote différent remis sur REPO_URL avant le fetch ; remote absent ajouté", async () => {
+    const old = recorder("https://github.com/DRACORIX/ancien.git\n");
+    await gitRepo("/r", URL, old.fake).fetch();
+    expect(old.calls.map((c) => c.slice(G.length + 2))).toEqual([
+      ["remote", "get-url", "origin"],
+      ["remote", "set-url", "origin", URL],
+      ["fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"],
+    ]);
+    const none = recorder(URL, (_c, a) => a.includes("get-url"));
+    await gitRepo("/r", URL, none.fake).fetch();
+    expect(none.calls.map((c) => c.slice(G.length + 2))).toEqual([
+      ["remote", "get-url", "origin"],
+      ["remote", "add", "origin", URL],
+      ["fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"],
+    ]);
+  });
+  it("REPO_URL validé aussi par gitRepo", () => {
+    for (const u of ["ssh://git@github.com/a/b.git", "file:///r", "http://github.com/a/b", "--upload-pack=x"]) {
+      expect(() => gitRepo("/r", u)).toThrow("REPO_URL invalide");
+    }
+  });
+  it("export : archive puis extraction, révision validée ; environnement fermé pour git seulement", async () => {
     const { calls, envs, fake } = recorder();
-    const g = gitRepo("/r", SSH, fake);
+    const g = gitRepo("/r", URL, fake);
     await expect(g.exportTo("main", "/b/x")).rejects.toThrow("révision invalide");
     await g.exportTo("b".repeat(40), "/b/x");
     expect(calls).toEqual([
-      ["git", "-C", "/r", "archive", "--format=tar", "--output=/b/x.tar", "b".repeat(40)],
+      [...G, "-C", "/r", "archive", "--format=tar", "--output=/b/x.tar", "b".repeat(40)],
       ["tar", "-x", "--no-same-owner", "-f", "/b/x.tar", "-C", "/b/x"],
     ]);
-    expect(envs[0]).toEqual({ GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: SSH_CMD });
-    expect(envs[1]?.GIT_SSH_COMMAND).toBeUndefined();
+    expect(envs[0]).toEqual(CLOSED_ENV);
+    expect(envs[1]).toBeUndefined();
   });
-  it("GIT_SSH_COMMAND : clé de déploiement, hôtes épinglés, sans ~/.ssh/config, transmis à toutes les commandes git", async () => {
-    const { envs, fake } = recorder("v1.0.0\n");
-    const g = gitRepo("/r", SSH, fake);
+  it("environnement fermé (HTTPS seul, sans configuration système ni globale, sans identifiant) pour toutes les commandes git", async () => {
+    const { calls, envs, fake } = recorder(`${URL}\n`);
+    const g = gitRepo("/r", URL, fake);
     await g.fetch();
     await g.versions();
-    expect(envs.map((e) => e?.GIT_SSH_COMMAND)).toEqual([SSH_CMD, SSH_CMD]);
-    expect(sshCommand(SSH)).toBe(SSH_CMD);
-    expect(() => gitRepo("/r", { ...SSH, deployKey: "/etc/k $(id)" }, fake)).toThrow("chemin ssh invalide");
+    expect(GIT_ENV).toEqual(CLOSED_ENV);
+    expect(envs).toEqual([CLOSED_ENV, CLOSED_ENV, CLOSED_ENV]);
+    expect(envs.every((e) => e && !("GIT_SSH_COMMAND" in e))).toBe(true);
+    expect(GIT_OPTS).toEqual(G.slice(1));
+    expect(calls.every((c) => c.slice(0, G.length).join(" ") === G.join(" "))).toBe(true);
   });
-  it("npm ne reçoit pas GIT_SSH_COMMAND", async () => {
+  it("npm ne reçoit pas l'environnement git", async () => {
     const { envs, fake } = recorder();
     await npmBuilder(fake).install("/b");
-    expect(envs[0]?.GIT_SSH_COMMAND).toBeUndefined();
+    expect(envs[0]?.GIT_ALLOW_PROTOCOL).toBeUndefined();
   });
 });
 

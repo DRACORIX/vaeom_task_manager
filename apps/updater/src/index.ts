@@ -13,7 +13,7 @@ const STOP_GRACE_MS = 50_000;
 const cfg = loadConfig();
 const systemd = systemctl();
 const up = createUpdater(cfg, {
-  git: gitRepo(cfg.repoDir, { deployKey: cfg.deployKey, knownHosts: cfg.knownHosts }),
+  git: gitRepo(cfg.repoDir, cfg.repoUrl),
   builder: npmBuilder(),
   systemd,
   // Sortie anticipée de l'attente si l'application est tombée en échec (systemctl is-failed).

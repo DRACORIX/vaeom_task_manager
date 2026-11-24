@@ -18,12 +18,12 @@ La commande d'administration `vaeom` est installée dans `/usr/local/bin/vaeom` 
 
 ## 1. Installation
 
-> Installation sur une Ubuntu vierge en une commande, jeton GitHub, clé de déploiement, flux et ports, certificats, arborescence, désinstallation, passage depuis Docker : **[INSTALLATION.md](../INSTALLATION.md)**.
+> Installation sur une Ubuntu vierge en une commande (sans jeton ni clé), flux et ports, certificats, arborescence, désinstallation, passage depuis Docker : **[INSTALLATION.md](../INSTALLATION.md)**.
 
 En résumé :
 - Ubuntu Server 24.04 ou 26.04 (amd64 ou arm64), 2 Go de RAM au minimum (4 Go conseillés), 10 Go de disque.
 - **443/TCP** joignable par les postes (seul port exposé), SSH pour l'administration.
-- `install.sh` installe Node.js 26 et Caddy, crée les comptes `vaeom` et `vaeom-maj`, affiche la **clé de déploiement** à ajouter dans GitHub (Settings → Deploy keys, lecture seule ; clé dans `/etc/vaeom/deploy_key`), compile la version, démarre les services et affiche les identifiants.
+- `install.sh` installe Node.js 26 et Caddy, crée les comptes `vaeom` et `vaeom-maj`, vérifie l'accès au dépôt public (HTTPS vers `github.com`, sans identifiant), compile la version, démarre les services et affiche les identifiants.
 
 ### Services
 | Service | Compte | Rôle | Écoute | Écrit dans |
@@ -35,7 +35,7 @@ En résumé :
 Les deux comptes n'ont aucun groupe commun : `vaeom-maj` n'accède pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
 
 ### Relancer le script
-Relancer `sudo bash install.sh` sur une installation existante **conserve** la configuration, le jeton, la clé de déploiement et les données. C'est la procédure pour : mettre à jour une version de test, changer d'adresse (`VAEOM_DOMAIN=…`), de certificat (`VAEOM_TLS=…`, `VAEOM_CERT=…`), d'autres adresses (`VAEOM_ALIASES=…`), et appliquer une évolution des fichiers d'installation (unités, Caddyfile, polkit) indiquée dans les notes de version.
+Relancer `sudo bash install.sh` sur une installation existante **conserve** la configuration, le jeton et les données. C'est la procédure pour : changer d'adresse (`VAEOM_DOMAIN=…`), de certificat (`VAEOM_TLS=…`, `VAEOM_CERT=…`), d'autres adresses (`VAEOM_ALIASES=…`), et appliquer une évolution des fichiers d'installation (unités, Caddyfile, polkit) indiquée dans les notes de version.
 
 ### Certificat `internal`
 Les navigateurs afficheront un avertissement tant que l'autorité racine de Caddy n'est pas installée sur les postes. Pour l'exporter :
@@ -122,10 +122,10 @@ Il n'y a aucune porte dérobée, par conception. Deux solutions :
 | Élément | Contenu |
 |---|---|
 | `/var/lib/vaeom` | La base `vaeom.db`, les sauvegardes automatiques avant migration (`backups/`), les photos de profil |
-| `/etc/vaeom` | La configuration, le jeton de l'updater et la clé de déploiement (secrets) |
+| `/etc/vaeom` | La configuration et le jeton de l'updater (secret) |
 | `/etc/caddy/certs` | Le certificat fourni et sa clé privée, s'il y en a un |
 
-Inutile de sauvegarder `/opt/vaeom` (versions recompilables) ni `/var/lib/vaeom-install` (miroir du dépôt, récupéré de nouveau). Sans la clé de déploiement, une nouvelle est créée et s'ajoute dans GitHub.
+Inutile de sauvegarder `/opt/vaeom` (versions recompilables) ni `/var/lib/vaeom-install` (miroir du dépôt, récupéré de nouveau).
 
 ### 5.2 Sauvegarder
 L'application est arrêtée quelques secondes, ce qui garantit une copie cohérente :
@@ -161,11 +161,11 @@ Avant chaque migration de base, l'application copie la base dans `backups/pre-<d
 ## 6. Mises à jour
 - **Manuelles** : dans l'interface, Mises à jour → Vérifier → Mettre à jour. En console : `sudo vaeom maj-verifier` (vérifier), `sudo vaeom maj-etat` (suivre).
 - **Automatiques** si `AUTO_UPDATE=true` : au démarrage de l'updater, puis toutes les 6 heures. L'outil passe directement à la dernière version publiée (tag `vX.Y.Z`), sans étape intermédiaire.
-- **Fonctionnement** : récupération du tag par la clé de déploiement, compilation sur le serveur (3 à 10 minutes, application en service pendant ce temps), bascule atomique, contrôle de santé.
+- **Fonctionnement** : récupération du tag sur le dépôt public (HTTPS, sans identifiant), compilation sur le serveur (3 à 10 minutes, application en service pendant ce temps), bascule atomique, contrôle de santé.
 - **Retour automatique** : si la nouvelle version ne répond pas sainement, l'ancienne revient, et l'application remet elle-même la base d'avant la migration.
 - **Activer ou désactiver l'automatique** : modifier `AUTO_UPDATE=` dans `/etc/vaeom/maj.env`, puis `sudo systemctl restart vaeom-maj` (ou relancer `install.sh` avec `AUTO_UPDATE=true`).
 - **L'updater se met à jour lui-même** (il fait partie de chaque version). Node.js et Caddy suivent les mises à jour du système (`sudo apt update && sudo apt upgrade`).
-- **Version de test** (`VAEOM_REF`) : relancer `sudo bash install.sh`.
+- **Version imposée** (`VAEOM_REF=vX.Y.Z`) : relancer `sudo bash install.sh` ; `VAEOM_REF=publiee` revient au suivi des versions publiées.
 
 Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 
@@ -216,10 +216,10 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 | Journal « restauration de la base non effectuée » après un retour arrière | Une vérification a échoué (sauvegarde absente, autre version, lien, propriétaire…) : la base n'est pas touchée | Lire la raison (`sudo vaeom journaux app`) ; si l'application s'arrête avec le code 3, restaurer à la main (section 5.3) ou la sauvegarde `backups/pre-*.db` voulue |
 | « Identifiants initiaux déjà récupérés » | Affichage unique déjà consommé | `sudo vaeom reset-admin` avec la clé |
 | Compte verrouillé | 10 échecs | Attendre 15 minutes, ou `sudo vaeom reset-mdp <identifiant>` (`reset-admin` pour l'admin local) |
-| La mise à jour ne se fait pas | Accès au dépôt (clé de déploiement révoquée, `ssh.github.com:443` bloqué), compilation en échec, ou version en échec mise de côté | `sudo vaeom maj-etat`, `sudo vaeom journaux maj` ; relancer depuis l'interface |
+| La mise à jour ne se fait pas | Accès au dépôt (`github.com` en 443/TCP bloqué ou inspecté), compilation en échec, ou version en échec mise de côté | `sudo vaeom maj-etat`, `sudo vaeom journaux maj` ; relancer depuis l'interface |
 | Disque plein | Versions, sauvegardes de migration, cache npm, journaux | `sudo du -sh /opt/vaeom/releases /var/lib/vaeom/backups /var/lib/vaeom-maj/npm-cache` ; supprimer les vieux `backups/pre-*.db` ; `sudo journalctl --vacuum-size=200M` |
 
-Plus de cas (clé de déploiement, DNS, heure, mémoire) : [INSTALLATION.md, section 12](../INSTALLATION.md).
+Plus de cas (accès au dépôt, DNS, heure, mémoire) : [INSTALLATION.md, section 12](../INSTALLATION.md).
 
 ---
 

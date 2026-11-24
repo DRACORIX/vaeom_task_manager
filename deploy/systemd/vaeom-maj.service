@@ -1,12 +1,12 @@
 # Vaeom Task Manager : service de mise à jour (updater), installé par deploy/install.sh dans /etc/systemd/system/.
-# Écoute sur 127.0.0.1:8081 uniquement (jeton obligatoire). Suit les tags vX.Y.Z du dépôt par git (clé de déploiement
-# /etc/vaeom/deploy_key, ssh.github.com:443), compile la version sur le serveur, bascule /opt/vaeom/releases/courante,
+# Écoute sur 127.0.0.1:8081 uniquement (jeton obligatoire). Suit les tags vX.Y.Z du dépôt public par git
+# (HTTPS anonyme vers github.com:443, lecture seule, aucun identifiant), compile la version sur le serveur, bascule /opt/vaeom/releases/courante,
 # redémarre vaeom.service (autorisé par polkit : /etc/polkit-1/rules.d/50-vaeom-maj.rules), retour arrière automatique.
 # Ne touche jamais aux données (/var/lib/vaeom) : en retour arrière, il dépose une demande de restauration
 # (/opt/vaeom/releases/restauration.json) que l'application traite elle-même au démarrage.
 [Unit]
 Description=Vaeom Task Manager (mises à jour)
-Documentation=https://github.com/DRACORIX/task_manager
+Documentation=https://github.com/DRACORIX/vaeom_task_manager
 After=network-online.target vaeom.service
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -30,13 +30,13 @@ TimeoutStopSec=60
 UMask=0027
 
 # Durcissement. Le service doit joindre le bus système (systemctl via D-Bus, autorisé par polkit) et Internet
-# en 443/TCP (git par SSH sur ssh.github.com:443, npm). Pas de MemoryDenyWriteExecute (V8), pas de filtre
-# d'appels système : git, ssh, tar, npm, esbuild et Vite y sont exécutés, une compilation ne doit pas échouer
+# en 443/TCP (git en HTTPS vers github.com, npm). Pas de MemoryDenyWriteExecute (V8), pas de filtre
+# d'appels système : git, tar, npm, esbuild et Vite y sont exécutés, une compilation ne doit pas échouer
 # sur un appel système rare.
 NoNewPrivileges=yes
 ProtectSystem=strict
 # Écriture : versions et lien « courante », dépôt de l'updater, état et compilations. Rien d'autre
-# (ni /opt/vaeom, ni /opt/vaeom/current, ni /var/lib/vaeom ; /etc/vaeom/deploy_key en lecture seule).
+# (ni /opt/vaeom, ni /opt/vaeom/current, ni /var/lib/vaeom).
 ReadWritePaths=/opt/vaeom/releases /opt/vaeom/repo /var/lib/vaeom-maj
 InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-install
 ProtectHome=yes

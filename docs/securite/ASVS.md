@@ -17,5 +17,5 @@
 | V12 Communications | TLS 1.2+ (Caddy par défaut) | ✅ | `deploy/Caddyfile` |
 | V13 Configuration | Secrets hors dépôt, `*_FILE` supporté (jeton par `LoadCredential`), services systemd durcis (`ProtectSystem=strict`, `NoNewPrivileges`, aucune capacité), comptes séparés, écoute sur 127.0.0.1 | ✅ | `.gitignore`, `deploy/systemd/`, `deploy/polkit/`, gitleaks, CI « Le serveur n'écoute que sur 127.0.0.1 » |
 | V14 Données | Sauvegarde avant migration | 🟡 | Sauvegarde planifiée et chiffrée : lot 2 |
-| V15 Code sécurisé et architecture | SBOM, dépendances auditées, `npm ci --ignore-scripts` ; sources par clé de déploiement en lecture seule ; signature des tags | 🟡 | `release.yml`, CI ; tags signés : v0.15.1 |
+| V15 Code sécurisé et architecture | SBOM, dépendances auditées, `npm ci --ignore-scripts` ; sources lues en HTTPS anonyme sur un miroir public écrit par la CI seule (rulesets, ADR-007) ; signature des tags | 🟡 | `release.yml` (job `miroir`), `apps/updater/src/git.ts` ; tags signés : à venir |
 | V16 Journalisation | Événements de sécurité journalisés, sans secret | ✅ | `auth.test.ts`, masquage pino |

@@ -8,14 +8,16 @@ Depuis la v0.15.0 (installation native, [ADR-006](adr/006-installation-native.md
 - **Saut de versions** : 1.2 passe directement en 1.4, sans installer 1.3.
 - **Sécurité** : si la nouvelle version ne répond pas sainement, l'ancienne revient seule, et l'application remet elle-même la base sauvegardée juste avant la migration. Une version en échec n'est plus retentée automatiquement ; seule une relance manuelle la retente.
 - **Console** : `sudo vaeom maj-verifier` (vérifier), `sudo vaeom maj-etat` (phase, dernière version connue, historique), `sudo vaeom journaux maj` (journal).
-- **Version de test** (`VAEOM_REF=<branche>`) : pas de mise à jour automatique ; relancer `sudo bash install.sh`.
+- **Version choisie** (`VAEOM_REF=vX.Y.Z` ; le miroir public ne porte que `production` et les tags) : pas de mise à jour automatique ; relancer `sudo bash install.sh`.
 
 ## Mécanique
 ```
 updater (vaeom-maj, 127.0.0.1:8081 ; prêt dès l'écoute, la première vérification tourne en arrière-plan)
-  vérifier ─► git fetch --prune --prune-tags --tags origin   (ssh.github.com:443, GIT_SSH_COMMAND : clé /etc/vaeom/deploy_key
-          │                                                    en lecture seule, clés d'hôte /etc/vaeom/github_known_hosts
-          │                                                    épinglées, aucune configuration ~/.ssh)
+  vérifier ─► remote origin ramené sur REPO_URL si besoin (https://github.com/DRACORIX/vaeom_task_manager.git)
+          ├─► git fetch --prune --prune-tags --tags origin   (HTTPS anonyme, environnement fermé : GIT_ALLOW_PROTOCOL=https,
+          │                                                    GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null, GIT_TERMINAL_PROMPT=0,
+          │                                                    GCM_INTERACTIVE=never ; -c credential.helper= -c http.sslVerify=true
+          │                                                    -c core.fsmonitor= -c core.hooksPath=/dev/null ; tags jamais forcés)
           └─► tags vX.Y.Z ─► cible = plus haute version > version en service (releases/courante/VERSION)
   appliquer
    1. pulling     ─► sha = rev-parse vX.Y.Z^{commit} ─► git archive <sha> dans build/ (aucun fichier local du clone)
@@ -73,9 +75,9 @@ Unités systemd, `Caddyfile`, règle polkit, commande `/usr/local/bin/vaeom` et 
 ## Publier une version
 1. `npm run verify` vert, CHANGELOG à jour.
 2. `package.json` (et le paquet racine de `package-lock.json`) : `"version": "X.Y.Z"` → commit sur `developpement`, puis passage sur `production` à la version finale auditée.
-3. Le développeur crée et pousse le tag `vX.Y.Z` (commandes et droits : [DEPOT-GITHUB.md](DEPOT-GITHUB.md)) (validation humaine) sur ce commit. `release.yml` : CI complète, puis un job **en lecture seule** (`contents: read`) contrôle tag = `package.json` et génère la SBOM CycloneDX (le seul job qui exécute npm) ; enfin un job distinct, le seul à pouvoir écrire, télécharge la SBOM et publie la release GitHub (notes, `install.sh`, SBOM), sans npm ni cache. Aucune image n'est produite.
-4. Les serveurs voient le tag à leur prochaine vérification. Un tag dont `package.json` annonce une autre version est refusé par l'updater et par `install.sh`. Un tag publié ne se déplace jamais (section « Tag déplacé »).
+3. Le développeur crée et pousse le tag `vX.Y.Z` (commandes et droits : [DEPOT-GITHUB.md](DEPOT-GITHUB.md)) (validation humaine) sur ce commit. `release.yml` : CI complète, puis un job **en lecture seule** (`contents: read`) contrôle tag = `package.json` et génère la SBOM CycloneDX (le seul job qui exécute npm) ; un job distinct, le seul à pouvoir écrire, télécharge la SBOM et publie la release GitHub (notes, `install.sh`, SBOM), sans npm ni cache ; enfin le job `miroir` vérifie que le commit du tag est sur `production` et pousse `production` et le tag sur le dépôt public `DRACORIX/vaeom_task_manager` (clé du secret `MIROIR_CLE`, jamais `--force`). Aucune image n'est produite.
+4. Les serveurs voient le tag (sur le miroir public) à leur prochaine vérification. Un tag dont `package.json` annonce une autre version est refusé par l'updater et par `install.sh`. Un tag publié ne se déplace jamais (section « Tag déplacé »).
 
 ## Limites connues (backlog)
-- Tags non signés : l'intégrité repose sur l'accès au dépôt (clé de déploiement, clés d'hôte épinglées) et sur les droits d'écriture du dépôt. **Tags signés vérifiés par l'updater prévus en v0.15.1.** En attendant : un seul compte en écriture, tags jamais récupérés de force ; les rulesets ne sont pas disponibles en dépôt privé GitHub Free (voir [DEPOT-GITHUB.md](DEPOT-GITHUB.md)).
+- Tags non signés : l'intégrité repose sur TLS vers `github.com` et sur les rulesets du miroir public (seule la CI y écrit, tags `v*` ni déplaçables ni supprimables) ([ADR-007](adr/007-miroir-public-https.md)). **Tags signés vérifiés par l'updater toujours prévus.** Tags jamais récupérés de force.
 - La compilation télécharge les dépendances depuis `registry.npmjs.org` à chaque version (intégrité contrôlée par `package-lock.json`).

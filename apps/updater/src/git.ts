@@ -5,28 +5,42 @@ import { type Run, run as defaultRun } from "./exec.js";
 export const VERSION_RE = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const TAG_RE = /^v((?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5}))$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-/** Chemins insérés dans GIT_SSH_COMMAND (lu par un shell côté git) : aucun caractère spécial possible. */
-export const SSH_PATH_RE = /^\/[A-Za-z0-9._/-]+$/;
+/** Dépôt suivi : HTTPS uniquement, hôte/propriétaire/dépôt, rien d'autre (ni identifiant, ni port, ni option). */
+export const REPO_URL_RE = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\.git)?$/;
 
 export function assertVersion(v: string) {
   if (!VERSION_RE.test(v)) throw new Error(`version invalide : ${v.slice(0, 40)}`);
 }
 
-export type SshAccess = { deployKey: string; knownHosts: string };
+export function assertRepoUrl(url: string) {
+  // Segments « . » ou « .. » refusés en plus de l'expression (chemin sans ambiguïté).
+  if (!REPO_URL_RE.test(url) || url.slice(8).split("/").some((s) => s === "." || s === "..")) {
+    throw new Error(`REPO_URL invalide : https://hôte/propriétaire/dépôt attendu (${url.slice(0, 80)})`);
+  }
+}
 
 /**
- * Commande ssh commune à l'updater et à deploy/install.sh : clé de déploiement seule, hôte épinglé, aucune
- * configuration utilisateur (~/.ssh ignoré), aucune question.
+ * Environnement fermé de toutes les commandes git (identique dans deploy/install.sh) : HTTPS seul, aucune question,
+ * configurations système et globale ignorées (proxy, url.insteadOf, assistants d'identifiants), aucun identifiant.
  */
-export function sshCommand({ deployKey, knownHosts }: SshAccess): string {
-  for (const p of [deployKey, knownHosts]) {
-    if (!SSH_PATH_RE.test(p) || p.split("/").includes("..")) throw new Error(`chemin ssh invalide : ${p.slice(0, 60)}`);
-  }
-  return [
-    "ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no",
-    `-o UserKnownHostsFile=${knownHosts} -i ${deployKey}`,
-  ].join(" ");
-}
+export const GIT_ENV: Readonly<Record<string, string>> = Object.freeze({
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ALLOW_PROTOCOL: "https",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GCM_INTERACTIVE: "never",
+});
+
+/**
+ * Options sensibles forcées en ligne de commande sur chaque commande git (identiques dans deploy/install.sh) :
+ * aucun assistant d'identifiants, certificat TLS toujours vérifié, ni fsmonitor ni hooks (aucun programme lancé par git).
+ */
+export const GIT_OPTS: readonly string[] = Object.freeze([
+  "-c", "credential.helper=",
+  "-c", "http.sslVerify=true",
+  "-c", "core.fsmonitor=",
+  "-c", "core.hooksPath=/dev/null",
+]);
 
 export type Git = {
   fetch(): Promise<void>;
@@ -37,12 +51,22 @@ export type Git = {
   exportTo(sha: string, dir: string): Promise<void>;
 };
 
-export function gitRepo(repoDir: string, ssh: SshAccess, run: Run = defaultRun): Git {
-  // GIT_SSH_COMMAND n'est transmis qu'aux commandes git (jamais à tar ni à npm).
-  const env = { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: sshCommand(ssh) };
-  const git = (label: string, args: string[], timeoutMs = 180_000) => run("git", ["-C", repoDir, ...args], { label: `git ${label}`, timeoutMs, env });
+export function gitRepo(repoDir: string, repoUrl: string, run: Run = defaultRun): Git {
+  assertRepoUrl(repoUrl);
+  // L'environnement fermé n'est transmis qu'aux commandes git (jamais à tar ni à npm) ; options sensibles forcées.
+  const env = { ...GIT_ENV };
+  const git = (label: string, args: string[], timeoutMs = 180_000) =>
+    run("git", [...GIT_OPTS, "-C", repoDir, ...args], { label: `git ${label}`, timeoutMs, env });
   return {
     async fetch() {
+      // Remote toujours ramené sur REPO_URL (dépôt changé par VAEOM_REPO, ou remote absent).
+      const url = await git("remote", ["remote", "get-url", "origin"]).then(
+        (out) => out.trim(),
+        () => null,
+      );
+      if (url === null) await git("remote", ["remote", "add", "origin", repoUrl]);
+      else if (url !== repoUrl) await git("remote", ["remote", "set-url", "origin", repoUrl]);
+      // Tags jamais récupérés de force : un tag déplacé dans le dépôt fait échouer la récupération.
       await git("fetch", ["fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"]);
     },
     async versions() {

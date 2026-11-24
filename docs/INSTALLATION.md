@@ -10,7 +10,7 @@ Ce guide va d'une Ubuntu Server fraîchement installée jusqu'à l'application o
 
 Aucun sous-réseau interne n'est créé (plus de pont Docker en 172.x) : tout ce qui est interne écoute sur la boucle locale `127.0.0.1`. Ni port 80, ni HTTP/3 (443/UDP).
 
-Le serveur suit les **tags `vX.Y.Z`** du dépôt GitHub, par une **clé de déploiement en lecture seule** propre au serveur, et compile chaque version lui-même. Par défaut, le script installe le **dernier tag publié** ; `VAEOM_REF=developpement` installe la branche de test.
+Le serveur suit les **tags `vX.Y.Z`** du dépôt **public** `DRACORIX/vaeom_task_manager` (miroir des versions publiées, alimenté par la CI seule), en **HTTPS anonyme** vers `github.com` : ni jeton, ni clé sur le serveur ([ADR-007](adr/007-miroir-public-https.md)). Il compile chaque version lui-même. Par défaut, le script installe le **dernier tag publié** ; `VAEOM_REF=vX.Y.Z` une version précise.
 
 ---
 
@@ -51,23 +51,16 @@ En 443/TCP, sauf mention contraire.
 | `*.archive.ubuntu.com`, `security.ubuntu.com` (80 et 443) ; `ports.ubuntu.com` sur ARM | Paquets et mises à jour du système | Toujours |
 | `deb.nodesource.com` | Node.js 26 (paquet `nodejs`) | Installation, mises à jour système |
 | `dl.cloudsmith.io` | Caddy (dépôt officiel) | Installation, mises à jour système |
-| `ssh.github.com` (**SSH sur 443/TCP**) | Sources et mises à jour de Vaeom (clé de déploiement) | Installation, mises à jour |
-| `github.com`, `raw.githubusercontent.com` | Téléchargement du script d'installation, ajout de la clé de déploiement (depuis le poste d'administration) | Installation |
+| `github.com` (**HTTPS, 443/TCP**) | Sources et mises à jour de Vaeom : lecture seule, sans identifiant | Installation, mises à jour |
+| `raw.githubusercontent.com` | Téléchargement du script d'installation | Installation |
 | `registry.npmjs.org` | Dépendances npm, à chaque compilation | Installation, mises à jour |
 | `acme-v02.api.letsencrypt.org` | Certificat public | Seulement avec un e-mail Let's Encrypt |
 
-Un pare-feu qui inspecte le trafic 443 peut bloquer SSH vers `ssh.github.com:443` : l'autoriser explicitement.
+Une inspection TLS de `github.com` fait échouer git (`SSL certificate problem`) : exclure `github.com` de l'inspection. Aucun flux SSH sortant n'est nécessaire.
 
-## 3. Créer le jeton GitHub (téléchargement du script)
+## 3. Accès au dépôt : rien à préparer
 
-Tant que le dépôt est privé, il faut un jeton pour **télécharger `install.sh`, et rien d'autre**. Le script ne le demande pas, ne l'utilise pas et ne le conserve pas : l'accès aux sources passe ensuite par la clé de déploiement du serveur (section 5.2).
-
-1. GitHub → photo de profil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
-2. Remplir ainsi :
-   - **Expiration** : 7 jours ;
-   - **Repository access** : *Only select repositories* → `DRACORIX/task_manager` ;
-   - **Permissions** → *Repository permissions* → **Contents : Read-only**, et rien d'autre.
-3. Copier le jeton (il commence par `github_pat_`). Révoquez-le après l'installation.
+Le dépôt `DRACORIX/vaeom_task_manager` est public : **aucun jeton** pour télécharger `install.sh`, **aucune clé de déploiement** à ajouter dans GitHub. Seul prérequis : `github.com` et `raw.githubusercontent.com` joignables en HTTPS (section 2). Les serveurs ne font que lire ; seule la CI écrit sur ce dépôt ([DEPOT-GITHUB.md](DEPOT-GITHUB.md)).
 
 ## 4. Se connecter au serveur
 
@@ -82,19 +75,11 @@ Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant : elle figur
 ### 5.1 La commande
 
 ```bash
-# a. Seule, puis coller le jeton (rien ne s'affiche) et Entrée
-read -rsp "Jeton GitHub : " GH_TOKEN; echo
-
-# b. Puis ce bloc
-URL=https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh
-printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
-unset GH_TOKEN
+curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
 sudo bash install.sh
 ```
-- Lancez la ligne **a** seule : collée avec la suite, elle prendrait la ligne suivante pour le jeton.
-- Le jeton ne passe que par un en-tête lu par curl sur son entrée : il n'apparaît ni dans l'historique ni dans `ps`. Il est effacé avant le lancement du script.
-- Gardez `install.sh` : on le relance pour mettre à jour une version de test, changer d'adresse ou de certificat, ou désinstaller. Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
-- Le script installe la **dernière version publiée** (tag `vX.Y.Z`, branche `production`). Version de test : `sudo VAEOM_REF=developpement bash install.sh`.
+- Gardez `install.sh` : on le relance pour changer d'adresse ou de certificat, ou désinstaller. Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
+- Le script installe la **dernière version publiée** (tag `vX.Y.Z`). Version précise : `sudo VAEOM_REF=vX.Y.Z bash install.sh` (le miroir ne porte que `production` et les tags ; une branche de travail n'y est pas).
 
 Questions posées (première installation seulement) :
 
@@ -103,39 +88,22 @@ Questions posées (première installation seulement) :
 | Nom de domaine ou adresse IP | Entrée pour garder l'IP proposée, ou `vaeom.entreprise.fr` |
 | Certificat | `internal` (Entrée) pour une IP ou un nom interne ; `fichiers` pour un certificat fourni (section 6 bis) ; une adresse e-mail Let's Encrypt **seulement** pour un nom public joignable depuis Internet en 443/TCP |
 | Autres adresses | Vide, ou par exemple `192.168.1.20 vaeom` (section 7) |
-| Mise à jour automatique | `false` par défaut ; jamais proposée pour une version de test |
+| Mise à jour automatique | `false` par défaut ; jamais proposée avec `VAEOM_REF` (version imposée) |
 | Serveurs de temps internes | Seulement si l'heure n'est pas synchronisée : IP des contrôleurs de domaine, ou vide |
 
-### 5.2 Pause : la clé de déploiement
+### 5.2 Accès au dépôt
 
-À l'étape 6, le script (root) crée la clé SSH ed25519 du serveur dans `/etc/vaeom/deploy_key` (`root:vaeom-maj` 0640 : lisible par le service de mise à jour, modifiable par root seul) et affiche sa **clé publique** (`/etc/vaeom/deploy_key.pub`) :
-
-```
-Ajoutez cette clé publique dans GitHub : dépôt DRACORIX/task_manager > Settings > Deploy keys > Add deploy key
-  Titre : vaeom-<nom-du-serveur>
-  Clé   : ssh-ed25519 AAAA… vaeom-maj@<nom-du-serveur>
-  NE PAS cocher « Allow write access » (lecture seule).
-```
-1. Sur un poste, ouvrir le dépôt dans GitHub → **Settings** → **Deploy keys** → **Add deploy key** (droits d'administration du dépôt requis).
-2. Coller le titre et la clé ; **ne pas** cocher *Allow write access*.
-3. Revenir au terminal et appuyer sur Entrée : le script teste l'accès (`git ls-remote`) et redemande tant qu'il échoue.
-
-Une clé par serveur : un serveur compromis se révoque seul, sans toucher aux autres. Les clés d'hôte de GitHub sont **épinglées** dans le script et écrites dans `/etc/vaeom/github_known_hosts` (root 0644, pour `[ssh.github.com]:443`, contrôlé contre les empreintes publiées par GitHub) : aucune confiance au premier contact. Le script et l'updater utilisent la même commande SSH, qui ignore toute configuration `~/.ssh` :
-```
-ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
-    -o UserKnownHostsFile=/etc/vaeom/github_known_hosts -i /etc/vaeom/deploy_key
-```
-Une installation antérieure dont la clé était dans `~vaeom-maj/.ssh` est reprise (la clé déjà enregistrée dans GitHub reste valable), puis ce dossier est supprimé.
+À l'étape 6, le script teste l'accès (`git ls-remote --exit-code https://github.com/DRACORIX/vaeom_task_manager.git 'refs/tags/v*'`) dans un **environnement git fermé**, le même que l'updater : `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=https`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GCM_INTERACTIVE=never` (configurations système et globale ignorées), et options sensibles forcées en ligne de commande sur chaque commande git : `-c credential.helper= -c http.sslVerify=true -c core.fsmonitor= -c core.hooksPath=/dev/null`. HTTPS seul, certificat TLS toujours vérifié, aucun identifiant, aucun hook, aucune question. Aucun tag `vX.Y.Z` : aucune version publiée. Root comme `vaeom-maj` lancent git avec un environnement vidé (`env -i`) : **proxy HTTP non pris en charge**, accès direct à `github.com:443` requis. En cas d'échec, il affiche la cause probable (pare-feu, inspection TLS) et s'arrête ; aucune pause.
 
 ### 5.3 Ce que fait le script
 
 Chaque étape est affichée et numérotée :
 1. **Vérifications et questions** : Ubuntu 24.04+, amd64/arm64, systemd, 2 Go libres ; refus si une installation Docker v0.14 est présente (annexe). Sur une installation existante, le service de mise à jour (`vaeom-maj`) est **arrêté dès maintenant**, avant toute opération git ou compilation, et relancé seulement à la fin : l'updater et le script ne travaillent jamais en même temps.
-2. **Système** : `apt update` et `apt full-upgrade` (attente du verrou d'apt jusqu'à 10 min, configurations locales conservées, aucun service redémarré ; désactivable : `VAEOM_UPGRADE=false`) ; paquets `git`, `openssh-client`, `openssl`, `curl`, `ufw`, `polkitd`, `tar`, `util-linux` ; heure synchronisée (NTP, ou `VAEOM_NTP`).
+2. **Système** : `apt update` et `apt full-upgrade` (attente du verrou d'apt jusqu'à 10 min, configurations locales conservées, aucun service redémarré ; désactivable : `VAEOM_UPGRADE=false`) ; paquets `git`, `openssl`, `curl`, `ufw`, `polkitd`, `tar`, `util-linux` ; heure synchronisée (NTP, ou `VAEOM_NTP`).
 3. **Pare-feu `ufw`** : le ou les ports SSH réellement utilisés (configuration de `sshd`, `ssh.socket`, session en cours) sont autorisés **avant** l'activation, puis 443/tcp. Rien d'autre. Les anciennes règles 80/tcp et 443/udp sont retirées. Sur un serveur qui n'est pas vierge : `VAEOM_FIREWALL=false`, et n'ouvrir que 443/tcp soi-même.
 4. **Node.js 26** (dépôt NodeSource) et **Caddy** (dépôt officiel Cloudsmith), clés de signature dans `/etc/apt/keyrings`.
 5. **Comptes système** `vaeom` (application) et `vaeom-maj` (mises à jour), sans shell, **sans groupe commun** (`vaeom-maj` n'est pas membre du groupe `vaeom` ; une ancienne installation où il l'était est corrigée) ; dossiers (section 9). Le lien `/opt/vaeom/current -> releases/courante` est posé une fois par root et ne change plus.
-6. **Clé de déploiement** (section 5.2).
+6. **Accès au dépôt** (section 5.2).
 7. **Sources** : root récupère le dépôt dans **son propre miroir** (`/var/lib/vaeom-install/depot.git`, dépôt nu, root 0700), seule source de vérité du script : choix de la version (dernier tag `vX.Y.Z`, ou `VAEOM_REF`), fichiers d'installation (`deploy/` : unités, polkit, Caddyfile, commande `vaeom`) pris dans cette même version. Le tag doit correspondre à `package.json` ; une version avec suffixe (`X.Y.Z-rc…`) est refusée ; une version plus ancienne que celle installée est refusée (la base a pu être migrée). Les tags ne sont jamais forcés : un tag **déplacé** dans GitHub arrête le script ([MISE-A-JOUR.md](MISE-A-JOUR.md), « Tag déplacé »). Le dépôt de l'updater (`/opt/vaeom/repo`) est créé et mis à jour par `vaeom-maj` lui-même.
 8. **Compilation sur le serveur**, sous le compte `vaeom-maj`, comme l'updater : l'archive du commit (`git archive`, depuis le miroir de root) lui est passée par un tube et extraite par `vaeom-maj` (root n'écrit rien dans ses dossiers), puis `npm ci --ignore-scripts`, `npm run build`, assemblage dans `/opt/vaeom/releases/<X.Y.Z>-<sha7>` en lecture seule (3 à 10 minutes ; une version déjà compilée est réutilisée). Les commandes lancées sous un autre compte le sont dans une nouvelle session sans terminal (`setsid`), avec un environnement vide.
 9. **Configuration** : `/etc/vaeom/*.env`, jeton de l'updater (`openssl rand -hex 32`, créé une fois), certificat fourni éventuel, unités systemd, règle polkit, commande `/usr/local/bin/vaeom`, `/etc/caddy/Caddyfile` (celui du paquet est mis de côté une fois, et remis à la désinstallation).
@@ -149,7 +117,7 @@ Puis affichage des **identifiants administrateur**, une seule fois (section 6), 
 ```bash
 sudo VAEOM_DOMAIN=192.168.1.20 VAEOM_TLS=internal bash install.sh --yes
 ```
-Variables possibles : `VAEOM_DOMAIN`, `VAEOM_TLS` (`internal`, `fichiers` ou e-mail), `VAEOM_CERT`, `VAEOM_KEY`, `VAEOM_CA`, `VAEOM_ALIASES`, `VAEOM_NTP`, `AUTO_UPDATE` (`true`/`false`), `VAEOM_REF`, `VAEOM_REPO` (autre dépôt `propriétaire/dépôt`, mémorisé pour les relances), `VAEOM_UPGRADE`, `VAEOM_FIREWALL`. Sans terminal, la clé de déploiement doit déjà être ajoutée dans GitHub : sinon le script s'arrête en affichant la clé, et on relance après l'avoir ajoutée.
+Variables possibles : `VAEOM_DOMAIN`, `VAEOM_TLS` (`internal`, `fichiers` ou e-mail), `VAEOM_CERT`, `VAEOM_KEY`, `VAEOM_CA`, `VAEOM_ALIASES`, `VAEOM_NTP`, `AUTO_UPDATE` (`true`/`false`), `VAEOM_REF`, `VAEOM_REPO` (autre dépôt GitHub public `propriétaire/dépôt`, mémorisé pour les relances), `VAEOM_UPGRADE`, `VAEOM_FIREWALL`. Rien à préparer dans GitHub : l'installation se fait sans aucune intervention.
 
 ## 6. Premier accès
 
@@ -258,7 +226,7 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
                                   web/, VERSION, REVISION
     courante -> <X.Y.Z>-<sha7>    version en service : bascule atomique par vaeom-maj (lien temporaire puis renommage)
     restauration.json             présent seulement pendant un retour arrière : demande de restauration de la base (0640)
-  repo/                           dépôt git de l'updater (vaeom-maj 0700), remote ssh://git@ssh.github.com:443/DRACORIX/task_manager.git
+  repo/                           dépôt git de l'updater (vaeom-maj 0700), remote https://github.com/DRACORIX/vaeom_task_manager.git
 /var/lib/vaeom/                   DONNÉES (vaeom:vaeom 0750, aucun autre compte n'y écrit) : vaeom.db, avatars,
   backups/                        sauvegardes avant migration et last-migration.json (0700)
 /var/lib/vaeom-maj/               updater (vaeom-maj 0700) : etat.json, build/, npm-cache/
@@ -266,13 +234,10 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
                                   Caddyfile.paquet (Caddyfile d'origine du paquet caddy)
 /etc/vaeom/                       root:root 0755
   vaeom.env                       application (root:vaeom 0640), dont RESTORE_REQUEST_FILE=/opt/vaeom/releases/restauration.json
-  maj.env                         updater (root:vaeom-maj 0640) : AUTO_UPDATE, CHECK_INTERVAL_HOURS, KEEP_RELEASES, DEPLOY_KEY…
+  maj.env                         updater (root:vaeom-maj 0640) : AUTO_UPDATE, CHECK_INTERVAL_HOURS, KEEP_RELEASES, REPO_URL…
   caddy.env                       Caddy (root:caddy 0640) : VAEOM_DOMAIN, VAEOM_ALIASES, VAEOM_TLS
   installation.env                choix d'installation relus par le script (root 0600) : VAEOM_REPO, VAEOM_REF
   updater-token                   jeton partagé (root 0600), transmis aux services par systemd LoadCredential
-  deploy_key                      clé de déploiement ed25519, générée par root (root:vaeom-maj 0640)
-  deploy_key.pub                  sa clé publique, à ajouter dans GitHub (0644)
-  github_known_hosts              clés d'hôte de GitHub épinglées pour [ssh.github.com]:443 (root 0644)
 /etc/caddy/Caddyfile              copie de deploy/Caddyfile
 /etc/caddy/certs/                 certificat fourni : fullchain.pem, key.pem (root:caddy)
 /etc/systemd/system/vaeom.service, vaeom-maj.service, caddy.service.d/vaeom.conf
@@ -288,17 +253,11 @@ Principe : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un
 ## 10. Mettre à jour
 
 - **Version publiée** (tags `vX.Y.Z`) : l'updater s'en charge (page **Mises à jour** de l'application, ou automatique si `AUTO_UPDATE=true`). En console : `sudo vaeom maj-verifier`, `sudo vaeom maj-etat`. Fonctionnement : [MISE-A-JOUR.md](MISE-A-JOUR.md).
-- **Version de test** (`VAEOM_REF=developpement`) : relancer `sudo bash install.sh` (la branche est mémorisée dans `/etc/vaeom/installation.env`). Le script récupère la branche, recompile et bascule ; configuration, jeton, clé et données sont conservés, la base est sauvegardée avant chaque migration.
+- **Version choisie** (`VAEOM_REF=…`) : relancer `sudo bash install.sh` (le choix est mémorisé dans `/etc/vaeom/installation.env`). Le script récupère la référence, recompile et bascule ; configuration, jeton et données sont conservés, la base est sauvegardée avant chaque migration.
 - **Revenir aux versions publiées** après un test : `sudo VAEOM_REF=publiee bash install.sh`.
 - Unités systemd, Caddyfile, règle polkit et commande `vaeom` ne changent qu'en **relançant `install.sh`** (ils sont pris dans la version installée). Les notes de version le signalent quand c'est nécessaire.
 
-Retrouver `install.sh` sans jeton GitHub (via la clé de déploiement du serveur, sous le compte `vaeom-maj`, avec la même commande SSH que l'updater) :
-```bash
-SSH="ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=/etc/vaeom/github_known_hosts -i /etc/vaeom/deploy_key"
-sudo runuser -u vaeom-maj -- env GIT_SSH_COMMAND="$SSH" git -C /opt/vaeom/repo fetch --quiet --tags origin
-sudo runuser -u vaeom-maj -- git -C /opt/vaeom/repo show origin/production:deploy/install.sh > install.sh
-```
-(version de test : `origin/developpement:deploy/install.sh`). Relisez le fichier obtenu avant de le lancer en root.
+Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh` (aucun jeton). Relisez le fichier obtenu avant de le lancer en root.
 
 ## 11. Désinstaller
 
@@ -306,9 +265,8 @@ sudo runuser -u vaeom-maj -- git -C /opt/vaeom/repo show origin/production:deplo
 sudo bash install.sh --desinstaller                  # demande de taper DESINSTALLER
 sudo VAEOM_PURGE=oui bash install.sh --desinstaller  # efface AUSSI les données, l'état de l'updater et les comptes
 ```
-- Supprimés : services `vaeom` et `vaeom-maj`, `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton, **clé de déploiement**), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
+- Supprimés : services `vaeom` et `vaeom-maj`, `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
 - Conservés sans `VAEOM_PURGE=oui` : `/var/lib/vaeom` (données) et `/var/lib/vaeom-maj` (état de l'updater, cache npm).
-- Ensuite : supprimer la clé « vaeom-<serveur> » dans GitHub (**Settings → Deploy keys**) et révoquer le jeton GitHub s'il ne l'est pas.
 
 ## 12. Dépannage
 
@@ -316,11 +274,10 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 
 | Symptôme | Cause probable | Action |
 |---|---|---|
-| `curl: (22) … 404` au téléchargement | Jeton absent, expiré ou sans *Contents : Read-only* | Recréer le jeton (section 3), relancer la ligne **a** seule |
-| Le script affiche la clé publique et redemande | Clé de déploiement absente du dépôt, ou ajoutée sur un autre dépôt | Ajouter la clé (section 5.2), puis Entrée. La « Réponse de GitHub » affichée précise la cause (`Permission denied (publickey)` = clé non ajoutée) |
-| Accès au dépôt : délai dépassé, `Connection timed out`, `kex_exchange_identification` | SSH vers `ssh.github.com:443` bloqué ou inspecté par le pare-feu | Autoriser `ssh.github.com` en 443/TCP **sans inspection TLS** |
-| `clé d'hôte GitHub altérée` ou `Host key verification failed` | Clés d'hôte de GitHub changées, ou interception | Vérifier les empreintes publiées par GitHub ; utiliser un `install.sh` à jour |
-| `aucune version publiée (tag vX.Y.Z)` | Pas encore de tag | Version de test : `VAEOM_REF=developpement` |
+| `curl: (22) … 404` au téléchargement | Adresse mal recopiée | Reprendre la commande de la section 5.1 |
+| `Le dépôt … est inaccessible`, `accès au dépôt … impossible` | Pare-feu qui bloque (proxy HTTP non pris en charge) `github.com` en 443/TCP ; inspection TLS (`SSL certificate problem`) ; `VAEOM_REPO` erroné ou privé (`could not read Username`) | Tester depuis le serveur : `git ls-remote https://github.com/DRACORIX/vaeom_task_manager.git` ; s'il échoue, faire autoriser `github.com` en 443/TCP (HTTPS) sans inspection TLS. Aucune clé ni aucun jeton n'est en cause |
+| `version … antérieure à 0.15.1` | Cible 0.15.0 ou plus ancienne | Installer une version ≥ 0.15.1 |
+| `aucune version publiée (tag vX.Y.Z)`, `joignable mais vide` | Miroir encore vide | Attendre la première publication par la CI |
 | `Un tag déjà récupéré a été DÉPLACÉ`, `would clobber existing tag` | Un tag publié a été recréé sur un autre commit dans GitHub | Ne jamais déplacer un tag : publier une nouvelle version. Si c'est voulu et vérifié : [MISE-A-JOUR.md](MISE-A-JOUR.md), « Tag déplacé » |
 | `version « X.Y.Z-… » (package.json) refusée` | Version avec suffixe (pré-version) | Seules les versions `X.Y.Z` s'installent |
 | `… est un lien symbolique : refusé (à examiner)` | Un lien a pris la place d'un fichier ou dossier de root (`/opt/vaeom`, `/etc/vaeom`, `/var/lib/vaeom-install`) | Ne pas forcer : examiner le serveur (compromission possible), supprimer le lien, relancer |

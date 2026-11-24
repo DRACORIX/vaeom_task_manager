@@ -1,53 +1,69 @@
-# Dépôt GitHub : droits et chaîne de publication
+# Dépôts GitHub : droits et chaîne de publication
 
-Ce document décrit qui peut faire quoi sur le dépôt `DRACORIX/task_manager`, et comment une version passe du poste du développeur aux serveurs.
+Deux dépôts ([ADR-007](adr/007-miroir-public-https.md)) :
+
+| Dépôt | Visibilité | Contenu | Écrit par |
+|---|---|---|---|
+| `DRACORIX/task_manager` | Privé | Travail : `developpement`, `production`, tags `vX.Y.Z`, CI | Le développeur |
+| `DRACORIX/vaeom_task_manager` | **Public**, miroir | `production` et tags `vX.Y.Z` seulement | **La CI seule** (job `miroir`) |
+
+Les serveurs lisent le miroir public en **HTTPS anonyme** : ni jeton, ni clé de déploiement.
 
 ## 1. Chaîne de publication
 
 ```
-developpement ──CI──▶ production (avance rapide) ──▶ tag vX.Y.Z ──Release──▶ serveurs
-   travail          version finale auditée        validation humaine   updater (git, clé de déploiement)
+developpement ─CI─▶ production ─▶ tag vX.Y.Z ─▶ release.yml : verify ▶ sbom ▶ github-release ▶ miroir ─▶ serveurs
+  (privé)         avance rapide   validation     (dépôt privé)                       push SSH vers     git en HTTPS
+                  version auditée humaine                                            DRACORIX/vaeom_task_manager    sans identifiant
 ```
 
 1. **`developpement`** : branche de travail. Chaque envoi lance `ci.yml` (tests, lint, types, audit npm, gitleaks, CodeQL, Semgrep, shellcheck, application native démarrée sur 127.0.0.1, ZAP).
-2. **`production`** (branche par défaut) : avance **uniquement en avance rapide** depuis `developpement`, à une version finale **auditée** et dont la CI est verte. C'est elle qu'affiche GitHub, et elle sert à télécharger `install.sh` (`raw.githubusercontent.com/…/production/deploy/install.sh`).
-3. **Tag `vX.Y.Z`** sur le commit de `production` (validation humaine, poussé par le développeur). `release.yml` relance la CI complète, vérifie tag = `package.json`, génère la SBOM dans un job en lecture seule, puis publie la release GitHub (notes, `install.sh`, SBOM) depuis un job distinct.
-4. **Serveurs** : l'updater récupère les tags par la clé de déploiement, compile, bascule, contrôle la santé, revient en arrière si besoin. Mise à jour automatique si `AUTO_UPDATE=true`, sinon bouton **Mises à jour** de l'application ou `sudo vaeom maj-verifier`. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
+2. **`production`** (branche par défaut) : avance **uniquement en avance rapide** depuis `developpement`, à une version finale **auditée** dont la CI est verte.
+3. **Tag `vX.Y.Z`** sur le commit de `production` (validation humaine). `release.yml` relance la CI complète, vérifie tag = `package.json`, génère la SBOM (job en lecture seule), publie la release GitHub (notes, `install.sh`, SBOM).
+4. **Job `miroir`** : vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur, voir section 3), puis pousse `production` et le tag vers `DRACORIX/vaeom_task_manager` en une seule opération (`--atomic`, jamais `--force`), avec la clé du secret `MIROIR_CLE` et les clés d'hôte de GitHub épinglées. Sans npm, sans cache ; clé effacée en fin de job.
+5. **Serveurs** : `install.sh` et l'updater récupèrent `https://github.com/DRACORIX/vaeom_task_manager.git` (environnement git fermé, aucun identifiant), compilent, basculent, contrôlent la santé, reviennent en arrière si besoin. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
 
 Commandes du développeur (après `npm run verify` vert et CHANGELOG à jour) :
 ```bash
-git push origin developpement          # attendre la CI verte
+git push origin developpement              # attendre la CI verte
 git push origin developpement:production   # avance rapide uniquement (refusée sinon)
 git tag -a vX.Y.Z -m "vX.Y.Z" production
-git push origin vX.Y.Z                 # déclenche la release
+git push origin vX.Y.Z                     # déclenche la release, puis le miroir
+```
+
+Téléchargement de l'installateur, sans jeton :
+```bash
+curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
 ```
 
 ## 2. Droits
 
 | Qui / quoi | Droit | Où |
 |---|---|---|
-| Développeur (`DRACORIX`) | Seul compte en écriture (propriétaire, aucun collaborateur) | Dépôt privé |
-| Serveur Vaeom | **Clé de déploiement en lecture seule**, une par serveur, révocable seule | Settings → Deploy keys (*Allow write access* jamais coché) |
-| Téléchargement de `install.sh` | Jeton *fine-grained* : ce dépôt seul, **Contents : Read-only**, 7 jours, révoqué après installation | Settings (compte) → Developer settings → Fine-grained tokens |
-| Workflows GitHub Actions | `GITHUB_TOKEN` en **lecture seule** par défaut ; seul le job de publication de la release a `contents: write` ; ne peuvent pas approuver de demande de fusion | Settings → Actions → General |
+| Développeur (`DRACORIX`) | Seul compte en écriture sur le dépôt privé (propriétaire, aucun collaborateur), double authentification | Dépôt privé |
+| CI (job `miroir`) | **Seule à écrire sur le miroir** : clé de déploiement en écriture de `DRACORIX/vaeom_task_manager`, clé privée dans le secret Actions `MIROIR_CLE` du dépôt privé, exposée au seul step qui pousse | Miroir : Settings → Deploy keys ; privé : Settings → Secrets → Actions |
+| Serveurs Vaeom | Lecture anonyme du miroir en HTTPS ; **aucun secret** | — |
+| Workflows GitHub Actions | `GITHUB_TOKEN` en **lecture seule** par défaut ; seul `github-release` a `contents: write` ; `miroir` n'a que `contents: read` (checkout du dépôt privé) | Settings → Actions → General |
 | Actions tierces | Épinglées par **SHA complet** (exigé par le réglage du dépôt) | Settings → Actions → General |
-| Autres dépôts | Aucun accès aux workflows de ce dépôt | Settings → Actions → General → Access : *Not accessible* |
 
-Aucun jeton GitHub n'est stocké sur les serveurs. Aucune alerte GitHub (Dependabot, Code scanning) n'est activée : les contrôles tournent dans la CI.
+Aucun jeton GitHub ni aucune clé n'est stocké sur les serveurs. Aucune alerte GitHub (Dependabot, Code scanning) n'est activée : les contrôles tournent dans la CI.
 
 ## 3. Protection des branches et des tags
 
-Les **règles de branches et de tags (rulesets, protection de branche) ne sont pas disponibles pour un dépôt privé en offre GitHub Free** (l'API répond 403). Mesures compensatoires :
-- un seul compte en écriture, avec double authentification ;
-- `production` n'avance qu'en avance rapide (un `git push` non rapide est refusé sans `--force`, jamais utilisé) ;
-- l'updater et `install.sh` ne récupèrent **jamais un tag de force** : un tag déplacé arrête la vérification ; tag = `package.json` contrôlé ; versions avec suffixe refusées ;
-- contrôle de santé et retour arrière automatique ; mise à jour automatique désactivée par défaut.
+**Miroir public `DRACORIX/vaeom_task_manager`** (rulesets) :
+- branche `production` : suppression, poussée non rapide et toute mise à jour interdites ; contournement : clés de déploiement seulement ;
+- tags `v*` : création, modification et suppression interdites ; contournement : clés de déploiement seulement ;
+- création de toute autre branche interdite ;
+- issues, wiki, projets, Actions, alertes Dependabot et signalement privé désactivés.
 
-**Tags signés vérifiés par l'updater et `install.sh` prévus en v0.15.1** (risque suivi dans [securite/EXCEPTIONS.md](securite/EXCEPTIONS.md)). Si le dépôt passe en offre payante, en organisation ou en public : poser un ruleset de tags (cible `v*`, création, modification et suppression réservées au rôle *Repository admin*) et un ruleset de branche sur `production` (suppression et poussée forcée interdites).
+Seule la CI publie donc sur le miroir. Un second jeu de règles, **sans aucun contournement** (pas même la clé de la CI), interdit la suppression et la poussée forcée de `production`, ainsi que la modification et la suppression des tags `v*` : un tag publié ne peut être ni déplacé ni supprimé, même avec le secret `MIROIR_CLE`.
 
-## 4. Réglages appliqués au dépôt
+**Dépôt privé** : rulesets et environnements protégés indisponibles en offre GitHub Free. **La barrière réelle est le compte** : un seul compte en écriture, avec double authentification ; puis, prochaine version, des tags signés vérifiés par les serveurs. `production` avance en avance rapide seulement (jamais `--force`). Le refus d'un tag hors de `production` par le job `miroir` est un **garde-fou contre l'erreur de manipulation**, pas une protection : ce contrôle vit dans le `release.yml` du commit tagué, qu'un compte compromis pourrait modifier, et `MIROIR_CLE` est lisible par tout workflow du dépôt privé.
 
-- Branche par défaut : `production`.
-- Actions : permissions du `GITHUB_TOKEN` en lecture seule, approbation de demandes de fusion interdite, épinglage SHA exigé.
-- Projets GitHub et wiki désactivés (aide intégrée à l'application), branches de fusion supprimées automatiquement.
-- Tag `archive-docker-v0.14.4` : dernière version Docker, archivée (ne correspond pas au motif `vX.Y.Z`, ignorée par l'updater).
+**Serveurs** : l'updater et `install.sh` ne récupèrent **jamais un tag de force** (un tag déplacé arrête la vérification) ; tag = `package.json` contrôlé ; versions avec suffixe refusées ; contrôle de santé et retour arrière automatique ; mise à jour automatique désactivée par défaut. **Tags signés vérifiés** : toujours prévus ([securite/EXCEPTIONS.md](securite/EXCEPTIONS.md)).
+
+## 4. Réglages appliqués
+
+- Dépôt privé : branche par défaut `production` ; `GITHUB_TOKEN` en lecture seule, approbation de demandes de fusion interdite, épinglage SHA exigé ; projets et wiki désactivés ; tag `archive-docker-v0.14.4` (dernière version Docker, ignoré par l'updater).
+- Miroir : branche par défaut `production` (créée par le premier passage du job `miroir`) ; rulesets ci-dessus.
+- Compromission supposée de `MIROIR_CLE` : supprimer la clé dans Settings → Deploy keys du miroir, en créer une nouvelle (écriture), remplacer le secret `MIROIR_CLE`.

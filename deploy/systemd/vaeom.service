@@ -2,7 +2,7 @@
 # Écoute sur 127.0.0.1:8080 uniquement ; Caddy publie l'application en HTTPS (443/TCP).
 [Unit]
 Description=Vaeom Task Manager (application)
-Documentation=https://github.com/DRACORIX/task_manager
+Documentation=https://github.com/DRACORIX/vaeom_task_manager
 After=network-online.target
 Wants=network-online.target
 # Pas de redémarrage en boucle sans fin : 30 démarrages en 5 minutes arrêtent les tentatives (voir « vaeom journaux »).
@@ -37,7 +37,7 @@ UMask=0027
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/vaeom
-InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/etc/vaeom/deploy_key
+InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

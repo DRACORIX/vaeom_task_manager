@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { basename, dirname, isAbsolute } from "node:path";
-import { SSH_PATH_RE } from "./git.js";
+import { assertRepoUrl } from "./git.js";
 import { UNIT_RE } from "./systemd.js";
 
 type Env = Record<string, string | undefined>;
+
+const repoUrl = (v: string) => {
+  assertRepoUrl(v);
+  return v;
+};
 
 // Configuration lue une fois au démarrage, validée strictement : toute valeur douteuse empêche le démarrage.
 export function loadConfig(e: Env = process.env) {
@@ -29,12 +34,6 @@ export function loadConfig(e: Env = process.env) {
     const v = env(name, def);
     if (!isAbsolute(v) || v.includes("\0") || v.split(/[\\/]/).includes("..")) throw new Error(`${name} invalide : chemin absolu attendu`);
     return v.length > 1 ? v.replace(/[\\/]+$/, "") : v;
-  };
-  // Chemin repris dans GIT_SSH_COMMAND (interprété par un shell côté git) : jeu de caractères strict.
-  const sshPath = (name: string, def: string) => {
-    const v = env(name, def);
-    if (!SSH_PATH_RE.test(v) || v.split("/").includes("..")) throw new Error(`${name} invalide : chemin absolu simple attendu (lettres, chiffres, . _ - /)`);
-    return v;
   };
   const unit = (name: string, def: string) => {
     const v = env(name, def);
@@ -66,9 +65,8 @@ export function loadConfig(e: Env = process.env) {
     // Lien basculé par l'updater, DANS le dossier des versions (/opt/vaeom/current -> releases/courante, posé une fois par install.sh).
     currentLink: path("CURRENT_LINK", "/opt/vaeom/releases/courante"),
     buildDir: path("BUILD_DIR", "/var/lib/vaeom-maj/build"),
-    // Clé de déploiement (lecture seule) et clés GitHub épinglées : passées à ssh par GIT_SSH_COMMAND.
-    deployKey: sshPath("DEPLOY_KEY", "/etc/vaeom/deploy_key"),
-    knownHosts: sshPath("KNOWN_HOSTS", "/etc/vaeom/github_known_hosts"),
+    // Dépôt public miroir, lu en HTTPS anonyme (aucun identifiant sur le serveur).
+    repoUrl: repoUrl(env("REPO_URL", "https://github.com/DRACORIX/vaeom_task_manager.git")),
     stateFile: path("STATE_FILE", "/var/lib/vaeom-maj/etat.json"),
     appUnit: unit("APP_UNIT", "vaeom.service"),
     selfUnit: unit("SELF_UNIT", "vaeom-maj.service"),
