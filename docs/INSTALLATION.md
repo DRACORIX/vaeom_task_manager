@@ -10,7 +10,7 @@ Ce guide va d'une Ubuntu Server fraîchement installée jusqu'à l'application o
 
 Aucun sous-réseau interne n'est créé (plus de pont Docker en 172.x) : tout ce qui est interne écoute sur la boucle locale `127.0.0.1`. Ni port 80, ni HTTP/3 (443/UDP).
 
-Le serveur suit les **tags `vX.Y.Z`** du dépôt GitHub, par une **clé de déploiement en lecture seule** propre au serveur, et compile chaque version lui-même. Tant qu'aucun tag `v0.15.0` n'existe, installez la branche `developpement` (`VAEOM_REF=developpement`, version de test).
+Le serveur suit les **tags `vX.Y.Z`** du dépôt GitHub, par une **clé de déploiement en lecture seule** propre au serveur, et compile chaque version lui-même. Par défaut, le script installe le **dernier tag publié** ; `VAEOM_REF=developpement` installe la branche de test.
 
 ---
 
@@ -86,15 +86,15 @@ Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant : elle figur
 read -rsp "Jeton GitHub : " GH_TOKEN; echo
 
 # b. Puis ce bloc
-URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
+URL=https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh
 printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
 unset GH_TOKEN
-sudo VAEOM_REF=developpement bash install.sh
+sudo bash install.sh
 ```
 - Lancez la ligne **a** seule : collée avec la suite, elle prendrait la ligne suivante pour le jeton.
 - Le jeton ne passe que par un en-tête lu par curl sur son entrée : il n'apparaît ni dans l'historique ni dans `ps`. Il est effacé avant le lancement du script.
 - Gardez `install.sh` : on le relance pour mettre à jour une version de test, changer d'adresse ou de certificat, ou désinstaller. Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
-- `VAEOM_REF=developpement` : version de test, tant qu'aucun tag `v0.15.0` n'est publié. Ensuite : URL avec `production` au lieu de `developpement`, et `sudo bash install.sh` sans `VAEOM_REF` (dernier tag `vX.Y.Z`).
+- Le script installe la **dernière version publiée** (tag `vX.Y.Z`, branche `production`). Version de test : `sudo VAEOM_REF=developpement bash install.sh`.
 
 Questions posées (première installation seulement) :
 
@@ -147,7 +147,7 @@ Puis affichage des **identifiants administrateur**, une seule fois (section 6), 
 ### 5.4 Sans questions (parc de serveurs)
 
 ```bash
-sudo VAEOM_REF=developpement VAEOM_DOMAIN=192.168.1.20 VAEOM_TLS=internal bash install.sh --yes
+sudo VAEOM_DOMAIN=192.168.1.20 VAEOM_TLS=internal bash install.sh --yes
 ```
 Variables possibles : `VAEOM_DOMAIN`, `VAEOM_TLS` (`internal`, `fichiers` ou e-mail), `VAEOM_CERT`, `VAEOM_KEY`, `VAEOM_CA`, `VAEOM_ALIASES`, `VAEOM_NTP`, `AUTO_UPDATE` (`true`/`false`), `VAEOM_REF`, `VAEOM_REPO` (autre dépôt `propriétaire/dépôt`, mémorisé pour les relances), `VAEOM_UPGRADE`, `VAEOM_FIREWALL`. Sans terminal, la clé de déploiement doit déjà être ajoutée dans GitHub : sinon le script s'arrête en affichant la clé, et on relance après l'avoir ajoutée.
 
@@ -296,9 +296,9 @@ Retrouver `install.sh` sans jeton GitHub (via la clé de déploiement du serveur
 ```bash
 SSH="ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=/etc/vaeom/github_known_hosts -i /etc/vaeom/deploy_key"
 sudo runuser -u vaeom-maj -- env GIT_SSH_COMMAND="$SSH" git -C /opt/vaeom/repo fetch --quiet --tags origin
-sudo runuser -u vaeom-maj -- git -C /opt/vaeom/repo show origin/developpement:deploy/install.sh > install.sh
+sudo runuser -u vaeom-maj -- git -C /opt/vaeom/repo show origin/production:deploy/install.sh > install.sh
 ```
-(pour une version publiée : `vX.Y.Z:deploy/install.sh` au lieu de `origin/developpement:…`). Relisez le fichier obtenu avant de le lancer en root.
+(version de test : `origin/developpement:deploy/install.sh`). Relisez le fichier obtenu avant de le lancer en root.
 
 ## 11. Désinstaller
 

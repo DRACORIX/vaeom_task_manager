@@ -22,7 +22,12 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - `install.sh` arrête l'updater dès le début et ne le relance qu'à la fin (plus de travaux concurrents) ; l'updater est prêt dès l'écoute (première vérification en arrière-plan) et sort tôt du contrôle de santé si l'application est en échec. Nettoyage trié par numéro de version (3 plus récentes + courante + précédente).
 - `vaeom journaux` : liste blanche d'options (`app|maj|caddy`, `-f`, `-n N`, `--since`) ; commandes de l'application lancées dans un nouveau pseudo-terminal (`runuser --pty`), le terminal de root n'est jamais transmis.
 - Contre-revue indépendante : l'updater garde une trace de la mise à jour en cours (`/var/lib/vaeom-maj/en-cours.json`) et la reprend au démarrage (santé de la cible, sinon retour arrière) ; arrêt propre sur SIGTERM (opération en cours terminée, 50 s max) ; dossier de compilation vidé avant chaque compilation ; `install.sh` attend la fin d'une mise à jour avant d'arrêter l'updater, ne transmet jamais le terminal de root (sorties par tube), tue tout processus restant de `vaeom-maj` après compilation, nettoie les versions avant de relancer l'updater et filtre les sorties affichées ; commandes console sans restauration de base ; `InaccessiblePaths` croisés entre les deux services ; interface servie depuis le dossier réel de la version en cours.
-- Risque résiduel suivi : tags non signés jusqu'à la v0.15.1 ; d'ici là, règle GitHub (ruleset) réservant la création des tags `v*` aux administrateurs, à poser par l'administrateur du dépôt.
+- Risque résiduel suivi : tags non signés jusqu'à la v0.15.1 ; d'ici là, un seul compte en écriture (rulesets indisponibles en dépôt privé GitHub Free).
+
+**Publication**
+- `production` (branche par défaut) passe à la v0.15.0 ; `install.sh` se télécharge depuis `production` et installe le dernier tag publié (plus besoin de `VAEOM_REF`).
+- CI : le job `natif` installe les outils de compilation malgré `NODE_ENV=production` (`npm ci --include=dev`, comme le serveur).
+- Dépôt GitHub : Actions en lecture seule par défaut, épinglage SHA exigé ; droits et chaîne de publication documentés ([docs/DEPOT-GITHUB.md](docs/DEPOT-GITHUB.md)).
 
 ## v0.14.4f — 2026-11-23
 **Certificat de l'autorité AD, autres adresses**

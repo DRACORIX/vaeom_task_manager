@@ -86,7 +86,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version-file: .nvmrc, cache: npm }
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=dev  # NODE_ENV=production du job omettrait vite/esbuild
       - run: npm run build
       - name: Assembler le dossier de version (comme l'updater et install.sh)
         run: |

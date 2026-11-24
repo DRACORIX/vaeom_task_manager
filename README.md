@@ -16,14 +16,15 @@ Sur une **Ubuntu Server vierge** (24.04, 26.04 conseillée), connecté en SSH av
 read -rsp "Jeton GitHub : " GH_TOKEN; echo
 
 # b. Puis ce bloc
-URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
+URL=https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh
 printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh
 unset GH_TOKEN
-sudo VAEOM_REF=developpement bash install.sh
+sudo bash install.sh
 ```
 - Jeton GitHub (dépôt privé) : *fine-grained*, limité au dépôt `task_manager`, **Contents : Read-only**, 7 jours. Il ne sert **qu'à télécharger `install.sh`** : le script ne le demande pas, ne le stocke pas et n'en a plus besoin ensuite. Révoquez-le après l'installation.
 - **Pause pendant l'installation** : le script affiche la clé publique du serveur. L'ajouter dans GitHub : dépôt → **Settings → Deploy keys → Add deploy key**, **lecture seule** (ne pas cocher *Allow write access*), puis appuyer sur Entrée. Le serveur accède ensuite seul au dépôt (SSH par `ssh.github.com:443`).
-- `VAEOM_REF=developpement` : version de test, tant qu'aucun tag `v0.15.0` n'est publié. Ensuite : URL avec `production`, et `sudo bash install.sh` sans `VAEOM_REF` (dernier tag `vX.Y.Z`).
+- Le script installe la **dernière version publiée** (tag `vX.Y.Z`). Version de test : `sudo VAEOM_REF=developpement bash install.sh`.
+- Droits du dépôt et chaîne de publication (branches, tags, clés, jetons) : [docs/DEPOT-GITHUB.md](docs/DEPOT-GITHUB.md).
 - Questions : adresse (Entrée = IP proposée), certificat (Entrée = `internal` ; `fichiers` pour un certificat fourni), autres adresses redirigées (IP, nom court).
 - Garder `install.sh` : le relancer met à jour une version de test, change l'adresse ou le certificat (configuration, clé et données conservées) ; `--desinstaller` désinstalle.
 

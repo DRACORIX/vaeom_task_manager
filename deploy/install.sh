@@ -9,11 +9,10 @@
 #
 # Téléchargement du script (dépôt privé) : voir docs/INSTALLATION.md, en résumé
 #   read -rsp "Jeton GitHub : " GH_TOKEN; echo        (seule, puis coller le jeton)
-#   URL=https://raw.githubusercontent.com/DRACORIX/task_manager/developpement/deploy/install.sh
+#   URL=https://raw.githubusercontent.com/DRACORIX/task_manager/production/deploy/install.sh
 #   printf 'Authorization: token %s\n' "$GH_TOKEN" | curl -fsSL -H @- "$URL" -o install.sh; unset GH_TOKEN
 #   sudo bash install.sh                               version publiée : dernier tag vX.Y.Z
 #   sudo VAEOM_REF=developpement bash install.sh       version de test (branche ou tag)
-#   (branche developpement tant que la branche production ne contient pas la version 0.15 ; ensuite : production)
 # Le jeton GitHub ne sert QU'À télécharger ce script : il n'est ni demandé, ni utilisé, ni conservé ici.
 # L'accès aux sources passe ensuite par une clé de déploiement en lecture seule propre au serveur (/etc/vaeom/deploy_key).
 #
