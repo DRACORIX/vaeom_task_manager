@@ -2,7 +2,7 @@ import { sweepAssignments } from "./assignments.js";
 import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, type AssignAction, AssignInput, type Assignment, CivilDate, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, type ArchivePage, type AssignAction, AssignInput, type Assignment, CivilDate, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -13,11 +13,13 @@ import { toInstant, toLocal, todayIn } from "./time.js";
 import { displayName } from "./users.js";
 import { LABEL_COLS, toLabel } from "./labels.js";
 import { peopleByIds } from "./avatars.js";
+import { archiveTransition, restoreArchived } from "./archive.js";
+import { prefsOf } from "./prefs.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
-  estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; created_at: string; updated_at: string;
+  estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; archived_at: string | null; created_at: string; updated_at: string;
   username: string; first_name: string; last_name: string; perms: number | null;
   assignee_id: number | null; assigned_by: number | null; assign_state: Assignment["state"] | null; assigned_at: string | null; assign_state_at: string | null;
   prop_date: string | null; prop_start: string | null; prop_end: string | null; prop_by: number | null;
@@ -117,6 +119,13 @@ function checkReminders(c: ReturnType<typeof columns>, list: ReminderData[]) {
     if (r.anchor === "echeance" && !c.deadline_date) throw new HttpError(400, "Rappel avant l'échéance : indiquez d'abord une échéance");
   }
 }
+
+// Page d'archives : curseur « instant d'archivage~id » de la dernière tâche reçue (pagination par clé, indexée).
+const ArchiveQuery = z.object({
+  team: z.coerce.number().int().positive().optional(),
+  avant: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[1-9]\d{0,14}$/, "curseur invalide").optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+}).strict();
 
 const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional() });
 
@@ -234,7 +243,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
         canLabel: r.team_id ? hasPerm(p, "modifier") : r.owner_id === uid,
-        cancelled: !!r.cancelled_at, doneAt: r.done_at, createdAt: r.created_at, updatedAt: r.updated_at,
+        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, createdAt: r.created_at, updatedAt: r.updated_at,
         assignment: assignmentOf(r, uid),
         people: involved(r).flatMap((id) => people.get(id) ?? []),
         mine: r.assignee_id ? r.assignee_id === uid : r.owner_id === uid,
@@ -245,7 +254,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   app.get("/api/tasks", async (req) => {
     const q = parse(Range, req.query);
     const uid = req.user!.id;
-    let sql = SELECT;
+    // Les tâches archivées ne sont lues que par la vue « Archives ».
+    let sql = `${SELECT} AND t.archived_at IS NULL`;
     const args: (string | number)[] = [uid];
     if (q.from && q.to) {
       // Une tâche apparaît si son jour prévu OU son échéance tombe dans la période.
@@ -291,6 +301,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       setLabels(id, b.labelIds);
       setReminders(id, uid, reminders, c, tz);
       if (b.assigneeId) setAssignee(id, b.assigneeId, uid);
+      archiveTransition(db, id, uid, false, b.status === "fait" || b.cancelled, ts);
       return id;
     });
     return reply.code(201).send(present([load(id, uid)!], uid, tz)[0]);
@@ -361,6 +372,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
         ts, id,
       );
+      // Terminée (faite ou annulée) : le délai d'archivage commence ; rouverte : elle sort des archives.
+      archiveTransition(db, id, r.owner_id, r.status === "fait" || !!r.cancelled_at, status === "fait" || (p.cancelled === undefined ? !!r.cancelled_at : p.cancelled), ts);
       if (labelIds) setLabels(id, labelIds);
       if (nextTeam !== r.team_id) dropForeignLabels(id, nextTeam, r.owner_id);
       if (assigneeChanged) setAssignee(id, p.assigneeId ?? null, uid);
@@ -431,17 +444,18 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   // Ce qui attend ma réponse (attributions, dates proposées).
   app.get("/api/tasks/a-decider", async (req) => {
     const uid = req.user!.id;
-    const rows = db.prepare(`${SELECT} AND ${MY_TURN} ORDER BY t.due_date IS NULL, t.due_date, t.updated_at DESC LIMIT 100`).all(uid) as Row[];
+    const rows = db.prepare(`${SELECT} AND t.archived_at IS NULL AND ${MY_TURN} ORDER BY t.due_date IS NULL, t.due_date, t.updated_at DESC LIMIT 100`).all(uid) as Row[];
     return present(rows, uid, timezone(db));
   });
 
-  // Bilan de la semaine civile en cours (lundi → dimanche, fuseau de l'instance), sur MES tâches. Repart de zéro chaque lundi :
+  // Bilan de la semaine en cours (7 jours depuis mon premier jour de la semaine, fuseau de l'instance), sur MES tâches,
+  // archivées comprises (c'est un bilan, pas une liste). Repart de zéro chaque premier jour de la semaine :
   // « faites » = passées à « fait » cette semaine ; « à faire » = prévues cette semaine ou en retard, ni faites ni annulées.
   app.get("/api/tasks/semaine", async (req): Promise<WeekSummary> => {
     const uid = req.user!.id;
     const tz = timezone(db);
     const today = Temporal.PlainDate.from(todayIn(tz));
-    const start = today.subtract({ days: today.dayOfWeek - 1 });
+    const start = today.subtract({ days: (today.dayOfWeek - prefsOf(db, uid).firstDayOfWeek + 7) % 7 });
     const end = start.add({ days: 6 });
     const [ws, we] = [start.toString(), end.toString()];
     const from = new Date(toInstant(ws, "00:00", tz)).toISOString(); // même format que done_at (now())
@@ -474,6 +488,42 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!load(id, uid)) throw new HttpError(404, "Introuvable");
     db.prepare("INSERT INTO task_reviews(task_id,user_id,dismissed_at) VALUES(?,?,?) ON CONFLICT(task_id,user_id) DO UPDATE SET dismissed_at=excluded.dismissed_at").run(id, uid, now());
     return noContent(reply);
+  });
+
+  // Archives : tâches terminées archivées, mêmes règles de visibilité que les tâches (jointure SELECT). Sans « team » :
+  // mon calendrier personnel ; avec : celui de l'équipe (vide si je n'y ai pas « voir »). La plus récemment archivée d'abord.
+  app.get("/api/tasks/archives", async (req): Promise<ArchivePage> => {
+    const q = parse(ArchiveQuery, req.query);
+    const uid = req.user!.id;
+    let sql = `${SELECT} AND t.archived_at IS NOT NULL`;
+    const args: (string | number)[] = [uid];
+    if (q.team) {
+      sql += " AND t.team_id = ?";
+      args.push(q.team);
+    } else sql += " AND t.owner_id = ?1 AND t.team_id IS NULL";
+    if (q.avant) {
+      const [at, id] = q.avant.split("~") as [string, string];
+      sql += " AND (t.archived_at < ? OR (t.archived_at = ? AND t.id < ?))";
+      args.push(at, at, Number(id));
+    }
+    sql += " ORDER BY t.archived_at DESC, t.id DESC LIMIT ?";
+    args.push(q.limit + 1);
+    const rows = db.prepare(sql).all(...args) as Row[];
+    const page = rows.slice(0, q.limit);
+    const last = page.at(-1);
+    return { items: present(page, uid, timezone(db)), next: rows.length > q.limit && last ? `${last.archived_at}~${last.id}` : null };
+  });
+
+  // Restaurer : la tâche sort des archives, son état (faite, annulée) ne change pas ; le délai d'archivage repart.
+  // Droit « Modifier » sur la tâche (l'auteur a tous les droits).
+  app.post("/api/tasks/:id/restaurer", async (req) => {
+    const id = IdParam(req.params);
+    const uid = req.user!.id;
+    const r = load(id, uid);
+    if (!r) throw new HttpError(404, "Introuvable");
+    need(r, uid, "modifier");
+    if (!restoreArchived(db, id, r.owner_id)) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
+    return present([load(id, uid)!], uid, timezone(db))[0];
   });
 
   app.delete("/api/tasks/:id", async (req, reply) => {

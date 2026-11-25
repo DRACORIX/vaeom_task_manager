@@ -14,9 +14,9 @@ Dans la vue Mois, cliquer sur le numéro d'un jour ouvre ce jour.
 En haut : les flèches et **Aujourd'hui** (toujours au même endroit, à gauche : on peut cliquer plusieurs fois de suite pour avancer de plusieurs semaines), la période, puis **Absence** et **Nouvelle tâche**. En dessous : la vue, les calendriers affichés et le menu **Affichage**.
 
 **Menu Affichage** :
-- **Semaine par semaine** (lundi → vendredi, ou dimanche) ;
-- **Aujourd'hui à une place fixe** : choisissez la colonne du jour J (1re, 2e, 3e…). Un mercredi sans week-ends, en 1re colonne : mercredi, jeudi, vendredi, lundi, mardi ; en 3e colonne : lundi, mardi, **mercredi**, jeudi, vendredi ;
-- **Voir les week-ends** ;
+- **Semaine par semaine** : du premier jour de la semaine choisi dans **Compte → Affichage** (lundi par défaut, ou samedi, dimanche…) au dernier ;
+- **Aujourd'hui à une place fixe** : choisissez la colonne du jour J (1re, 2e, 3e…). Un mercredi en jours ouvrables seulement (samedi et dimanche non travaillés), en 1re colonne : mercredi, jeudi, vendredi, lundi, mardi ; en 3e colonne : lundi, mardi, **mercredi**, jeudi, vendredi ;
+- **Jours ouvrables seulement** : masque vos jours non travaillés (samedi et dimanche par défaut, ou vendredi et samedi…, réglés dans **Compte → Affichage**), en vue Semaine, Mois, 3 et 5 mois. Sans cette case, ils restent affichés, légèrement grisés ;
 - **Heures habituelles** (vues Semaine et Jour).
 
 Les flèches avancent de 7 jours ; **Aujourd'hui** revient au jour J.

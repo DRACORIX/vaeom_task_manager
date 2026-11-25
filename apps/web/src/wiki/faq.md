@@ -18,7 +18,7 @@ L'inscription libre est fermée sur votre installation : un administrateur crée
 Vous regardez une tâche d'équipe sur laquelle vous n'avez pas ce droit (par exemple « Replanifier »). Demandez au responsable.
 
 ### Une tâche a disparu de mon agenda
-Vérifiez la liste **Tous mes calendriers / Le mien / Équipe** en haut de l'agenda, et la case **Voir les week-ends**.
+Vérifiez la liste **Tous mes calendriers / Le mien / Équipe** en haut de l'agenda, et la case **Jours ouvrables seulement** du menu **Affichage** (elle masque vos jours non travaillés). Une tâche faite ou annulée depuis un moment est peut-être dans les **Archives** (Mes tâches → Archives).
 
 ### L'heure affichée est décalée
 L'agenda suit le **fuseau de l'entreprise** (indiqué en bas de l'agenda), pas celui de votre ordinateur. Si vous êtes en déplacement, c'est normal.

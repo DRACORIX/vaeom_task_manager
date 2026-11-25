@@ -15,9 +15,9 @@ Les chiffres portent sur **vos** tâches : les vôtres, et celles qui vous sont 
 | Chiffre | Signification |
 |---|---|
 | À faire cette semaine | Tâches prévues cette semaine et pas encore faites, **plus celles en retard** des semaines passées ; dont les importantes |
-| Faites cette semaine | Ce que vous avez terminé **depuis lundi**, avec le pourcentage sur (à faire + faites) |
+| Faites cette semaine | Ce que vous avez terminé **depuis le début de la semaine**, avec le pourcentage sur (à faire + faites) |
 
-Le bilan **repart de zéro chaque lundi** : les tâches faites la semaine précédente ne comptent plus, et une tâche non faite reste dans « À faire » (en retard) jusqu'à ce qu'elle soit faite, annulée ou replanifiée. Ces chiffres sont calculés par le serveur.
+Le bilan **repart de zéro chaque semaine**, le premier jour de la semaine choisi dans **Compte → Affichage** (lundi par défaut) : les tâches faites la semaine précédente ne comptent plus, et une tâche non faite reste dans « À faire » (en retard) jusqu'à ce qu'elle soit faite, annulée ou replanifiée. Ces chiffres sont calculés par le serveur.
 
 | Chiffre | Signification |
 |---|---|
@@ -49,7 +49,7 @@ Le pourcentage exact s'affiche au survol de la jauge. Les tâches **faites** res
 - **Ajouter pour aujourd'hui** crée une tâche rapide. **Détails…** ouvre la fenêtre complète.
 
 ## Ensuite : la semaine
-Une colonne par jour, **sans les week-ends** si vous les avez masqués dans l'agenda. Selon **Compte → Affichage → Vue semaine**, elle va du lundi au vendredi (ou dimanche), ou commence **aujourd'hui** (titre « Les prochains jours »), ou **hier**. Pour chaque jour : une jauge de charge (sur la durée de votre journée), les absences et les premières tâches. Aujourd'hui est encadré, les jours passés sont hachurés.
+Une colonne par jour, **sans vos jours non travaillés** si vous avez coché « Jours ouvrables seulement ». Selon **Compte → Affichage → Vue semaine**, elle va du premier au dernier jour de la semaine, ou commence **aujourd'hui** (titre « Les prochains jours »), ou **hier**. Pour chaque jour : une jauge de charge (sur la durée de votre journée), les absences et les premières tâches. Aujourd'hui est encadré, les jours passés sont hachurés.
 
 ## En bas : les listes
 - **À faire** : les tâches à venir, sur la **semaine** ou le **mois** (bouton à droite du titre). **Trier par** importance (par défaut), date, durée ou étiquette ; **Catégorie** filtre sur une étiquette. Chaque ligne montre les étiquettes, puis les icônes (importante, équipe), puis le titre.

@@ -1,12 +1,17 @@
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ISO_DAYS } from "@vaeom/shared";
+import { weekColumns } from "../lib/dates";
 import { usePrefs } from "../lib/prefs";
 
 const ORDINAL = ["1re", "2e", "3e", "4e", "5e", "6e", "7e"];
 const h = (t: string) => `${Number(t.slice(0, 2))} h${t.slice(3) === "00" ? "" : t.slice(3)}`;
 
+/** Nom du jour ISO en minuscules (1 = lundi). */
+const dayLabel = (n: number) => ISO_DAYS[(((n - 1) % 7) + 7) % 7]!.label.toLowerCase();
+
 /**
- * Réglages d'affichage de l'agenda regroupés dans un seul menu : week-ends, heures habituelles, semaine civile
+ * Réglages d'affichage de l'agenda regroupés dans un seul menu : jours ouvrables, heures habituelles, semaine civile
  * ou glissante (avec la colonne du jour J). Tout est enregistré dans le compte (validé par le serveur).
  */
 export function DisplayMenu({ timed }: { timed: boolean }) {
@@ -24,11 +29,13 @@ export function DisplayMenu({ timed }: { timed: boolean }) {
       document.removeEventListener("keydown", esc);
     };
   }, [open]);
-  const cols = prefs.weekends ? 7 : 5;
+  const cols = weekColumns(prefs);
+  // Semaine civile : du premier jour choisi au dernier jour affiché (jours non travaillés sautés si demandé).
+  const shownIso = Array.from({ length: 7 }, (_, i) => ((prefs.firstDayOfWeek - 1 + i) % 7) + 1).filter((n) => !prefs.workdaysOnly || !prefs.nonWorkingDays.includes(n));
   const at = Math.min(prefs.todayIndex, cols - 1);
   const summary = [
     prefs.weekStart === "lundi" ? "Semaine" : `Aujourd'hui en ${ORDINAL[at]} col.`,
-    prefs.weekends ? "7 j" : "5 j",
+    `${cols} j`,
     prefs.workHoursOnly ? `${h(prefs.dayStart)}–${h(prefs.dayEnd)}` : "24 h",
   ].join(" · ");
   return (
@@ -41,7 +48,7 @@ export function DisplayMenu({ timed }: { timed: boolean }) {
         <div role="dialog" aria-label="Réglages d'affichage" className="pop absolute right-0 z-40 mt-2 w-[min(320px,calc(100vw-2rem))] space-y-4 rounded-xl border hairline bg-surface p-4 shadow-xl sm:left-0 sm:right-auto">
           <fieldset className="space-y-1.5">
             <legend className="mb-1 text-sm font-medium text-ink-2">Vue semaine</legend>
-            <Radio checked={prefs.weekStart === "lundi"} onChange={() => save({ weekStart: "lundi" })} label={`Semaine par semaine (lundi → ${prefs.weekends ? "dimanche" : "vendredi"})`} />
+            <Radio checked={prefs.weekStart === "lundi"} onChange={() => save({ weekStart: "lundi" })} label={`Semaine par semaine (${dayLabel(shownIso[0] ?? 1)} → ${dayLabel(shownIso.at(-1) ?? 7)})`} />
             <Radio checked={prefs.weekStart === "jour"} onChange={() => save({ weekStart: "jour" })} label="Aujourd'hui à une place fixe" />
             {prefs.weekStart === "jour" && (
               <label className="ml-6 flex items-center gap-2 text-sm text-ink-2">
@@ -53,11 +60,11 @@ export function DisplayMenu({ timed }: { timed: boolean }) {
             )}
           </fieldset>
           <div className="space-y-2 border-t hairline pt-3">
-            <Check checked={prefs.weekends} onChange={(v) => save({ weekends: v })} label="Voir les week-ends" />
+            <Check checked={prefs.workdaysOnly} onChange={(v) => save({ workdaysOnly: v })} label="Jours ouvrables seulement" hint={prefs.nonWorkingDays.length ? undefined : "aucun jour non travaillé"} />
             <Check checked={prefs.workHoursOnly} disabled={!timed} onChange={(v) => save({ workHoursOnly: v })}
               label={`Heures habituelles (${h(prefs.dayStart)}–${h(prefs.dayEnd)})`} hint={timed ? undefined : "Vues Semaine et Jour"} />
           </div>
-          <p className="text-xs text-ink-3">Horaires de la journée : Compte → Affichage.</p>
+          <p className="text-xs text-ink-3">Horaires, jours non travaillés et premier jour de la semaine : Compte → Affichage.</p>
         </div>
       )}
     </div>

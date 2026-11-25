@@ -22,7 +22,7 @@ export function Account() {
         <PasswordCard />
         <section className="card space-y-3 lg:col-span-2" aria-labelledby="h-affichage">
           <h2 id="h-affichage">Affichage</h2>
-          <PreferencesForm />
+          <PreferencesForm full />
         </section>
         <ExportCard />
         <ThemeCard />

@@ -15,14 +15,14 @@ L'**Agenda** (menu Tâches → Agenda) réunit vos tâches et celles des équipe
 - **Dans la vue Mois**, cliquer sur le numéro d'un jour ouvre ce jour.
 - Les raccourcis sont des touches simples, sans conflit avec le navigateur, et ne s'activent pas pendant une saisie.
 
-## Voir les week-ends
-La case **Voir les week-ends** affiche ou masque samedi et dimanche, en vue Mois comme en vue Semaine. Le choix est mémorisé sur ce navigateur.
+## Jours ouvrables seulement
+Les jours non travaillés (samedi et dimanche par défaut, ou par exemple vendredi et samedi) se cochent dans **Compte → Affichage**, avec le **premier jour de la semaine** (lundi par défaut). La case **Jours ouvrables seulement** (menu **Affichage**) les masque en vue Mois, 3 et 5 mois et Semaine ; sinon ils restent affichés, légèrement grisés. Ces réglages sont enregistrés dans le compte (validés par le serveur).
 
 ## Repères
 - **Aujourd'hui** : numéro sur pastille orange. En vue Semaine et Jour, une **ligne orange** marque l'heure actuelle.
 - **Passé** : estompé. **Futur** : normal.
 - **Tâche importante** : fond rouge hachuré qui défile très lentement, et petite flamme. L'animation s'arrête si le système demande de réduire les animations.
-- **Jour férié** : étiquette tramée (« Toussaint ») et colonne légèrement teintée, comme les week-ends.
+- **Jour férié** : étiquette tramée (« Toussaint ») et colonne légèrement teintée, comme les jours non travaillés.
 - **Tâche faite** : barrée, en gris.
 
 ## Ajouter une tâche
@@ -103,3 +103,10 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
 - **Réenregistrement** : un rappel identique (mêmes paramètres, même instant) garde son `dismissed_at`.
 - **Tâches passées** : `GET /api/tasks/review` (mes tâches à créneau terminé depuis moins de 7 jours, ni faites ni annulées, sans « Plus tard ») ; `POST /api/tasks/:id/review/later` (table `task_reviews`, effacée si la tâche est replanifiée).
 - **Vérifier** : `npm run verify` (tests « rappels v2 et tâches passées » dans `planning.test.ts`).
+
+## Version 0.16.0 : préférences d'affichage v2, archivage des tâches
+- **Préférences** : `nonWorkingDays` (jours ISO 1 à 7, au plus 6, sans doublon, rangés par le serveur ; défaut [6, 7]), `firstDayOfWeek` (1 à 7, défaut 1), `workdaysOnly` (défaut false, remplace `weekends`), `archiveAfter` (`immediat | 1h | 1j | 1sem | 1mois`, défaut `1sem` ; 1 mois = 30 jours). L'ancienne clé `weekends` est relue par `prefsOf` (`weekends: false` → `workdaysOnly: true`) puis disparaît à la prochaine écriture ; elle est refusée en `PATCH` (400). Calcul des colonnes : `weekDays()`, `startOfWeek(d, first)`, `monthGrid(d, first)` dans `apps/web/src/lib/dates.ts`. Le bilan `GET /api/tasks/semaine` part du `firstDayOfWeek` de la personne (calcul serveur).
+- **Archivage** (migration 17) : `tasks.archive_from` (début du délai : passage à « fait » ou « annulée », ou restauration ; NULL = tâche ouverte) et `tasks.archived_at`, posés par le serveur seul. Délai = préférence du **propriétaire** (auteur) de la tâche, aussi pour une tâche d'équipe. Balayage toutes les 60 s (`apps/server/src/archive.ts`, une requête globale par lots de 500, 20 lots au plus par passage) sur l'index partiel `tasks_to_archive` ; `immediat` archive à la transition. Rouvrir une tâche efface `archive_from` et `archived_at`.
+- **Lecture** : `GET /api/tasks` et `GET /api/tasks/a-decider` excluent les archivées (`archived_at IS NULL`) ; le bilan de la semaine les compte (c'est un bilan). `Task.archivedAt` est exposé ; l'export RGPD contient `archivedAt`.
+- **API** : `GET /api/tasks/archives?team=&avant=&limit=` (calendrier personnel sans `team`, sinon celui de l'équipe ; mêmes règles de visibilité que les tâches ; pagination par clé `archivedAt~id`, 1 à 100 par page, paramètres stricts) → `{ items, next }` ; index `tasks_archived_owner` et `tasks_archived_team`. `POST /api/tasks/:id/restaurer` : droit « Modifier », 404 si la tâche n'est pas visible, 409 si elle n'est pas archivée ; l'état ne change pas, le délai repart de la restauration (au moins 1 heure si le propriétaire archive « immédiatement »).
+- **Vérifier** : `npm run verify` (tests `archive.test.ts`, `preferences-absences.test.ts`, `apps/web/test/dates.test.ts`).

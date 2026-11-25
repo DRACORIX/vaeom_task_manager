@@ -34,6 +34,13 @@ La corbeille demande une confirmation. Pour garder une trace, préférez la colo
 ## Confirmations
 Une notification (« Tâche déplacée… », « Tâche marquée faite ») ne s'affiche **qu'après la réponse du serveur**, et seulement si la tâche renvoyée porte bien le changement. Sinon, un message d'erreur l'indique : rien n'est annoncé comme fait sans l'être.
 
+## Archives
+Une tâche **faite** ou **annulée** quitte les listes, l'agenda et le tableau de bord après un délai : **1 semaine** par défaut, réglable dans **Compte → Affichage** (immédiatement, 1 heure, 1 jour, 1 semaine, 1 mois). Le délai compte à partir du moment où elle est terminée ; pour une tâche d'équipe, c'est le réglage de **son auteur** qui s'applique. Le serveur fait ce rangement (environ une fois par minute).
+
+Le bouton **Archives**, en haut de Mes tâches (ou des tâches de l'équipe), les affiche, la plus récente d'abord. **Restaurer** remet la tâche dans les listes **sans changer son état** (elle reste faite ou annulée) ; elle repartira aux archives après un nouveau délai (au moins une heure). Il faut le droit « Modifier » sur le calendrier. Pour la reprendre, déplacez-la ensuite dans **À faire** : une tâche rouverte n'est plus archivée.
+
+Les archives ne suppriment rien : la tâche reste dans l'export de vos données et compte dans le bilan de la semaine.
+
 ## Importance
 Une tâche **importante** apparaît en rouge hachuré. Pour la marquer, ouvrez-la et cochez **Importante**.
 

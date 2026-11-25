@@ -400,6 +400,25 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
           WHERE id = NEW.id;
         END;`,
   },
+  {
+    // Archivage des tâches terminées. archive_from = début du délai d'archivage, posé par le serveur seulement :
+    // passage à « fait » ou « annulée », ou restauration depuis les archives (le délai repart) ; NULL = tâche ouverte.
+    // archived_at = instant d'archivage (balayage périodique, ou immédiat selon la préférence du propriétaire).
+    id: 17,
+    name: "archivage-taches",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN archive_from TEXT;
+      ALTER TABLE tasks ADD COLUMN archived_at TEXT;
+      UPDATE tasks SET archive_from = CASE
+          WHEN cancelled_at IS NOT NULL AND (status <> 'fait' OR done_at IS NULL OR cancelled_at > done_at) THEN cancelled_at
+          ELSE coalesce(done_at, updated_at) END
+        WHERE status = 'fait' OR cancelled_at IS NOT NULL;
+      -- Balayage : seules les tâches terminées pas encore archivées (ensemble borné par le délai maximal).
+      CREATE INDEX tasks_to_archive ON tasks(archive_from) WHERE archived_at IS NULL AND archive_from IS NOT NULL;
+      -- Vue « Archives » paginée : calendrier personnel (auteur) ou d'équipe, la plus récente d'abord.
+      CREATE INDEX tasks_archived_owner ON tasks(owner_id, archived_at, id) WHERE archived_at IS NOT NULL AND team_id IS NULL;
+      CREATE INDEX tasks_archived_team ON tasks(team_id, archived_at, id) WHERE archived_at IS NOT NULL AND team_id IS NOT NULL;`,
+  },
 ];
 
 export class DowngradeError extends Error {}

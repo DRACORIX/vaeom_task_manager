@@ -23,9 +23,9 @@ describe("préférences", () => {
     const { app, db } = await makeApp();
     const a = await setupAdmin(app);
     const b = await createUser(app, db, "bob");
-    expect((await call(app, a, "GET", "/api/auth/preferences")).json()).toMatchObject({ weekends: true, dayStart: "08:00", dayEnd: "18:00", onboarded: false });
-    const p = (await call(app, a, "PATCH", "/api/auth/preferences", { weekends: false, dayStart: "07:00", savedColors: ["#aa0000", "#AA0000"] })).json();
-    expect(p).toMatchObject({ weekends: false, dayStart: "07:00", savedColors: ["#AA0000"] });
+    expect((await call(app, a, "GET", "/api/auth/preferences")).json()).toMatchObject({ workdaysOnly: false, nonWorkingDays: [6, 7], firstDayOfWeek: 1, archiveAfter: "1sem", dayStart: "08:00", dayEnd: "18:00", onboarded: false });
+    const p = (await call(app, a, "PATCH", "/api/auth/preferences", { workdaysOnly: true, dayStart: "07:00", savedColors: ["#aa0000", "#AA0000"] })).json();
+    expect(p).toMatchObject({ workdaysOnly: true, dayStart: "07:00", savedColors: ["#AA0000"] });
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { dayEnd: "06:00" })).statusCode).toBe(400);
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { theme: "noir" })).statusCode).toBe(400);
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { weekStart: "mardi" })).statusCode).toBe(400);
@@ -36,7 +36,43 @@ describe("préférences", () => {
     db.prepare("UPDATE user_prefs SET data=json_set(data,'$.weekStart','veille') WHERE user_id=(SELECT id FROM users WHERE username='admin')").run();
     expect((await call(app, a, "GET", "/api/auth/preferences")).json()).toMatchObject({ weekStart: "jour", todayIndex: 1, dayStart: "07:00" });
     expect((await call(app, a, "PATCH", "/api/auth/preferences", { savedColors: Array(25).fill("#000000") })).statusCode).toBe(400);
-    expect((await call(app, b, "GET", "/api/auth/preferences")).json().weekends).toBe(true);
+    expect((await call(app, b, "GET", "/api/auth/preferences")).json().workdaysOnly).toBe(false);
+  });
+});
+
+describe("préférences d'affichage v2", () => {
+  it("jours non travaillés, premier jour, jours ouvrables, délai d'archivage : validés et normalisés par le serveur", async () => {
+    const { app } = await makeApp();
+    const a = await setupAdmin(app);
+    const patch = (b: Record<string, unknown>) => call(app, a, "PATCH", "/api/auth/preferences", b);
+    // Vendredi-samedi, semaine commençant le samedi : rangés dans l'ordre par le serveur.
+    expect((await patch({ nonWorkingDays: [6, 5], firstDayOfWeek: 6, archiveAfter: "immediat" })).json())
+      .toMatchObject({ nonWorkingDays: [5, 6], firstDayOfWeek: 6, archiveAfter: "immediat" });
+    expect((await patch({ nonWorkingDays: [] })).json().nonWorkingDays).toEqual([]);
+    for (const bad of [
+      { nonWorkingDays: [0] }, { nonWorkingDays: [8] }, { nonWorkingDays: [6, 6] }, { nonWorkingDays: [1, 2, 3, 4, 5, 6, 7] },
+      { nonWorkingDays: [1.5] }, { nonWorkingDays: "6,7" }, { firstDayOfWeek: 0 }, { firstDayOfWeek: 8 }, { firstDayOfWeek: "1" },
+      { workdaysOnly: "oui" }, { archiveAfter: "2j" }, { archiveAfter: null },
+      { weekends: false }, // ancienne clé : plus acceptée en écriture
+    ]) expect((await patch(bad)).statusCode, JSON.stringify(bad)).toBe(400);
+  });
+
+  it("ancienne clé « weekends » reconvertie à la lecture (week-ends masqués = jours ouvrables seulement)", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const b = await createUser(app, db, "bob");
+    const ins = db.prepare("INSERT INTO user_prefs(user_id,data,updated_at) VALUES((SELECT id FROM users WHERE username=?),?,?)");
+    ins.run("admin", JSON.stringify({ theme: "ocean", weekends: false, weekStart: "lundi", todayIndex: 0 }), new Date().toISOString());
+    ins.run("bob", JSON.stringify({ weekends: true }), new Date().toISOString());
+    const pa = (await call(app, a, "GET", "/api/auth/preferences")).json();
+    expect(pa).toMatchObject({ theme: "ocean", workdaysOnly: true, nonWorkingDays: [6, 7], firstDayOfWeek: 1, archiveAfter: "1sem" });
+    expect(pa).not.toHaveProperty("weekends");
+    expect((await call(app, b, "GET", "/api/auth/preferences")).json().workdaysOnly).toBe(false);
+    // Une modification réécrit le format courant, sans l'ancienne clé.
+    await call(app, a, "PATCH", "/api/auth/preferences", { dayStart: "07:30" });
+    const raw = JSON.parse((db.prepare("SELECT data FROM user_prefs WHERE user_id=(SELECT id FROM users WHERE username='admin')").get() as { data: string }).data);
+    expect(raw).toMatchObject({ workdaysOnly: true, theme: "ocean" });
+    expect(raw).not.toHaveProperty("weekends");
   });
 });
 

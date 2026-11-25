@@ -1,5 +1,5 @@
 import type {
-  NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  ArchivePage, NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -54,6 +54,9 @@ export const api = {
   toDecide: () => req<Task[]>("GET", "/api/tasks/a-decider"),
   weekSummary: () => req<WeekSummary>("GET", "/api/tasks/semaine"),
   deleteTask: (id: number) => req<void>("DELETE", `/api/tasks/${id}`),
+  // Archives (tâches terminées archivées par le serveur) : calendrier personnel ou d'une équipe, page suivante par curseur.
+  archives: (o: { team?: number; avant?: string } = {}) => req<ArchivePage>("GET", `/api/tasks/archives?${qs(o)}`),
+  restoreTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/restaurer`),
   version: () => req<{ version: string }>("GET", "/api/version"),
   updateStatus: () => req<UpdateStatus>("GET", "/api/admin/update"),
   updateCheck: () => req<UpdateStatus>("POST", "/api/admin/update/check"),
