@@ -57,3 +57,25 @@ describe("questionnaire après inscription (bug « Enregistrer et commencer » r
     expect(onSaved).not.toHaveBeenCalled();
   });
 });
+
+describe("Compte → Affichage (version complète, préférences v2) : même correctif", () => {
+  it("jours non travaillés, premier jour et délai d'archivage envoyés ; un seul clic suffit, « Enregistré » reste affiché", async () => {
+    const fetch = fakeServer();
+    const onSaved = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <PreferencesForm full onSaved={onSaved} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Vendredi" }));
+    fireEvent.change(screen.getByDisplayValue("lundi"), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Enregistrer$/ }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const patches = fetch.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === "PATCH");
+    expect(patches).toHaveLength(1);
+    const body = JSON.parse((patches[0]![1] as RequestInit).body as string);
+    expect(body).toMatchObject({ nonWorkingDays: [5, 6, 7], firstDayOfWeek: 6, archiveAfter: "1sem", workdaysOnly: false, onboarded: true });
+    expect(body).not.toHaveProperty("weekends");
+    expect(await screen.findByRole("status")).toBeTruthy();
+  });
+});

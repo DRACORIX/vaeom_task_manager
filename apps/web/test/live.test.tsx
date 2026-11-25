@@ -39,6 +39,7 @@ describe("temps réel côté navigateur", () => {
     expect(keysFor('{"type":"notifications"}')).toEqual([["notifications"]]);
     expect(keysFor('{"type":"invitations"}')).toEqual(LIVE_KEYS.invitations);
     expect(keysFor('{"type":"tasks"}')).toContainEqual(["tasks"]);
+    expect(keysFor('{"type":"tasks"}')).toContainEqual(["archives"]); // archivage, restauration (v0.16.0)
     for (const junk of ["", "x", "{}", '{"type":"__proto__"}', '{"type":"constructor"}', "null", '"tasks"']) expect(keysFor(junk)).toEqual([]);
   });
 

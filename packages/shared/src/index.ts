@@ -634,7 +634,7 @@ export type JournalRequest = {
   userId: number | null; user: string | null; ip: string | null; size: number | null;
 };
 /** Événement de sécurité recopié dans journal.db (connexions, échecs, verrouillages, pertes du journal…). */
-export type JournalEvent = { id: number; at: string; action: string; userId: number | null; actor: string | null; ip: string | null; detail: string };
+export type JournalEvent = { id: number; at: string; action: string; userId: number | null; actor: string | null; actorName: string | null; ip: string | null; detail: string };
 /** Page de résultats : `next` = curseur à renvoyer dans `avant` pour la page suivante (plus ancienne), null à la fin. */
 export type JournalPage<T> = { items: T[]; next: number | null };
 

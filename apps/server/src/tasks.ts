@@ -15,6 +15,7 @@ import { LABEL_COLS, toLabel } from "./labels.js";
 import { peopleByIds } from "./avatars.js";
 import { archiveTransition, restoreArchived } from "./archive.js";
 import { prefsOf } from "./prefs.js";
+import { publish } from "./events.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
@@ -52,6 +53,9 @@ const MY_TURN = `t.id IN (
   SELECT task_id FROM task_assignees WHERE user_id = ?1 AND state <> 'acceptee' AND (prop_by IS NULL OR prop_by <> ?1)
   UNION SELECT x.task_id FROM task_assignees x WHERE x.assigned_by = ?1 AND ${PROPOSED_TO_ME}
   UNION SELECT x.task_id FROM tasks t2 JOIN task_assignees x ON x.task_id = t2.id WHERE t2.owner_id = ?1 AND x.assigned_by IS NULL AND ${PROPOSED_TO_ME})`;
+
+/** Requêtes exposées aux tests de plan d'exécution (index utilisés, pas de balayage complet). */
+export const TASK_SQL = { SELECT, MINE, MY_TURN } as const;
 
 const nameOf = (u: string | null, f: string | null, l: string | null) => (u ? displayName({ username: u, first_name: f ?? "", last_name: l ?? "" }) : "un compte supprimé");
 
@@ -198,8 +202,13 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       const list = JSON.stringify(removed);
       db.prepare("DELETE FROM task_assignees WHERE task_id=? AND user_id IN (SELECT value FROM json_each(?))").run(taskId, list);
       db.prepare("DELETE FROM notifications WHERE task_id=? AND read_at IS NULL AND user_id IN (SELECT value FROM json_each(?))").run(taskId, list);
+      // Temps réel : la tâche quitte leur charge (« à décider », tableau de bord) et leur cloche perd la notification.
+      publish(db, removed, { type: "tasks" });
+      publish(db, removed, { type: "notifications" });
     }
     if (!added.length) return added;
+    // Les nouvelles personnes (y compris soi-même, que notify() ne prévient pas) relisent leurs tâches.
+    publish(db, added, { type: "tasks" });
     const ts = now();
     const ins = db.prepare("INSERT INTO task_assignees(task_id,user_id,assigned_by,state,state_at,assigned_at) VALUES(?,?,?,?,?,?)");
     for (const u of added) ins.run(taskId, u, by, u === by ? "acceptee" : "proposee", ts, ts);
@@ -504,8 +513,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   });
 
   // Bilan de la semaine en cours (7 jours depuis mon premier jour de la semaine, fuseau de l'instance), sur MES tâches,
-  // archivées comprises (c'est un bilan, pas une liste). Repart de zéro chaque premier jour de la semaine :
-  // « faites » = passées à « fait » cette semaine ; « à faire » = prévues cette semaine ou en retard, ni faites ni annulées.
+  // Repart de zéro chaque premier jour de la semaine : « à faire » = prévues cette semaine ou en retard, ni faites ni annulées,
+  // hors archives comme toute liste ; « faites » = passées à « fait » cette semaine, archivées comprises (sinon une
+  // personne qui archive « immédiatement » ne verrait jamais rien de fait : c'est un bilan, pas une liste).
   app.get("/api/tasks/semaine", async (req): Promise<WeekSummary> => {
     const uid = req.user!.id;
     const tz = timezone(db);
@@ -517,7 +527,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const to = new Date(toInstant(start.add({ days: 7 }).toString(), "00:00", tz)).toISOString();
     const base = `FROM tasks t WHERE ${MINE} AND t.cancelled_at IS NULL`;
     const one = (sql: string, ...p: string[]) => (db.prepare(`SELECT count(*) n ${base} AND ${sql}`).get(uid, ...p) as { n: number }).n;
-    const open = "t.status <> 'fait' AND t.due_date IS NOT NULL AND t.due_date <= ?";
+    const open = "t.archived_at IS NULL AND t.status <> 'fait' AND t.due_date IS NOT NULL AND t.due_date <= ?";
     const todo = one(open, we);
     const late = one(`${open} AND t.due_date < ?`, we, ws);
     const important = one(`${open} AND t.important = 1`, we);

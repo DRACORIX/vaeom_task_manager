@@ -7,7 +7,7 @@ import { LIVE_TYPES, type LiveType } from "@vaeom/shared";
 export const LIVE_KEYS: Record<LiveType, string[][]> = {
   notifications: [["notifications"]],
   invitations: [["my-invitations"], ["my-teams"]],
-  tasks: [["tasks"], ["a-decider"], ["semaine"]],
+  tasks: [["tasks"], ["a-decider"], ["semaine"], ["archives"]], // archives : archivage par balayage, restauration
 };
 
 /** Signal reçu → clés à invalider ; tout message inattendu est ignoré. */

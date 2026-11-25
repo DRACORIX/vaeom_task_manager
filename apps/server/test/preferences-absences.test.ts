@@ -53,8 +53,25 @@ describe("préférences d'affichage v2", () => {
       { nonWorkingDays: [0] }, { nonWorkingDays: [8] }, { nonWorkingDays: [6, 6] }, { nonWorkingDays: [1, 2, 3, 4, 5, 6, 7] },
       { nonWorkingDays: [1.5] }, { nonWorkingDays: "6,7" }, { firstDayOfWeek: 0 }, { firstDayOfWeek: 8 }, { firstDayOfWeek: "1" },
       { workdaysOnly: "oui" }, { archiveAfter: "2j" }, { archiveAfter: null },
-      { weekends: false }, // ancienne clé : plus acceptée en écriture
+      { weekends: "non" }, { weekends: null }, { weekends: false, inconnu: 1 }, // ancienne clé : booléen seulement, le reste reste strict
     ]) expect((await patch(bad)).statusCode, JSON.stringify(bad)).toBe(400);
+  });
+
+  it("ancienne clé « weekends » en écriture (onglet d'avant la mise à jour) : convertie puis ignorée, jamais enregistrée", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const patch = (b: Record<string, unknown>) => call(app, a, "PATCH", "/api/auth/preferences", b);
+    const raw = () => JSON.parse((db.prepare("SELECT data FROM user_prefs WHERE user_id=(SELECT id FROM users WHERE username='admin')").get() as { data: string }).data);
+    const off = await patch({ weekends: false, onboarded: true });
+    expect(off.statusCode).toBe(200);
+    expect(off.json()).toMatchObject({ workdaysOnly: true, onboarded: true });
+    expect(off.json()).not.toHaveProperty("weekends");
+    expect(raw()).not.toHaveProperty("weekends");
+    expect((await patch({ weekends: true })).json().workdaysOnly).toBe(false);
+    // Les deux clés envoyées : la nouvelle l'emporte.
+    expect((await patch({ weekends: true, workdaysOnly: true })).json().workdaysOnly).toBe(true);
+    expect(raw()).toMatchObject({ workdaysOnly: true });
+    expect(raw()).not.toHaveProperty("weekends");
   });
 
   it("ancienne clé « weekends » reconvertie à la lecture (week-ends masqués = jours ouvrables seulement)", async () => {

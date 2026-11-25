@@ -41,11 +41,11 @@ describe("inscription libre", () => {
     const s = { cookie: cookieOf(r), csrf: r.json().csrfToken as string };
     // Requêtes envoyées par le navigateur juste après la réponse : aucune attente nécessaire côté serveur.
     expect((await app.inject({ url: "/api/auth/preferences", headers: { cookie: s.cookie } })).json().onboarded).toBe(false);
-    const p1 = await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth(s, { "sec-fetch-site": "same-origin" }), payload: { weekends: false, onboarded: true } });
+    const p1 = await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth(s, { "sec-fetch-site": "same-origin" }), payload: { workdaysOnly: true, onboarded: true } });
     expect(p1.statusCode).toBe(200);
-    expect(p1.json()).toMatchObject({ weekends: false, onboarded: true });
+    expect(p1.json()).toMatchObject({ workdaysOnly: true, onboarded: true });
     // Double clic : le second envoi est idempotent.
-    expect((await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth(s), payload: { weekends: false, onboarded: true } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth(s), payload: { workdaysOnly: true, onboarded: true } })).statusCode).toBe(200);
     // Sans le jeton rendu par l'inscription : refus (le client doit bien l'utiliser).
     expect((await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth({ ...s, csrf: "x" }), payload: { onboarded: true } })).statusCode).toBe(403);
   });

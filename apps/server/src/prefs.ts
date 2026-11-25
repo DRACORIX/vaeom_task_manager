@@ -23,12 +23,24 @@ export function prefsOf(db: Db, userId: number): Preferences {
   }
 }
 
+/**
+ * Ancienne clé « weekends » (« afficher les week-ends », avant v0.16.0) envoyée par un onglet resté ouvert pendant la mise
+ * à jour : acceptée si c'est un booléen, convertie (false -> workdaysOnly true, true -> false) sauf si workdaysOnly est aussi
+ * donné, puis retirée ; jamais enregistrée. Tout autre champ inconnu reste refusé (schéma strict).
+ */
+function legacyPatch(body: unknown): unknown {
+  if (!body || typeof body !== "object" || Array.isArray(body) || !Object.hasOwn(body, "weekends")) return body;
+  const { weekends, ...rest } = body as Record<string, unknown>;
+  if (typeof weekends !== "boolean") throw new HttpError(400, "weekends : valeur booléenne attendue");
+  return rest.workdaysOnly === undefined ? { ...rest, workdaysOnly: !weekends } : rest;
+}
+
 export async function prefsRoutes(app: FastifyInstance, db: Db) {
   app.get("/api/auth/preferences", async (req) => prefsOf(db, req.user!.id));
 
   // Modification partielle : fusion avec l'existant puis validation complète (cohérence début/fin de journée).
   app.patch("/api/auth/preferences", async (req) => {
-    const patch = parse(PreferencesPatch, req.body);
+    const patch = parse(PreferencesPatch, legacyPatch(req.body));
     const merged = Preferences.safeParse({ ...prefsOf(db, req.user!.id), ...patch });
     if (!merged.success) throw new HttpError(400, merged.error.issues[0]?.message ?? "Préférences invalides");
     const data = { ...merged.data, savedColors: [...new Set(merged.data.savedColors)] };

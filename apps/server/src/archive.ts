@@ -1,5 +1,6 @@
 import { ARCHIVE_DELAYS, type ArchiveDelay } from "@vaeom/shared";
 import type { Db } from "./db.js";
+import { hubOf, publish } from "./events.js";
 import { prefsOf } from "./prefs.js";
 
 /**
@@ -18,6 +19,27 @@ export const RESTORE_GRACE_MS = 3_600_000;
 
 const delayMs = (id: ArchiveDelay) => ARCHIVE_DELAYS.find((d) => d.id === id)!.ms;
 
+/**
+ * Personnes qui voient ces tâches : propriétaire, membres de l'équipe avec « voir », personnes attribuées et partages
+ * acceptés avec « voir » d'un calendrier personnel. Une seule requête pour tout le lot (pas de N+1), chaque branche indexée.
+ */
+export function concernedBy(db: Db, taskIds: number[]): number[] {
+  if (!taskIds.length) return [];
+  const rows = db.prepare(`WITH ids(id) AS (SELECT value FROM json_each(?1))
+    SELECT t.owner_id u FROM tasks t WHERE t.id IN ids
+    UNION SELECT m.user_id FROM tasks t JOIN team_members m ON m.team_id = t.team_id WHERE t.id IN ids AND (m.perms & 1) = 1
+    UNION SELECT x.user_id FROM task_assignees x WHERE x.task_id IN ids
+    UNION SELECT s.grantee_id FROM tasks t JOIN calendar_shares s ON s.owner_id = t.owner_id
+      WHERE t.id IN ids AND +t.team_id IS NULL AND s.accepted_at IS NOT NULL AND (s.perms & 1) = 1`).all(JSON.stringify(taskIds)) as { u: number }[];
+  return rows.map((r) => r.u);
+}
+
+/** Temps réel : les listes de ces tâches changent (archivées, restaurées) ; un seul signal par personne. Rien si personne n'écoute. */
+export function signalTasks(db: Db, taskIds: number[]) {
+  if (!taskIds.length || !hubOf(db)?.size) return;
+  publish(db, concernedBy(db, taskIds), { type: "tasks" });
+}
+
 /** Archive les tâches dont le délai est écoulé. Renvoie le nombre de tâches archivées. Idempotent. */
 export function sweepArchives(db: Db, at = new Date()): number {
   const t = at.getTime();
@@ -30,14 +52,16 @@ export function sweepArchives(db: Db, at = new Date()): number {
       AND (t.status = 'fait' OR t.cancelled_at IS NOT NULL)
       AND t.archive_from <= CASE CASE WHEN json_valid(p.data) THEN json_extract(p.data, '$.archiveAfter') END
         WHEN 'immediat' THEN ?1 WHEN '1h' THEN ?2 WHEN '1j' THEN ?3 WHEN '1mois' THEN ?5 ELSE ?4 END
-    LIMIT ${BATCH})`);
-  let total = 0;
+    LIMIT ${BATCH}) RETURNING id`);
+  const archived: number[] = [];
   for (let i = 0; i < MAX_BATCHES; i++) {
-    const n = Number(stmt.run(at.toISOString(), before("1h"), before("1j"), before("1sem"), before("1mois")).changes);
-    total += n;
-    if (n < BATCH) break;
+    const rows = stmt.all(at.toISOString(), before("1h"), before("1j"), before("1sem"), before("1mois")) as { id: number }[];
+    for (const r of rows) archived.push(r.id);
+    if (rows.length < BATCH) break;
   }
-  return total;
+  // Un seul signal par passage et par personne concernée, calculé pour tout le passage en une requête.
+  signalTasks(db, archived);
+  return archived.length;
 }
 
 /**
@@ -48,8 +72,12 @@ export function archiveTransition(db: Db, taskId: number, ownerId: number, wasCl
   if (!wasClosed && isClosed) {
     const now = prefsOf(db, ownerId).archiveAfter === "immediat";
     db.prepare("UPDATE tasks SET archive_from=?, archived_at=? WHERE id=?").run(ts, now ? ts : null, taskId);
+    if (now) signalTasks(db, [taskId]);
   } else if (wasClosed && !isClosed) {
-    db.prepare("UPDATE tasks SET archive_from=NULL, archived_at=NULL WHERE id=?").run(taskId);
+    // Rouverte depuis les archives : elle réapparaît dans les listes de chacun.
+    const wasArchived = Number(db.prepare("UPDATE tasks SET archived_at=NULL WHERE id=? AND archived_at IS NOT NULL").run(taskId).changes) === 1;
+    db.prepare("UPDATE tasks SET archive_from=NULL WHERE id=?").run(taskId);
+    if (wasArchived) signalTasks(db, [taskId]);
   }
 }
 
@@ -59,7 +87,9 @@ export function archiveTransition(db: Db, taskId: number, ownerId: number, wasCl
  */
 export function restoreArchived(db: Db, taskId: number, ownerId: number, at = new Date()): boolean {
   const from = new Date(at.getTime() + Math.max(0, RESTORE_GRACE_MS - delayMs(prefsOf(db, ownerId).archiveAfter))).toISOString();
-  return Number(db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=?, updated_at=? WHERE id=? AND archived_at IS NOT NULL").run(from, at.toISOString(), taskId).changes) === 1;
+  const ok = Number(db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=?, updated_at=? WHERE id=? AND archived_at IS NOT NULL").run(from, at.toISOString(), taskId).changes) === 1;
+  if (ok) signalTasks(db, [taskId]);
+  return ok;
 }
 
 /** Balayage périodique (service web uniquement). Une erreur est journalisée, jamais fatale. */

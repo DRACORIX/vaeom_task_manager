@@ -311,6 +311,16 @@ function names(db: Db, ids: (number | null)[]) {
   return m;
 }
 
+/** Noms lisibles par identifiant de connexion (colonne NOCASE indexée : insensible à la casse), en une requête. */
+function namesByLogin(db: Db, logins: string[]) {
+  const uniq = [...new Set(logins.map((l) => l.toLowerCase()))];
+  const m = new Map<string, string>();
+  if (!uniq.length) return m;
+  const rows = db.prepare("SELECT username, first_name, last_name FROM users WHERE username IN (SELECT value FROM json_each(?))").all(JSON.stringify(uniq)) as { username: string; first_name: string; last_name: string }[];
+  for (const r of rows) m.set(r.username.toLowerCase(), displayName(r));
+  return m;
+}
+
 export async function journalRoutes(app: FastifyInstance, db: Db, journal: Journal) {
   /** Filtre « utilisateur » : identifiant de connexion résolu par le serveur ; « anonyme » = sans session. */
   const resolveUser = (u: string | undefined): { id: number | null; username: string | null } => {
@@ -340,7 +350,18 @@ export async function journalRoutes(app: FastifyInstance, db: Db, journal: Journ
     journal.flush();
     const u = resolveUser(f.utilisateur);
     const { rows, next } = queryEvents(journal.read(), f, u.id, u.username);
-    return { next, items: rows.map((r) => ({ id: r.id, at: r.at, action: r.action, userId: r.user_id, actor: r.actor, ip: r.ip, detail: r.detail })) };
+    // Nom lisible (displayName : « Administrateur » pour l'admin local) : par le compte, sinon par l'identifiant (connexion
+    // échouée d'un compte existant), comme la page Journal ; deux requêtes pour toute la page.
+    const n = names(db, rows.map((r) => r.user_id));
+    const byLogin = namesByLogin(db, rows.filter((r) => r.user_id === null && r.actor).map((r) => r.actor!));
+    return {
+      next,
+      items: rows.map((r) => ({
+        id: r.id, at: r.at, action: r.action, userId: r.user_id, actor: r.actor,
+        actorName: r.user_id !== null ? (n.get(r.user_id) ?? null) : r.actor ? (byLogin.get(r.actor.toLowerCase()) ?? null) : null,
+        ip: r.ip, detail: r.detail,
+      })),
+    };
   });
 }
 

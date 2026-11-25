@@ -2,6 +2,38 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.16.0f — 2026-11-25
+**Préférences d'affichage v2, archivage des tâches, attribution à plusieurs personnes, journal complet et temps réel**
+- **Relancer `install.sh` sur les serveurs existants** (Caddyfile : flux temps réel sans tampon ; `vaeom.service` : `LimitNOFILE`).
+
+**Corrigé**
+- « Enregistrer et commencer » (écran « Compte créé ») fonctionne dès le premier clic : le formulaire, recréé par la mise à jour optimiste, perdait la confirmation du serveur ; les erreurs serveur s'affichent désormais. Même correctif pour Compte → Affichage.
+- Une seule page de connexion, à l'adresse d'accueil `/` : toute adresse ouverte sans session y ramène ; après connexion, inscription ou expiration : tableau de bord.
+- L'administrateur créé à l'installation s'affiche « Administrateur » et non par son identifiant technique (invitations, notifications, attributions, journal) ; le journal affiche le nom de l'auteur (calculé par le serveur), l'identifiant dessous.
+- Écran « Compte créé / Personnaliser l'affichage » élargi.
+
+**Ajouté**
+- Préférences d'affichage : jours non travaillés réglables (cases à cocher, samedi-dimanche par défaut), premier jour de la semaine, « Jours ouvrables seulement » remplace « Afficher les week-ends » (ancien réglage repris), dans l'agenda et le tableau de bord. Le bilan de la semaine commence au premier jour choisi (calcul serveur).
+- Archivage des tâches faites ou annulées après un délai réglable (immédiatement, 1 h, 1 jour, 1 semaine par défaut, 1 mois) ; tâche d'équipe : réglage de son auteur ; balayage serveur chaque minute par lots bornés. Vue « Archives » (Mes tâches, tâches d'équipe) : liste paginée, « Restaurer » (état inchangé, délai relancé ; droit « Modifier »). Les archivées sortent des listes, de l'agenda, du tableau de bord et de « à décider » ; le bilan compte encore les tâches faites dans la semaine.
+- Attribution d'une tâche d'équipe à plusieurs personnes (20 au plus) : chacune accepte, met en attente, propose une autre date ou refuse pour elle-même, chacune notifiée ; choix multiple avec recherche, une ligne par personne au survol, « Vous +2 » dans l'agenda. Une date proposée et acceptée s'applique à la tâche et est reproposée aux autres attribués.
+- Journal complet des requêtes (base séparée `journal.db`) : chaque requête (route paramétrée, statut, durée, compte, IP, taille), connexions, échecs (identifiant tronqué), verrouillages, déconnexions. Administration → Journal : onglet « Requêtes » filtrable.
+- Temps réel : cloche, invitations, tâches à décider et archives rafraîchies aussitôt (signal sans donnée, relecture par l'API, reconnexion à délai croissant). Archivage, restauration et changement des personnes attribuées préviennent les personnes concernées.
+- Page de connexion : la phrase « Administrateur, premier accès… » n'apparaît que tant que l'admin local ne s'est jamais connecté (booléen serveur).
+- Aide : bouton « Copier le lien de la documentation » pour un assistant IA (sélection du lien si la copie est refusée).
+
+**Sécurité**
+- Une inscription depuis un navigateur déjà connecté supprime l'ancienne session, comme la connexion.
+- La réponse d'une personne attribuée n'est visible que d'elle, de qui a attribué, de l'auteur et des membres ayant « Modifier ».
+- Journal : jamais de mot de passe, jeton, cookie, corps ni query string ; écriture par lots hors requête, file bornée (pertes journalisées), rétention 90 jours + plafond de lignes (`JOURNAL_RETENTION_DAYS`, `JOURNAL_MAX_ROWS`), purge par lots. API `/api/admin/journal/requetes` et `/evenements` (admin, sous-admin ; noms lisibles calculés par le serveur), prête pour l'export CSV.
+- `GET /api/events` (SSE) authentifié par la session, battement 25 s, 5 connexions par personne, 2000 par instance ; fermé à la déconnexion, expiration, désactivation ou verrouillage. Caddyfile : `/api/events` sans compression ni tampon ; `vaeom.service` : `LimitNOFILE=8192`.
+
+**Technique**
+- Migration 17 : `tasks.archive_from`, `tasks.archived_at`, trois index partiels. Migration 18 : table `task_assignees`, reprise des attributions ; anciennes colonnes d'attribution de `tasks` plus utilisées. Vérifiées depuis une base au schéma 16 et sur une base neuve.
+- API : `GET /api/tasks/archives`, `POST /api/tasks/:id/restaurer`, champ `archivedAt` ; `assigneeIds` (`assigneeId` accepté), `assigneeId` facultatif sur `/attribution`, `Task.assignees` (`Task.assignment` conservé). Export RGPD : `archivedAt` et section des attributions reçues.
+- Préférences : un `PATCH` avec l'ancienne clé `weekends` (onglet d'avant la mise à jour) est converti (`false` → `workdaysOnly: true`) puis ignoré, jamais enregistré.
+- Performance : plus de balayage global des attributions à chaque modification de tâche ; signaux d'archivage calculés en une requête par lot, une fois par passage et par personne ; plans d'exécution vérifiés par les tests (`raccords-v016.test.ts`).
+- ADR-008 (proposée) : gestion des certificats depuis l'administration.
+
 ## v0.15.2b — 2026-11-24
 **Compilation robuste aux coupures réseau, documentation du premier déploiement**
 - `npm ci` (installation et mises à jour) : npm réessaie chaque téléchargement (`.npmrc` : `fetch-retries=5`, 20 s à 2 min), puis `install.sh` et l'updater refont `npm ci` une fois après 30 s (pas après un délai de 20 min déjà épuisé). Constaté au premier déploiement : `ETIMEDOUT` vers `registry.npmjs.org` à l'étape Compilation. Un échec persistant arrête la mise à jour avant toute bascule.
