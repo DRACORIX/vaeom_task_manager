@@ -1,10 +1,12 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { JOURNAL_METHODS } from "@vaeom/shared";
-import { Filter, History, ListTree, RotateCcw, ShieldAlert } from "lucide-react";
+import { Download, Filter, History, ListTree, RotateCcw, ShieldAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { ErrorText, PageHeader } from "../components/Form";
+import { useToast } from "../components/Toast";
+import { downloadBlob, fileNameOf } from "../lib/download";
 
 // Libellés lisibles ; le code technique reste visible en second.
 const LABELS: Record<string, string> = {
@@ -38,6 +40,7 @@ const LABELS: Record<string, string> = {
   "compte.profil": "Profil modifié",
   "support.ticket_ouvert": "Demande de support ouverte",
   "support.statut": "Statut de demande modifié",
+  "journal.export": "Export du journal (CSV)",
 };
 const ALERT = new Set(["auth.echec", "auth.verrouillage", "installation.reset_refuse"]);
 
@@ -46,7 +49,8 @@ const TABS = [
   { id: "requetes", label: "Requêtes", icon: ListTree },
 ] as const;
 
-export function Audit() {
+/** canExport : export CSV réservé à l'administrateur (le serveur le vérifie aussi). */
+export function Audit({ canExport = false }: { canExport?: boolean }) {
   const [params, setParams] = useSearchParams();
   const tab = params.get("onglet") === "requetes" ? "requetes" : "evenements";
   return (
@@ -62,15 +66,16 @@ export function Audit() {
           </button>
         ))}
       </div>
-      <div role="tabpanel">{tab === "requetes" ? <Requests /> : <SecurityEvents />}</div>
+      <div role="tabpanel">{tab === "requetes" ? <Requests canExport={canExport} /> : <SecurityEvents canExport={canExport} />}</div>
     </>
   );
 }
 
-function SecurityEvents() {
+function SecurityEvents({ canExport }: { canExport: boolean }) {
   const q = useQuery({ queryKey: ["audit"], queryFn: api.audit });
   return (
     <>
+      {canExport && <EventsExport />}
       <ErrorText error={q.error} />
       <div className="card overflow-x-auto p-0">
         <table className="w-full text-left text-[0.9375rem]">
@@ -119,7 +124,7 @@ function toQuery(f: Filters, avant?: number) {
   return { du: at(f.du), au: at(f.au), utilisateur: v(f.utilisateur), methode: v(f.methode), statut: v(f.statut), route: v(f.route), ip: v(f.ip), avant, limite: 100 };
 }
 
-function Requests() {
+function Requests({ canExport }: { canExport: boolean }) {
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
   const q = useInfiniteQuery({
@@ -133,6 +138,13 @@ function Requests() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setApplied(draft);
+  };
+  const exp = useExport();
+  // Exporter = filtrer avec les mêmes critères, puis télécharger : le fichier correspond à ce qui est affiché.
+  const doExport = () => {
+    setApplied(draft);
+    const { du, au, utilisateur, methode, statut, route, ip } = toQuery(draft);
+    exp.mutate({ source: "requetes", du, au, utilisateur, methode, statut, route, ip });
   };
   return (
     <>
@@ -158,6 +170,7 @@ function Requests() {
           <button className="btn-primary"><Filter aria-hidden />Filtrer</button>
           <button type="button" className="btn-ghost" onClick={() => { setDraft(EMPTY); setApplied(EMPTY); }}><RotateCcw aria-hidden />Effacer</button>
         </div>
+        {canExport && <ExportAction exp={exp} onClick={doExport} />}
       </form>
       <ErrorText error={q.error} />
       <div className="card overflow-x-auto p-0">
@@ -199,5 +212,78 @@ function Requests() {
         <button className="btn-secondary mt-4" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}><History aria-hidden />Plus anciennes</button>
       )}
     </>
+  );
+}
+
+// ── Export CSV ─────────────────────────────────────────────
+type ExportQuery = Record<string, string | number | undefined>;
+
+/** Téléchargement de l'export : nom de fichier horodaté donné par le serveur ; erreur (413 : trop de lignes) affichée. */
+function useExport() {
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (f: ExportQuery) => api.journalExport(f),
+    onSuccess: ({ blob, disposition }, f) => {
+      downloadBlob(blob, fileNameOf(disposition, `vaeom-journal-${String(f.source)}.csv`));
+      toast({ message: "Export CSV enregistré dans vos téléchargements" });
+    },
+  });
+}
+
+function ExportAction({ exp, onClick }: { exp: ReturnType<typeof useExport>; onClick: () => void }) {
+  return (
+    <div className="space-y-2 sm:col-span-2 lg:col-span-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" className="btn-secondary" disabled={exp.isPending} onClick={onClick}><Download aria-hidden />{exp.isPending ? "Export en cours…" : "Exporter en CSV"}</button>
+        <span className="text-sm text-ink-3">Mêmes filtres que l'affichage · 100 000 lignes au plus · séparateur « ; », lisible par Excel</span>
+      </div>
+      <ErrorText error={exp.error} />
+    </div>
+  );
+}
+
+// Types d'événements proposés : familles (début du code), puis chaque code connu.
+const FAMILIES = [
+  ["auth.", "Connexions (toutes)"], ["compte.", "Comptes (toutes)"], ["admin.", "Administration (toutes)"], ["equipe.", "Équipes (toutes)"],
+  ["installation.", "Installation (toutes)"], ["support.", "Support (toutes)"], ["journal.", "Journal (toutes)"],
+] as const;
+
+type EventFilters = { du: string; au: string; utilisateur: string; action: string; ip: string };
+const NO_EVENT_FILTER: EventFilters = { du: "", au: "", utilisateur: "", action: "", ip: "" };
+
+/** Export des événements du journal complet (journal.db), avec ses propres filtres : la liste ci-dessous reste celle des 200 derniers. */
+function EventsExport() {
+  const [f, setF] = useState<EventFilters>(NO_EVENT_FILTER);
+  const exp = useExport();
+  const set = (k: keyof EventFilters) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const v = (x: string) => x.trim() || undefined;
+  const at = (x: string) => (x ? new Date(x).toISOString() : undefined);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    exp.mutate({ source: "evenements", du: at(f.du), au: at(f.au), utilisateur: v(f.utilisateur), action: v(f.action), ip: v(f.ip) });
+  };
+  return (
+    <details className="card mb-4 p-4">
+      <summary className="cursor-pointer font-medium text-ink">Exporter les événements en CSV</summary>
+      <form onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Filtres de l'export des événements">
+        <label className="text-sm text-ink-2">Du<input className="input mt-1" type="datetime-local" value={f.du} onChange={set("du")} /></label>
+        <label className="text-sm text-ink-2">Au<input className="input mt-1" type="datetime-local" value={f.au} onChange={set("au")} /></label>
+        <label className="text-sm text-ink-2">Compte<input className="input mt-1" maxLength={64} placeholder="identifiant ou « anonyme »" value={f.utilisateur} onChange={set("utilisateur")} /></label>
+        <label className="text-sm text-ink-2">Adresse IP<input className="input mt-1" maxLength={64} value={f.ip} onChange={set("ip")} /></label>
+        <label className="text-sm text-ink-2 sm:col-span-2">Type d'événement
+          <select className="input mt-1" value={f.action} onChange={set("action")}>
+            <option value="">Tous</option>
+            <optgroup label="Familles">{FAMILIES.map(([id, l]) => <option key={id} value={id}>{l}</option>)}</optgroup>
+            <optgroup label="Un type précis">{Object.entries(LABELS).map(([id, l]) => <option key={id} value={id}>{l}</option>)}</optgroup>
+          </select>
+        </label>
+        <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
+          <button className="btn-secondary" disabled={exp.isPending}><Download aria-hidden />{exp.isPending ? "Export en cours…" : "Exporter en CSV"}</button>
+          <button type="button" className="btn-ghost" onClick={() => setF(NO_EVENT_FILTER)}><RotateCcw aria-hidden />Effacer</button>
+        </div>
+        <p className="text-sm text-ink-3 sm:col-span-2 lg:col-span-4">Journal complet (connexions, sécurité, administration), selon sa durée de conservation · 100 000 lignes au plus.</p>
+        <div className="sm:col-span-2 lg:col-span-4"><ErrorText error={exp.error} /></div>
+      </form>
+    </details>
   );
 }

@@ -23,6 +23,7 @@ import { notificationRoutes } from "./notifications.js";
 import { shareRoutes } from "./shares.js";
 import { attachJournal, journalHook, journalRoutes, openJournal, type Journal } from "./journal.js";
 import { attachHub, EventHub, eventRoutes } from "./events.js";
+import { journalExportRoutes } from "./journal-export.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
@@ -79,6 +80,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   await notificationRoutes(app, db);
   await avatarRoutes(app, db);
   await journalRoutes(app, db, jr);
+  await journalExportRoutes(app, db, jr);
   await eventRoutes(app, hub);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {

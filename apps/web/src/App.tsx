@@ -93,7 +93,7 @@ export function App() {
         {staff && <Route path="/admin/utilisateurs" element={<Users me={me.data} />} />}
         {admin && <Route path="/admin/parametres" element={<Settings />} />}
         {admin && <Route path="/admin/mises-a-jour" element={<Updates />} />}
-        {staff && <Route path="/admin/audit" element={<Audit />} />}
+        {staff && <Route path="/admin/audit" element={<Audit canExport={me.data.role === "admin"} />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>

@@ -39,6 +39,17 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
+/** Téléchargement d'un fichier produit par le serveur (export CSV) : contenu brut et nom proposé par le serveur. */
+async function reqFile(url: string): Promise<{ blob: Blob; disposition: string | null }> {
+  const r = await fetch(url, { method: "GET", credentials: "same-origin" });
+  if (r.status === 401) unauthorized();
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, (data as { error?: string }).error ?? `Erreur ${r.status}`);
+  }
+  return { blob: await r.blob(), disposition: r.headers.get("content-disposition") };
+}
+
 export const api = {
   login: (b: { username: string; password: string }) => req<Me>("POST", "/api/auth/login", b),
   register: (b: RegisterBody) => req<Me>("POST", "/api/auth/register", b),
@@ -67,6 +78,8 @@ export const api = {
   // Journal complet (journal.db) : filtres validés par le serveur ; `avant` = curseur de la page suivante.
   journalRequests: (f: Record<string, string | number | undefined>) => req<JournalPage<JournalRequest>>("GET", `/api/admin/journal/requetes?${qs(f)}`),
   journalEvents: (f: Record<string, string | number | undefined>) => req<JournalPage<JournalEvent>>("GET", `/api/admin/journal/evenements?${qs(f)}`),
+  // Export CSV (administrateur seulement) : mêmes filtres ; volume et durée bornés par le serveur (413 au-delà du plafond).
+  journalExport: (f: Record<string, string | number | undefined>) => reqFile(`/api/admin/journal/export?${qs(f)}`),
   users: (q: string, offset: number, limit: number) =>
     req<AdminUserPage>("GET", `/api/admin/users?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),
   createUser: (b: CreateUserBody) => req<CreatedUser>("POST", "/api/admin/users", b),
