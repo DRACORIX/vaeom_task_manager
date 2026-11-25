@@ -15,7 +15,9 @@ Menu **Partages** : vous donnez accès à votre **calendrier personnel** à une 
 Ce qui est partagé : vos tâches **personnelles** (sans équipe) et vos **absences**. Pas vos tâches d'équipe, pas vos rappels, pas vos notes. Personne ne peut **ajouter** de tâche dans votre calendrier.
 
 ## Changer ou retirer un accès
-Dans **Personnes qui ont accès** : cochez ou décochez les droits (effet immédiat), ou **Retirer**. Les motifs d'absence que vous lui montriez ne lui sont plus montrés, et ses rappels et étiquettes posés sur vos tâches sont retirés.
+Dans **Personnes qui ont accès**, cocher ou décocher les droits ne change qu'un **brouillon** (la carte s'encadre). **Enregistrer les droits** affiche ce qui est ajouté et retiré ; **Confirmer et envoyer** l'enregistre, **Revenir** ou **Annuler** n'envoie rien. Si elle a déjà accepté le partage, la personne reçoit une **notification** qui dit ce qui a changé (rien si les droits sont identiques).
+
+Pour couper l'accès : **Retirer**. Les motifs d'absence que vous lui montriez ne lui sont plus montrés, et ses rappels et étiquettes posés sur vos tâches sont retirés.
 
 ## Voir un calendrier partagé avec moi
 Dans l'**agenda**, liste des calendriers : **Calendrier de …**. Les actions possibles dépendent des droits reçus ; un bouton grisé dit pourquoi. **Ne plus voir** (page Partages) vous retire l'accès.

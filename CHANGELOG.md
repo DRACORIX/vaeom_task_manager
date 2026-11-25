@@ -2,6 +2,39 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.17.0f — 2026-11-25
+**Listes de contrôle, archivage manuel, fenêtre de tâche à la demande, recherche dans les tâches, droits confirmés avant envoi, assistant de création de compte, export CSV du journal**
+- Aucune action particulière sur les serveurs : la mise à jour automatique (ou **Mettre à jour**) suffit, **sans relancer `install.sh`** (ni le Caddyfile ni les unités systemd ne changent depuis la v0.16.0).
+- **Migration 20 à la mise à jour** : les membres d'équipe présents avant la migration 15 avec tous les droits d'alors (63) reçoivent aussi « Gérer les étiquettes » (127) : ce droit, arrivé avec les étiquettes d'équipe, ne leur avait jamais été donné.
+
+**Corrigé**
+- Aide : le bouton « Copier le lien » sortait de sa boîte.
+
+**Ajouté**
+- **Listes de contrôle** : section « Liste » dans une tâche, 50 éléments de 200 caractères au plus ; Entrée ajoute un élément, ↑ / ↓ (ou Alt + flèches) réordonnent, la croix supprime. Une tâche sans date qui contient une liste est une « liste de tâches » (« Nouvelle liste »). Cocher : qui peut modifier la tâche, ou une personne attribuée (chaque coche est enregistrée aussitôt) ; changer les textes, ajouter, supprimer ou réordonner demande « Modifier ». Progression « 3/5 » sur la carte.
+- **Archivage manuel** : action « Archiver » sur la carte (droit « Modifier »), terminée ou non, avec **Annuler l'action** dans la notification. Une tâche ouverte archivée à la main puis restaurée n'est jamais réarchivée par le balayage. Les rappels et les « tâches passées » excluent les tâches archivées.
+- **Fenêtre de tâche** : Titre puis Notes, puis les paramètres ajoutés à la demande (« + Date », « + Échéance », « + Étiquettes », « + Rappel », « + Attribuer », « + Liste ») ; la croix d'une section la retire et vide ses valeurs ; séparateurs entre les catégories ; aides repliées dans des infobulles (i). En modification, les sections déjà renseignées sont ouvertes. Le lien « Gérer » des étiquettes n'apparaît qu'avec le droit de les gérer.
+- **Pages Tâches** (personnelles et d'équipe) : barre de recherche (titre, notes, étiquettes ; sans tenir compte des accents ni de la casse ; plusieurs mots = tous présents) à la place de la création rapide par titre ; tri (importance, date, durée, étiquette) et filtre par catégorie, comme le tableau de bord ; bouton **Nouvelle tâche** en haut à droite ; **Archives** sur la ligne au-dessus des colonnes.
+- **Agenda** : **Absence** et **Nouvelle tâche** juste au-dessus de la grille ; boîte « Calendriers affichés » qui regroupe le nombre de calendriers, leur choix et leur disposition ; calendrier 1 en bleu (repère rond), calendrier 2 en orange (repère en losange), aussi en côte à côte ; la légende sous la barre est supprimée (le repère et son nom suffisent).
+- **Droits (équipes et partages)** : cocher ou décocher ne change qu'un brouillon ; **Enregistrer les droits** ouvre un récapitulatif (ajoutés, retirés) à confirmer. La personne reçoit une notification « droits » en temps réel (aucune si rien ne change ou si l'on change ses propres droits). « Gérer les étiquettes » mis en avant dans le tableau des droits.
+- **Inviter** (équipes) : choisir la personne, son rôle (administrateur) et ses droits (par défaut : voir et ajouter des tâches), puis **Inviter** après un récapitulatif ; l'invitation arrive aussitôt chez la personne.
+- **Création de compte** : assistant en trois étapes (journée type ; affichage avec un aperçu d'agenda mis à jour en direct : jours non travaillés, premier jour de la semaine, heures, jours ouvrables ; récapitulatif), avec Passer, Précédent, Suivant, Terminer. Un seul enregistrement, à « Terminer » ; tout reste modifiable dans Compte → Affichage.
+- **Export CSV du journal** (Administration → Journal, administrateur seulement) : onglet Requêtes avec les filtres affichés, onglet Événements avec ses propres filtres (période, compte, adresse IP, type d'événement).
+- Export RGPD : la liste de contrôle de chaque tâche.
+
+**Sécurité**
+- `PATCH /api/tasks/:id/checklist/:itemId` (cocher, décocher) : tâche invisible = 404 ; droit « Modifier » ou personne attribuée, sinon 403 ; élément d'une autre tâche = 404 ; horodatage et auteur de la coche posés par le serveur. Liste envoyée dans `POST`/`PATCH /api/tasks` : chaque identifiant doit désigner un élément de cette tâche, une seule fois (sinon 400) ; textes, ajouts, suppressions ou ordre exigent « Modifier », les coches seules le droit de cocher.
+- `POST /api/tasks/:id/archiver` : droit « Modifier » (tâche invisible = 404, déjà archivée = 409), heure du serveur ; `canArchive` et `canCheck` calculés par le serveur.
+- Export du journal `GET /api/admin/journal/export` : administrateur seul (pas le sous-administrateur) ; filtres validés strictement (période bornée de l'an 2000 à demain, compte, IP, méthode, statut ou famille, route en texte simple commençant par « / » comparé tel quel, jamais une expression régulière ni un motif `LIKE`, type d'événement) ; 100 000 lignes au plus (413 avant tout envoi), 120 s au plus (le fichier se termine alors par une ligne qui le signale), un seul export à la fois (429) ; lecture en flux par pages, jamais tout en mémoire. CSV UTF-8 avec BOM, séparateur « ; », fins de ligne CRLF ; toute cellule qui commence par `=`, `+`, `-`, `@`, une tabulation ou un retour chariot est préfixée d'une apostrophe (injection de formules). L'export est lui-même journalisé (`journal.export`, avec les filtres et le nombre de lignes).
+- Audit des tâches (`tache.liste_modifiee`, `tache.liste_cochee`, `tache.liste_decochee`, `tache.archivee`) : identifiants de la tâche et de l'élément seulement, jamais un titre ni un texte de liste (ADR-004).
+- Notifications « droits » : visibles tant que la personne est membre de l'équipe ou que le partage existe ; supprimées avec le partage.
+
+**Technique**
+- Migration 20 : table `task_checklist_items` (position 0 à 49, texte de 1 à 200 caractères, `done_at` et `done_by` posés par le serveur ; index par tâche et index partiel `done_by`) ; table `notifications` reconstruite (type `droits` ajouté à la contrainte) ; reprise des droits 63 → 127 décrite plus haut. Vérifiée depuis une base au schéma 16 (migrations 17 à 20 à la suite) et sur une base neuve.
+- API : `checklist` dans `POST /api/tasks` et `PATCH /api/tasks/:id` (liste complète, remplace l'existante ; ordre du tableau = ordre de la liste ; un élément gardé garde son identifiant) ; `Task.checklist`, `Task.canCheck`, `Task.canArchive`. Listes de toutes les tâches d'une page lues en une requête.
+- `journal.db` passe au schéma 3 : index `events(action, at)` ; le filtre « type d'événement » devient un intervalle indexé (plus de `LIKE`), comme le début de route.
+- Tests : `checklist-archive-rights.test.ts`, `journal-export.test.ts`, `checklist-editor.test.tsx`, `onboarding.test.tsx`, `perms-review.test.ts`, `task-filters.test.ts`.
+
 ## v0.16.0f — 2026-11-25
 **Préférences d'affichage v2, archivage des tâches, attribution à plusieurs personnes, journal complet et temps réel**
 - **Relancer `install.sh` sur les serveurs existants** (Caddyfile : flux temps réel sans tampon, `grace_period 10s` ; `vaeom.service` : `LimitNOFILE`).

@@ -10,7 +10,7 @@ Modifier **prénom**, **nom** et **e-mail** (facultatif, il permet aussi de se c
 **Ajouter une photo** (PNG, JPEG ou WebP) : elle est recadrée en carré et réduite par votre navigateur, puis vérifiée par le serveur (vrai format, taille, dimensions). **Changer** ou **Retirer** à tout moment. Sans photo, une **pastille** affiche vos initiales sur **votre couleur**, unique dans l'application (deux personnes n'ont pas la même). Votre pastille apparaît en bas du menu et sur les tâches qui vous concernent, pour les autres personnes connectées.
 
 ## Affichage
-Les réglages proposés après l'inscription, modifiables ici à tout moment :
+Les réglages proposés par l'assistant de création de compte, modifiables ici à tout moment :
 - **Votre journée habituelle** (début et fin) : repère du « temps prévu » et des heures de l'agenda ;
 - **Jours non travaillés** : cases à cocher, samedi et dimanche par défaut (ex. vendredi et samedi). Au moins un jour reste travaillé ;
 - **La semaine commence le** : lundi par défaut, ou un autre jour (ex. samedi) ; vaut pour les vues Semaine et Mois et pour le bilan du tableau de bord ;
@@ -20,7 +20,7 @@ Les réglages proposés après l'inscription, modifiables ici à tout moment :
 - **Demander confirmation avant de déplacer une tâche** ;
 - **Archiver mes tâches faites ou annulées** : immédiatement, après 1 heure, 1 jour, 1 semaine (par défaut) ou 1 mois. Voir [Les tâches](taches.md), « Archives ».
 
-L'écran proposé juste après l'inscription n'affiche que les premiers réglages ; les jours non travaillés, le premier jour de la semaine et l'archivage se règlent ici.
+L'assistant proposé juste après l'inscription (journée type, affichage avec aperçu, récapitulatif) reprend la journée, les jours non travaillés, le premier jour de la semaine et l'affichage de l'agenda ; la vue semaine, la confirmation avant déplacement et l'archivage se règlent seulement ici.
 
 Ils sont enregistrés dans votre compte, donc identiques sur tous vos postes.
 
@@ -38,7 +38,7 @@ Vos **autres sessions** (autre navigateur, autre poste) sont fermées. Celle en 
 Demandez à un administrateur. Il vous donnera un **mot de passe temporaire**. À la connexion, l'écran **Choisissez votre mot de passe** s'affiche : saisissez le temporaire, puis votre nouveau mot de passe (différent). Rien d'autre n'est accessible avant.
 
 ## Mes données
-**Exporter mes données** télécharge un fichier JSON avec tout ce que Vaeom conserve sur vous : profil, préférences, étiquettes, tâches (avec rappels), absences, demandes de support.
+**Exporter mes données** télécharge un fichier JSON avec tout ce que Vaeom conserve sur vous : profil, préférences, étiquettes, tâches (avec rappels et listes de contrôle), absences, demandes de support.
 
 ## Sessions
 - Vous êtes déconnecté automatiquement après **60 minutes sans activité**, et au plus tard **12 heures** après la connexion.

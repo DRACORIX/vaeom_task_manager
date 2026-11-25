@@ -18,14 +18,23 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans son agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » |
+| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche ; écrire, réordonner et cocher sa liste de contrôle ; l'archiver |
 | Replanifier | Changer la date et les horaires |
 | Supprimer | Supprimer une tâche de l'équipe |
-| Gérer les membres | Ajouter, retirer des membres et régler leurs droits |
+| Gérer les membres | Inviter, retirer des membres et régler leurs droits |
+| Gérer les étiquettes | Créer, renommer, recolorer, supprimer les étiquettes de l'équipe |
 
 - Cocher un droit coche aussi « Voir », qui est nécessaire à tous les autres.
 - Un responsable a tous les droits, et ses cases sont verrouillées.
 - **L'auteur** d'une tâche garde toujours tous les droits sur elle.
+- Une **personne attribuée** à une tâche peut la marquer faite et cocher sa liste, même sans « Modifier ».
+
+### « Gérer les étiquettes » ou « Modifier » ?
+Les deux droits portent sur des choses différentes :
+- **Modifier** agit sur les **tâches** : choisir, parmi les étiquettes de l'équipe, celles que porte une tâche. Le membre utilise le jeu d'étiquettes tel qu'il est.
+- **Gérer les étiquettes** agit sur le **jeu d'étiquettes** lui-même (onglet **Étiquettes** de l'espace de l'équipe) : en créer, les renommer, changer leur apparence, en supprimer. Supprimer une étiquette la retire de toutes les tâches de l'équipe, d'où un droit à part.
+
+Un membre invité reçoit par défaut **Voir** et **Ajouter des tâches** : il voit le calendrier et y crée des tâches (il a tous les droits sur celles qu'il crée), mais ne modifie pas celles des autres et ne touche pas aux étiquettes de l'équipe. Donnez **Modifier** à qui doit classer ou faire avancer les tâches des autres, et **Gérer les étiquettes** à une ou deux personnes qui tiennent le jeu d'étiquettes à jour, pour qu'il reste cohérent.
 
 ## 1. Créer une équipe (administrateur)
 1. **Administration → Équipes → Nouvelle équipe**.
@@ -33,13 +42,16 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 
 ## 2. Inviter des membres
 1. Sélectionner l'équipe dans la liste de gauche.
-2. Dans « Inviter quelqu'un », taper au moins 2 lettres du nom ou de l'identifiant.
-3. Choisir le rôle (**Membre** ou **Responsable**, administrateur seulement), puis cliquer sur la personne.
-4. La personne voit l'invitation en haut de son tableau de bord : **Accepter** ou **Refuser**. Tant qu'elle n'a pas répondu, l'invitation figure dans **Invitations en attente** (bouton **Retirer**).
-   - À l'acceptation, un membre reçoit par défaut **Voir** et **Ajouter des tâches**.
+2. Dans « Inviter quelqu'un », taper au moins 2 lettres du nom ou de l'identifiant, puis **Choisir** la personne.
+3. Choisir le rôle (**Membre** ou **Responsable** : administrateur seulement) et cocher les droits. Par défaut : **Voir** et **Ajouter des tâches**. On ne peut pas donner un droit qu'on n'a pas.
+4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton ; **Annuler** abandonne.
+5. La personne est prévenue aussitôt (cloche, haut du tableau de bord) : **Accepter** ou **Refuser**. Tant qu'elle n'a pas répondu, l'invitation figure dans **Invitations en attente** (bouton **Retirer**). À l'acceptation, elle reçoit les droits choisis.
 
 ## 3. Régler les droits
-Cocher ou décocher les cases sur la ligne du membre. L'enregistrement est immédiat et inscrit au journal (« equipe.droits »).
+1. Cocher ou décocher les cases sur la ligne du membre : rien n'est encore envoyé, la ligne est marquée « modifié ». On peut changer plusieurs personnes d'un coup.
+2. **Enregistrer les droits** : un récapitulatif liste, pour chaque personne, les droits **ajoutés** et **retirés**.
+3. **Confirmer et envoyer** enregistre (chaque changement est inscrit au journal, « equipe.droits ») ; **Revenir** reprend le brouillon, **Annuler** le jette.
+4. Chaque personne reçoit une **notification** « droits » en temps réel (« Vos droits dans l'équipe … ont changé : ajoutés : …, retirés : … »). Aucune notification si rien ne change réellement ; un responsable ou un gestionnaire ne change jamais ses propres droits.
 
 Exemples :
 - **Assistant(e)** qui organise l'agenda du service : Voir, Ajouter, Replanifier.
@@ -55,16 +67,14 @@ Exemples :
 - **Supprimer l'équipe** (administrateur), avec une confirmation : les tâches du calendrier d'équipe **reviennent à leurs auteurs**, en privé. Rien n'est effacé.
 
 ## Dans l'agenda
-- Créer une tâche d'équipe : **Nouvelle tâche → Calendrier : Équipe X**. Le choix n'apparaît que si vous avez « Ajouter » dans cette équipe.
-- Filtrer l'affichage : liste **Tous mes calendriers / Le mien / Équipe X** en haut de l'agenda.
-- Repères visuels :
-  - les tâches d'équipe ont un liseré gris et le nom de l'équipe ;
-  - les tâches personnelles ont un liseré orange.
+- Créer une tâche d'équipe : depuis l'espace de l'équipe (onglet Tâches ou Agenda, **Nouvelle tâche**), ou **Nouvelle tâche → Calendrier : Équipe X**. Le choix n'apparaît que si vous avez « Ajouter » dans cette équipe.
+- Afficher deux calendriers ensemble : boîte **Calendriers affichés**, **Deux calendriers** (calendrier 1 en bleu avec un rond, calendrier 2 en orange avec un losange).
+- Les tâches d'équipe portent une petite icône de groupe et le nom de l'équipe.
 
 ## Sécurité (pour l'administrateur système)
 - Toutes les règles sont appliquées **par le serveur**. Une tâche d'une équipe dont on n'est pas membre répond « introuvable », sans révéler son existence.
 - Tests : `apps/server/test/teams.test.ts`.
-- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits.
+- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits ; sur les tâches, liste de contrôle modifiée ou cochée et archivage manuel (identifiants seulement).
 
 ## Version 0.6.0 (2026-11-20) : invitations, désactivation de compte (notes techniques)
 - **Migration 9** : `users.disabled_at` (désactivation par l'admin, distincte de `locked_until` anti-force brute) ; table `team_invitations` (unique par équipe et personne).
@@ -95,3 +105,12 @@ Exemples :
 - **Requêtes** : attributions de toutes les tâches d'une liste en une requête (`json_each`) ; « à décider » et « mes tâches » par sous-requêtes indexées ; `sweepAssignments(db, { taskId | teamId })` limite le balayage à la tâche ou à l'équipe concernée.
 - **Export RGPD** : section `assignments` (titre, équipe, état, dates, date que la personne a proposée), sans l'identité des autres.
 - **Vérifier** : `npm run verify` (`assignment.test.ts`, `assignment-multi.test.ts`).
+
+## Version 0.17.0 : droits confirmés, notification « droits », listes de contrôle (notes techniques)
+- **Droits en brouillon** (web) : les cases d'une équipe (`Teams.tsx`) et d'un partage (`Shares.tsx`) modifient un état local ; `RightsBar` et `DiffText` (`components/PermsReview.tsx`) affichent les droits ajoutés et retirés puis envoient, après confirmation, un `PUT /api/teams/:id/members/:userId` par personne (ou `PATCH /api/shares/:id`). Le serveur revérifie chaque envoi (un gestionnaire ne donne pas un droit qu'il n'a pas, ne change pas ses propres droits).
+- **Invitation** : `POST /api/teams/:id/invitations` reçoit le rôle et le masque choisis dans le formulaire (défaut client `voir | ajouter` = 3, responsable = 127) ; masque normalisé par le serveur (`normalizePerms`), borné aux droits de l'invitant ; la personne invitée reçoit la notification `invitation` en temps réel.
+- **Notification `droits`** (migration 20 : contrainte `CHECK` de `notifications.kind` élargie, table reconstruite) : `rightsChange()` (`notifications.ts`) calcule le changement réel (rôle, droits ajoutés, retirés) ; `null` = aucune notification. Équipe : `detail` = « changements|nom de l'équipe » (nom figé), lien `/equipes/:id`, montrée tant que la personne est membre ; partage accepté : lien `/partages`, montrée tant que le partage existe, supprimée avec lui. Écriture des droits et notification dans la même transaction ; `notify` ignore l'auteur lui-même.
+- **Reprise 63 → 127** (migration 20) : `team_members.perms` passe de 63 à 127 pour les membres (`role = 'membre'`) ajoutés avant l'application de la migration 15 (`added_at` < `schema_migrations.applied_at` de la 15), qui n'avaient jamais reçu le bit 64 « Gérer les étiquettes ».
+- **Listes de contrôle** : cocher (`PATCH /api/tasks/:id/checklist/:itemId`, corps `{ done }` strict) est permis à qui a « modifier » ou est attribué (`canCheckOf`) ; dans `PATCH /api/tasks/:id`, `planChecklist()` compare la liste envoyée à la liste stockée : contenu changé (texte, ajout, suppression, ordre) = « modifier », coches seules = droit de cocher ; une personne attribuée peut envoyer `status` et `checklist` sans « modifier ». `Task.canCheck` est calculé par le serveur.
+- **Archivage manuel** : `POST /api/tasks/:id/archiver` exige « modifier » ; `Task.canArchive` = « modifier » et tâche non archivée.
+- **Vérifier** : `npm run verify` (`checklist-archive-rights.test.ts`, `apps/web/test/perms-review.test.ts`, `checklist-editor.test.tsx`).

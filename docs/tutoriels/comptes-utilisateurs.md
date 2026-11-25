@@ -26,7 +26,11 @@ Le bouton d'envoi reste grisé tant que ces conditions ne sont pas remplies. Le 
 1. Ouvrir l'adresse de l'outil, puis cliquer sur **Créer un compte**.
 2. Saisir le prénom, le nom, l'e-mail (facultatif) et le mot de passe deux fois.
 3. **Créer mon compte** : l'écran affiche votre **identifiant**, de la forme `prenom.nom` (sans accents, avec un chiffre en cas d'homonyme : `jean.martin2`).
-4. **Continuer** : vous êtes connecté.
+4. Vous êtes connecté. Un **assistant en trois étapes** (facultatif) propose de régler l'agenda :
+   - **Journée type** : heures habituelles de début et de fin (elles servent au « temps prévu » du tableau de bord) ;
+   - **Affichage** : jours non travaillés (au moins un jour reste travaillé), premier jour de la semaine, agenda limité aux heures habituelles, jours ouvrables seulement ; un **mini-agenda** d'une semaine montre l'effet en direct ;
+   - **C'est prêt** : récapitulatif des choix.
+5. **Suivant** / **Précédent** pour naviguer, **Terminer** pour enregistrer (un seul envoi) et ouvrir le tableau de bord, ou **Passer** pour garder les réglages par défaut. Tout se change ensuite dans **Compte → Affichage**.
 
 Pour les connexions suivantes, saisissez cet identifiant **ou** l'adresse e-mail si vous l'avez renseignée.
 
@@ -80,3 +84,8 @@ Les administrateurs gèrent les **comptes**, pas le **contenu** : ils ne voient 
 - **Routes admin** : `POST /api/admin/users/:id/reinitialiser-mdp` (no-store, 20/h), `GET /api/admin/users/:id/export`, `GET /api/admin/users/:id/suppression` (impact + personnes pouvant reprendre), `DELETE /api/admin/users/:id` (corps `{ confirm, transferTo? }` strict). Export de soi : `GET /api/auth/export` (10/h). Tout est journalisé.
 - **Suppression** : transaction ; tâches d'équipe réattribuées puis `DELETE FROM users` (cascades) ; tickets conservés, auteur effacé.
 - **Vérifier** : `npm run verify` (`account-lifecycle.test.ts`).
+
+## Version 0.17.0 : assistant de création de compte (notes techniques)
+- `Register.tsx` : trois étapes (journée type, affichage, récapitulatif) sur un brouillon local des préférences (`dayStart`, `dayEnd`, `nonWorkingDays`, `firstDayOfWeek`, `workdaysOnly`, `workHoursOnly`) ; **un seul** `PATCH /api/auth/preferences` à « Terminer », revalidé en entier par le serveur (fin après le début, au moins un jour travaillé) ; « Passer » n'envoie rien. La mutation reste dans le composant stable (le brouillon n'est pas recréé par la mise à jour optimiste) ; double clic ignoré.
+- Aperçu `MiniAgenda.tsx` : ordre des jours depuis le premier jour choisi, jours non travaillés grisés ou masqués, plage horaire et journée habituelle ; décoratif, résumé dans son `aria-label`.
+- **Vérifier** : `npm run verify` (`apps/web/test/onboarding.test.tsx`).

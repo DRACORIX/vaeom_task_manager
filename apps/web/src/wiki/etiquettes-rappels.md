@@ -27,9 +27,11 @@ Il faut au moins un fond, un contour ou une forme.
 
 Dans l'agenda, une tâche prend l'apparence de sa **première étiquette**. Dans la liste des tâches et le tableau de bord, la carte reçoit un léger dégradé de sa couleur.
 
-Pour poser une étiquette : ouvrir la tâche, puis cliquer sur l'étiquette (elle s'encadre). Supprimer une étiquette la retire des tâches, **sans supprimer les tâches**.
+Pour poser une étiquette : ouvrir la tâche, **+ Étiquettes** (si la section n'est pas déjà ouverte), puis cliquer sur l'étiquette (elle s'encadre). Le lien **Gérer** mène à la page des étiquettes ; il n'apparaît que si vous pouvez les modifier (vos étiquettes personnelles, ou le droit « Gérer les étiquettes » dans l'équipe). Supprimer une étiquette la retire des tâches, **sans supprimer les tâches**.
 
 ## Les dates d'une tâche
+Dans la fenêtre d'une tâche, **+ Date** ajoute le jour, les heures et la durée estimée ; **+ Échéance**, la date limite. La croix d'une section la retire et vide ses valeurs.
+
 | Vous savez… | Remplissez | La tâche apparaît |
 |---|---|---|
 | Le jour, sans l'heure | **Jour** | Dans la ligne « Journée » de ce jour |
@@ -42,7 +44,7 @@ Deux tâches peuvent occuper le **même créneau** : l'agenda les affiche côte 
 Si une saisie est incohérente, un message clair s'affiche avant l'enregistrement, par exemple « La fin doit être après le début » ou « Une heure demande une date ».
 
 ## Les rappels
-Dans la tâche, **Rappels → Ajouter un rappel** (10 au plus). Pour chacun, **Quand** :
+Dans la tâche, **+ Rappel** ouvre la section **Rappels** avec un premier rappel ; **Ajouter un rappel** en ajoute d'autres (10 au plus). Pour chacun, **Quand** :
 - **Maintenant** : le rappel sonne dès l'enregistrement (bouton **Me le rappeler maintenant**) ;
 - **À une date précise** : jour et heure de votre choix ;
 - **Avant le début** ou **Avant l'échéance** : à l'heure, 15 min, 1 h, 1 jour, 2 jours, 1 semaine, 2 semaines ou 1 mois avant.
@@ -65,4 +67,4 @@ Exemple : une tâche dans 5 mois avec échéance le 20 avril et un rappel **Urge
 
 Les rappels du jour s'affichent aussi en haut du **tableau de bord**.
 
-Une tâche faite n'envoie plus de rappels. Vos rappels ne sont visibles que de vous, même sur une tâche d'équipe.
+Une tâche faite, annulée ou archivée n'envoie plus de rappels. Vos rappels ne sont visibles que de vous, même sur une tâche d'équipe.

@@ -20,16 +20,18 @@ La première visite affiche un encadré : ce qui est partagé avec l'équipe, ce
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans votre agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » |
+| Modifier | Changer titre, notes, importance, « faite » ; poser ou retirer les étiquettes d'une tâche ; écrire et réordonner sa liste ; l'archiver |
 | Replanifier | Changer la date et les horaires |
 | Supprimer | Supprimer une tâche de l'équipe |
-| Gérer les membres | Ajouter, retirer des membres, régler leurs droits |
-| Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe |
+| Gérer les membres | Inviter, retirer des membres, régler leurs droits |
+| Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe elles-mêmes |
 
 Vous gardez toujours **tous les droits** sur les tâches que **vous** avez créées.
 
+Quand un responsable change vos droits, vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte) qui dit ce qui a été ajouté ou retiré.
+
 ## Ajouter une tâche à l'équipe
-Dans l'espace de l'équipe, onglet **Tâches** (champ « Nouvelle tâche de l'équipe ») ou **Agenda** (**Nouvelle tâche**) : la tâche va directement dans le calendrier de l'équipe. Il faut le droit « Ajouter des tâches », donné par défaut à chaque membre.
+Dans l'espace de l'équipe, onglet **Tâches** ou **Agenda**, bouton **Nouvelle tâche** : la tâche va directement dans le calendrier de l'équipe. Il faut le droit « Ajouter des tâches », donné par défaut à chaque membre invité.
 
 ## Étiquettes de l'équipe
 Une équipe a **ses propres étiquettes**, distinctes de vos étiquettes personnelles. Une tâche d'équipe ne porte que des étiquettes de son équipe ; une tâche personnelle, que les vôtres. Une nouvelle équipe reçoit les étiquettes proposées (Urgent, Important, Réunion…). Les créer, les modifier ou les supprimer demande le droit **Gérer les étiquettes** (les responsables l'ont d'office) ; les poser sur une tâche demande le droit « Modifier ».
@@ -43,7 +45,7 @@ Chaque personne reçoit une **notification** (« Julien vous a attribué « … 
 - **Proposer une autre date** : jour, et heures si besoin. Rien ne change tant que la personne qui a attribué n'a pas **accepté cette date** ; elle peut aussi en proposer une autre à son tour. Une date acceptée devient celle de la tâche : les autres personnes attribuées doivent alors la revoir ;
 - **Refuser** : la tâche ne lui est plus attribuée ; elle reste dans l'équipe, et les autres personnes gardent leur attribution.
 
-Chaque personne attribuée peut marquer la tâche **faite** même sans le droit « Modifier ». Si quelqu'un replanifie la tâche, la nouvelle date est reproposée à chaque personne attribuée (sauf à celle qui a replanifié). Changer la liste des personnes demande le droit « Modifier » : celles qui restent gardent leur réponse.
+Chaque personne attribuée peut marquer la tâche **faite**, et cocher les éléments de sa **liste**, même sans le droit « Modifier ». Si quelqu'un replanifie la tâche, la nouvelle date est reproposée à chaque personne attribuée (sauf à celle qui a replanifié). Changer la liste des personnes demande le droit « Modifier » : celles qui restent gardent leur réponse.
 
 **Qui voit quoi** : tout membre qui voit la tâche voit **à qui** elle est attribuée. La **réponse** de chacun (acceptée, en attente, date proposée) n'est visible que de la personne elle-même, de celle qui a attribué, de l'auteur de la tâche et des membres qui ont le droit « Modifier » : deux collègues attribués à la même tâche ne voient pas la réponse l'un de l'autre.
 
@@ -51,11 +53,11 @@ Chaque réponse (acceptée, en attente, autre date proposée, refusée, date acc
 
 ## Si vous êtes responsable
 Dans **Mes équipes**, vous pouvez :
-- **inviter** quelqu'un : chercher son nom (2 lettres au moins), puis cliquer dessus ; la personne accepte ou refuse ; vous pouvez **retirer** une invitation en attente ;
-- **régler ses droits** en cochant les cases, avec un effet immédiat ;
+- **inviter** quelqu'un : chercher son nom (2 lettres au moins), **Choisir**, cocher ses droits (par défaut : voir et ajouter des tâches), puis **Inviter**. Un récapitulatif (personne, rôle, droits) s'affiche avant l'envoi ; rien n'est envoyé avant ce bouton. La personne voit l'invitation aussitôt et l'accepte ou la refuse ; vous pouvez **retirer** une invitation en attente ;
+- **régler ses droits** : cocher ou décocher les cases ne change qu'un **brouillon** (la ligne est marquée « modifié »). **Enregistrer les droits** affiche ce qui est ajouté et retiré pour chaque personne ; **Confirmer et envoyer** l'enregistre, **Revenir** ou **Annuler** n'envoie rien. La personne est prévenue par une notification ;
 - **retirer** un membre.
 
-Nommer d'autres responsables reste réservé aux administrateurs.
+Vous ne pouvez pas donner un droit que vous n'avez pas, ni changer vos propres droits. Nommer d'autres responsables reste réservé aux administrateurs.
 
 ## Ce que l'équipe ne voit pas
 Vos **tâches personnelles**, vos **étiquettes personnelles** et vos **rappels**. Seul le calendrier de l'équipe est partagé.

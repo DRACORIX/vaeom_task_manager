@@ -3,7 +3,7 @@
 ## Statut
 Acceptée (2026-11-19), validée par l'humain le 2026-11-19 (« on go pour la suite »).
 
-**Mise en œuvre au palier 1** : rôles d'instance, équipes, membres avec droits, **calendrier d'équipe** (`tasks.team_id`) et `can()` appliqué aux routes de tâches (`apps/server/src/tasks.ts`, `teams.ts`). **v0.8.0** : partage du **calendrier personnel** avec une personne (`calendar_shares` : invitation, acceptation, masque borné à voir/modifier/replanifier/supprimer), pris en compte par la même requête de visibilité et `permsOf`. **v0.10.0** : attribution d'une tâche d'équipe à un membre (`tasks.assignee_id`, `assigned_by`, `assign_state` ∈ {proposée, acceptée, en attente}, contre-proposition `prop_*`, migration 13). Parties : la personne attribuée et celle qui a attribué ; les actions permises sont calculées par le serveur (`assignmentOf`), une contre-proposition n'est appliquée qu'après accord de l'autre partie. La personne attribuée change le statut sans « modifier » ; réattribuer exige « modifier » ; personne attribuée = membre actif avec « voir ». **v0.16.0** : archives des tâches terminées (migration 17) : la liste `GET /api/tasks/archives` passe par la même requête de visibilité que les tâches (calendrier personnel ou d'équipe avec « voir ») ; restaurer (`POST /api/tasks/:id/restaurer`) exige « modifier » ; le délai d'archivage est celui du propriétaire (auteur) de la tâche, jamais une valeur envoyée par le client. Attribution à 1..20 personnes (table `task_assignees`, migration 18) ; chaque attribution a ses deux parties et ses actions ; l'état et la contre-proposition d'une attribution ne sont montrés qu'à ses parties, à l'auteur et à qui a « modifier ». Restent pour le palier 5 : les partages tâche par tâche (`task_grants`), la permission « proposer » et la demande d'accès.
+**Mise en œuvre au palier 1** : rôles d'instance, équipes, membres avec droits, **calendrier d'équipe** (`tasks.team_id`) et `can()` appliqué aux routes de tâches (`apps/server/src/tasks.ts`, `teams.ts`). **v0.8.0** : partage du **calendrier personnel** avec une personne (`calendar_shares` : invitation, acceptation, masque borné à voir/modifier/replanifier/supprimer), pris en compte par la même requête de visibilité et `permsOf`. **v0.10.0** : attribution d'une tâche d'équipe à un membre (`tasks.assignee_id`, `assigned_by`, `assign_state` ∈ {proposée, acceptée, en attente}, contre-proposition `prop_*`, migration 13). Parties : la personne attribuée et celle qui a attribué ; les actions permises sont calculées par le serveur (`assignmentOf`), une contre-proposition n'est appliquée qu'après accord de l'autre partie. La personne attribuée change le statut sans « modifier » ; réattribuer exige « modifier » ; personne attribuée = membre actif avec « voir ». **v0.16.0** : archives des tâches terminées (migration 17) : la liste `GET /api/tasks/archives` passe par la même requête de visibilité que les tâches (calendrier personnel ou d'équipe avec « voir ») ; restaurer (`POST /api/tasks/:id/restaurer`) exige « modifier » ; le délai d'archivage est celui du propriétaire (auteur) de la tâche, jamais une valeur envoyée par le client. Attribution à 1..20 personnes (table `task_assignees`, migration 18) ; chaque attribution a ses deux parties et ses actions ; l'état et la contre-proposition d'une attribution ne sont montrés qu'à ses parties, à l'auteur et à qui a « modifier ». **v0.17.0** : listes de contrôle (`task_checklist_items`, migration 20) : changer le contenu (textes, ajouts, suppressions, ordre) exige « modifier » ; cocher exige « modifier » ou d'être attribué à la tâche (comme la marquer faite) ; archiver à la main (`POST /api/tasks/:id/archiver`) exige « modifier » ; `canCheck` et `canArchive` sont calculés par le serveur. Un changement de droits (équipe ou partage accepté) notifie la personne concernée (`droits`), sauf s'il ne change rien. L'audit des actions sur les tâches ne contient que des identifiants (§ 7). Restent pour le palier 5 : les partages tâche par tâche (`task_grants`), la permission « proposer » et la demande d'accès.
 
 ## Contexte
 CDC §1-2. Une instance compte de 30 à 800 comptes. Contraintes :
@@ -53,8 +53,10 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
   | 8 | `replanifier` | Changer date et horaires |
   | 16 | `supprimer` | Supprimer une tâche de l'équipe |
   | 32 | `gerer` | Ajouter, retirer des membres et régler leurs droits (sauf responsables) |
+  | 64 | `etiquettes` | Créer, modifier, supprimer les étiquettes de l'équipe (depuis la v0.12.0, migration 15 ; poser une étiquette existante sur une tâche relève de `modifier`) |
 
-  - Tout droit implique `voir`. Un **responsable** a les 6 (63).
+  - Tout droit implique `voir`. Un **responsable** a les 7 (127). Un membre invité reçoit par défaut `voir | ajouter` (3), modifiable dans l'invitation.
+  - Les membres présents avant la migration 15 avec tous les droits d'alors (63) ont reçu `etiquettes` par la migration 20 (127).
   - Seul un **admin** nomme ou retire un responsable.
 - **L'auteur d'une tâche** a toujours tous les droits sur elle, et lui seul la déplace d'un calendrier à l'autre.
 - **Tâche sans équipe** : privée, visible de son seul auteur.
@@ -77,6 +79,17 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
 2. Les tâches partagées à une équipe sont transférées à un responsable de cette équipe.
 3. Les tâches privées sont supprimées.
 4. Le compte est supprimé. L'audit conserve le nom d'utilisateur en texte.
+
+### 7. Audit des tâches : des identifiants, jamais de contenu (v0.17.0)
+L'audit (table `audit`, recopiée dans `journal.db`) est lu par l'administrateur et le sous-administrateur, qui n'ont aucun droit sur le contenu des tâches (§ 1). Les actions journalisées sur les tâches n'y portent donc **que des identifiants** :
+
+| Action | Détail inscrit |
+|---|---|
+| `tache.liste_modifiee` | `tâche #<id> : <n> élément(s)` |
+| `tache.liste_cochee`, `tache.liste_decochee` | `tâche #<id>, élément #<id>` |
+| `tache.archivee` | `tâche #<id>` |
+
+Jamais le titre, les notes, le texte d'un élément de liste ni le nom d'une étiquette : l'audit (et son export CSV) ne devient pas un canal de lecture du contenu pour l'administration. L'auteur de l'action, son adresse IP et l'heure sont ceux de toute ligne d'audit. Vérifié par `checklist-archive-rights.test.ts` (« journalisé sans contenu »). Toute nouvelle action d'audit sur une tâche suit la même règle.
 
 ## Alternatives considérées
 1. **RBAC pur (des rôles globaux qui voient tout)** : rejeté, contraire à l'anti-micromanagement.

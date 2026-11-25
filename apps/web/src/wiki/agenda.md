@@ -11,7 +11,7 @@ Le menu **Personnel → Mon agenda** montre **votre calendrier personnel**, priv
 
 Dans la vue Mois, cliquer sur le numéro d'un jour ouvre ce jour.
 
-En haut : les flèches et **Aujourd'hui** (toujours au même endroit, à gauche : on peut cliquer plusieurs fois de suite pour avancer de plusieurs semaines), la période, puis **Absence** et **Nouvelle tâche**. En dessous : la vue, les calendriers affichés et le menu **Affichage**.
+En haut : les flèches et **Aujourd'hui** (toujours au même endroit, à gauche : on peut cliquer plusieurs fois de suite pour avancer de plusieurs semaines) et la période. En dessous, juste au-dessus de la grille : la vue, la boîte **Calendriers affichés**, le menu **Affichage**, puis **Absence** et **Nouvelle tâche** à droite (sous la barre sur un écran étroit).
 
 **Menu Affichage** :
 - **Semaine par semaine** : du premier jour de la semaine choisi dans **Compte → Affichage** (lundi par défaut, ou samedi, dimanche…) au dernier ;
@@ -36,6 +36,7 @@ Ces choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos 
 | Fond à motif | La première étiquette de la tâche (voir [Étiquettes et rappels](etiquettes-rappels.md)) |
 | Drapeau, cadre en pointillés | Échéance d'une tâche |
 | Petite icône de groupe | Tâche du calendrier d'une équipe |
+| Rond bleu, losange orange | Avec deux calendriers : tâche du calendrier 1 (rond) ou du calendrier 2 (losange) |
 | Icône de personne et un nom | Tâche d'équipe attribuée à cette personne (« Vous » : à vous ; « +2 » : et à deux autres personnes) ; « à accepter » ou « en attente » tant qu'elle n'est pas acceptée |
 | Petite cloche | Vous avez posé un rappel |
 | Deux blocs côte à côte | Deux tâches au même moment |
@@ -45,13 +46,13 @@ Ces choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos 
 
 ## Un ou deux calendriers
 - **Le mien** (ou **L'équipe** dans l'espace d'une équipe) : ce calendrier seulement.
-- **Deux calendriers** : deux listes, **A** et **B**, pour choisir n'importe quelle paire parmi le vôtre, vos équipes et les calendriers qu'on vous a partagés (le mien + une équipe, le mien + celui d'une collègue, une équipe + celui d'une collègue…). Deux calendriers au plus à la fois.
-  - **Superposés** : les deux dans les mêmes jours ; une **pastille de couleur** devant chaque tâche indique son calendrier.
-  - **Côte à côte** : chaque jour est **coupé en deux**, A à gauche, B à droite, chacun sur un fond de sa couleur.
-  - Une **légende** sous la barre rappelle quelle couleur correspond à quel calendrier.
+- **Deux calendriers** : deux listes, **calendrier 1** et **calendrier 2**, pour choisir n'importe quelle paire parmi le vôtre, vos équipes et les calendriers qu'on vous a partagés (le mien + une équipe, le mien + celui d'une collègue, une équipe + celui d'une collègue…). Deux calendriers au plus à la fois.
+  - Le **calendrier 1** est en **bleu**, avec un **rond** ; le **calendrier 2** en **orange**, avec un **losange**. Chaque liste porte sa couleur et son repère, et chaque tâche le repère de son calendrier : la forme permet de les distinguer même sans voir les couleurs. Le survol du repère donne le nom du calendrier.
+  - **Superposés** : les deux dans les mêmes jours, chaque tâche avec son repère.
+  - **Côte à côte** : chaque jour est **coupé en deux**, calendrier 1 à gauche, calendrier 2 à droite, chaque tâche avec son repère aussi.
   - **×** retire le deuxième calendrier.
 
-Les choix sont mémorisés sur ce navigateur. Une nouvelle tâche va dans le calendrier **A**.
+Tous ces réglages tiennent dans une seule boîte, **Calendriers affichés**. Les choix sont mémorisés sur ce navigateur. Une nouvelle tâche va dans le **calendrier 1**.
 
 ## Ajouter une tâche
 - Bouton **Nouvelle tâche** ou touche `n`.
@@ -59,10 +60,14 @@ Les choix sont mémorisés sur ce navigateur. Une nouvelle tâche va dans le cal
 
 | Champ | Bon à savoir |
 |---|---|
-| Date vide | La tâche reste « à planifier » dans la liste **Tâches** |
-| Sans heure | Elle occupe la journée |
-| Début et fin | Les deux sont nécessaires, la fin après le début |
+| Titre, Notes | Toujours présents en haut de la fenêtre |
 | Calendrier | Le vôtre (privé) ou celui d'une équipe, si vous avez le droit d'y ajouter |
+| **+ Date**, **+ Échéance**, **+ Étiquettes**, **+ Rappel**, **+ Attribuer**, **+ Liste** | Ajoutent chacun une section ; sa croix la retire et vide ses valeurs |
+| Sans date | La tâche reste « à planifier » dans la liste **Tâches** ; avec une liste, c'est une liste de tâches |
+| Sans heure | Elle occupe la journée |
+| Fin | Facultative : sans fin, la tâche dure le temps estimé (30 min par défaut) |
+
+Le **(i)** d'une section affiche son aide. Détails, et listes de contrôle : [Les tâches](taches.md).
 
 **Annuler** ou `Échap` : rien n'est enregistré.
 
@@ -84,7 +89,7 @@ Au survol, **Annuler la tâche** propose :
 - **Supprimer** : définitif (droit « Supprimer » requis).
 
 ## Tâche passée : faite ?
-Quand le créneau d'une de vos tâches est terminé (dans les 7 derniers jours) et qu'elle n'est ni faite ni annulée, une carte apparaît en bas à droite : **C'est passé : qu'en faites-vous ?**
+Quand le créneau d'une de vos tâches est terminé (dans les 7 derniers jours) et qu'elle n'est ni faite, ni annulée, ni archivée, une carte apparaît en bas à droite : **C'est passé : qu'en faites-vous ?**
 - **Faite** ; **Déplacer** (nouveau jour ou heure, durée conservée) ; **Annuler la tâche** (garder barrée ou supprimer) ;
 - **Plus tard** : Vaeom ne redemande plus pour cette tâche, sauf si elle est replanifiée ;
 - **Ouvrir** la tâche.
@@ -113,4 +118,4 @@ Les horaires suivent le fuseau de l'entreprise : une réunion à 9 h reste à 9 
 En vue **Semaine** ou **Jour** limitée aux heures habituelles, la grille **remplit la hauteur de l'écran** : plus de place par heure, pas de vide en dessous. Les tâches hautes affichent alors plus de détails (étiquettes, début de la description), sans agrandir le texte.
 
 ## Calendrier d'une autre personne
-Si quelqu'un vous a partagé son calendrier (menu **Partages**), choisissez **Deux calendriers**, puis **Calendrier de …** en A ou en B : vous voyez ses tâches personnelles et ses absences, avec les droits qu'il vous a donnés. Ses étiquettes restent les siennes : vous les voyez sans pouvoir les changer.
+Si quelqu'un vous a partagé son calendrier (menu **Partages**), choisissez **Deux calendriers**, puis **Calendrier de …** en calendrier 1 ou 2 : vous voyez ses tâches personnelles et ses absences, avec les droits qu'il vous a donnés. Ses étiquettes restent les siennes : vous les voyez sans pouvoir les changer.

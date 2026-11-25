@@ -25,21 +25,40 @@ Les jours non travaillés (samedi et dimanche par défaut, ou par exemple vendre
 - **Jour férié** : étiquette tramée (« Toussaint ») et colonne légèrement teintée, comme les jours non travaillés.
 - **Tâche faite** : barrée, en gris.
 
+## La barre d'outils
+- **Ligne du haut** : les flèches et **Aujourd'hui** (toujours à gauche, à la même place), puis la période affichée.
+- **Ligne du bas, juste au-dessus de la grille** : la vue, les jours affichés, la boîte **Calendriers affichés**, le menu **Affichage**, puis **Absence** et **Nouvelle tâche** alignés à droite (ils passent à la ligne sur un écran étroit).
+
+## Deux calendriers
+Dans la boîte **Calendriers affichés** :
+1. **Le mien** (ou **L'équipe**) : un seul calendrier ; **Deux calendriers** : deux à la fois.
+2. Choisir le **calendrier 1** (bleu, repère rond) et le **calendrier 2** (orange, repère en losange) parmi le vôtre, vos équipes et les calendriers partagés avec vous.
+3. Disposition : **Superposés** (les deux dans les mêmes jours) ou **Côte à côte** (chaque jour coupé en deux, 1 à gauche, 2 à droite).
+4. **×** retire le deuxième calendrier.
+
+Chaque tâche porte le repère de son calendrier, dans les deux dispositions ; la forme (rond, losange) double la couleur, et le survol du repère donne le nom du calendrier. Il n'y a plus de légende sous la barre. Une nouvelle tâche va dans le calendrier 1.
+
 ## Ajouter une tâche
 - **Nouvelle tâche**, ou la touche `n`.
 - Ou cliquer :
   - sur un jour en vue Mois (tâche « journée ») ;
   - sur une heure en vue Semaine ou Jour (créneau d'une heure, modifiable).
 
-Dans la fenêtre :
-| Champ | Rôle |
+La fenêtre montre d'abord le **titre** (obligatoire, 200 caractères au plus) et les **notes** (facultatives, 10 000 caractères au plus), puis le **calendrier** (le vôtre, privé, ou celui d'une équipe où vous avez « Ajouter »). Le reste s'ajoute par des boutons :
+
+| Bouton | Section ajoutée |
 |---|---|
-| Titre | Obligatoire, 200 caractères au plus |
-| Notes | Facultatif, 10 000 caractères au plus |
-| Date | Sans date, la tâche reste « à planifier » (liste **Tâches**) |
-| Début / Fin | Sans heure, la tâche occupe la journée. Avec heures, il faut les deux, la fin après le début |
-| Calendrier | Le vôtre (privé) ou celui d'une équipe où vous avez « Ajouter » |
-| Importante | Hachures rouges dans l'agenda |
+| **+ Date** | Jour, début, fin (facultative : sinon début + durée estimée, 30 min par défaut), durée estimée. Sans date, la tâche reste « à planifier » (liste **Tâches**) ; sans heure, elle occupe la journée |
+| **+ Échéance** | Date limite, heure facultative |
+| **+ Étiquettes** | Étiquettes du calendrier de la tâche ; lien **Gérer** si vous avez le droit de les modifier |
+| **+ Rappel** | Rappels (10 au plus), visibles de vous seul |
+| **+ Attribuer** | Membres de l'équipe à qui la tâche est confiée (20 au plus) |
+| **+ Liste** | Liste de contrôle (50 éléments au plus) ; sans date, la tâche devient une « liste de tâches » |
+
+- La **croix** d'une section la retire et **vide ses valeurs**.
+- Un trait sépare chaque catégorie ; le **(i)** d'une section affiche son aide.
+- En modification, les sections déjà renseignées sont ouvertes d'office.
+- En bas : **Importante** (hachures rouges dans l'agenda) et, pour une tâche existante, **Faite**.
 
 **Annuler** (ou `Échap`) ferme la fenêtre sans rien enregistrer.
 
@@ -111,3 +130,11 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
 - **API** : `GET /api/tasks/archives?team=&avant=&limit=` (calendrier personnel sans `team`, sinon celui de l'équipe ; mêmes règles de visibilité que les tâches ; pagination par clé `archivedAt~id`, 1 à 100 par page, paramètres stricts) → `{ items, next }` ; index `tasks_archived_owner` et `tasks_archived_team`. `POST /api/tasks/:id/restaurer` : droit « Modifier », 404 si la tâche n'est pas visible, 409 si elle n'est pas archivée ; l'état ne change pas, le délai repart de la restauration (au moins 1 heure si le propriétaire archive « immédiatement »).
 - **Temps réel** : archivage immédiat, rouverture d'une tâche archivée, restauration et balayage publient `{type:"tasks"}` aux personnes concernées (propriétaire, membres de l'équipe avec « voir », personnes attribuées, partages acceptés avec « voir ») : `concernedBy()` en une requête pour tout le lot ; le balayage publie une fois par passage et par personne, et ne calcule rien si personne n'est connecté. Les attributions ajoutées et retirées publient aussi `{type:"tasks"}` (et `notifications` aux retirées). Côté web, `tasks` invalide aussi la vue « Archives ».
 - **Vérifier** : `npm run verify` (tests `archive.test.ts`, `preferences-absences.test.ts`, `raccords-v016.test.ts`, `apps/web/test/dates.test.ts`).
+
+## Version 0.17.0 : listes de contrôle, archivage manuel, fenêtre de tâche, barre de l'agenda
+- **Listes de contrôle** (migration 20) : table `task_checklist_items(id, task_id, position 0..49, text 1..200, done, done_at, done_by)`, cascade à la suppression de la tâche, `done_by` à NULL à la suppression du compte ; index `(task_id, position)` et index partiel `done_by`. Entrée : `checklist: { id?, text, done }[]` (50 au plus, `.strict()`) dans `POST /api/tasks` et `PATCH /api/tasks/:id` ; la liste envoyée **remplace** la liste stockée, l'ordre du tableau fait foi, un élément envoyé avec son `id` le garde (un `id` d'une autre tâche ou répété = 400). `done_at` et `done_by` sont posés par le serveur (une coche inchangée garde les siens). Cocher un seul élément : `PATCH /api/tasks/:id/checklist/:itemId` `{ done }`. Réponse : `Task.checklist`, `Task.canCheck` ; listes d'une page lues en une requête (`json_each`). Une modification de liste publie `{type:"tasks"}` aux personnes concernées. Export RGPD : `checklist` de chaque tâche.
+- **Archivage manuel** : `POST /api/tasks/:id/archiver` (droit « modifier », 409 si déjà archivée) pose `archived_at` à l'heure du serveur, tâche ouverte ou terminée ; `Task.canArchive`. Une tâche **ouverte** archivée garde `archive_from` à NULL : restaurée (`POST …/restaurer`), elle n'a pas de délai et le balayage ne la reprend pas ; terminée ensuite, elle reste archivée (`coalesce`). Rappels (`/api/reminders/*`) et tâches passées (`GET /api/tasks/review`) excluent les tâches archivées.
+- **Fenêtre de tâche** (`TaskDialog.tsx`) : sections ouvertes à la demande (`+ Date`, `+ Échéance`, `+ Étiquettes`, `+ Rappel`, `+ Attribuer`, `+ Liste`) ; retirer une section vide ses champs avant l'envoi ; aides dans `InfoTip` ; éditeur de liste réutilisable `ChecklistEditor.tsx`. La liste complète n'est envoyée que si elle a changé (une coche faite entre-temps par une autre personne est préservée) ; sans « modifier », chaque coche part par la route dédiée.
+- **Pages Tâches** : filtres partagés avec le tableau de bord (`TaskFilters.tsx` : tri mémorisé dans `localStorage`, catégorie, recherche `matchesSearch` en texte brut, sans accents ni casse, tous les mots requis), appliqués côté client sur la liste déjà chargée. La création rapide par titre est retirée.
+- **Agenda** : groupe « Calendriers affichés » ; repère `Mark` (rond `cal-a`, losange `cal-b`) aussi en côte à côte, avec un nom accessible (« calendrier 1 : … ») ; légende supprimée.
+- **Vérifier** : `npm run verify` (`checklist-archive-rights.test.ts`, `apps/web/test/checklist-editor.test.tsx`, `task-filters.test.ts`, `contrast.test.ts`).

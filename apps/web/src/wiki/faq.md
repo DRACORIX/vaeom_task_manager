@@ -18,7 +18,13 @@ L'inscription libre est fermée sur votre installation : un administrateur crée
 Vous regardez une tâche d'équipe sur laquelle vous n'avez pas ce droit (par exemple « Replanifier »). Demandez au responsable.
 
 ### Une tâche a disparu de mon agenda
-Vérifiez la liste **Tous mes calendriers / Le mien / Équipe** en haut de l'agenda, et la case **Jours ouvrables seulement** du menu **Affichage** (elle masque vos jours non travaillés). Une tâche faite ou annulée depuis un moment est peut-être dans les **Archives** (Mes tâches → Archives).
+Vérifiez que vous regardez le bon calendrier : votre agenda personnel (**Personnel → Mon agenda**) ou celui d'une équipe (menu **Équipe**), et la boîte **Calendriers affichés** au-dessus de la grille ; vérifiez aussi la case **Jours ouvrables seulement** du menu **Affichage** (elle masque vos jours non travaillés). Une tâche faite ou annulée depuis un moment, ou archivée à la main, est peut-être dans les **Archives** (Mes tâches → Archives).
+
+### Je ne trouve plus où ajouter une date, un rappel ou une liste
+Dans la fenêtre d'une tâche, seuls le titre et les notes sont affichés d'office. Les boutons **+ Date**, **+ Échéance**, **+ Étiquettes**, **+ Rappel**, **+ Attribuer** et **+ Liste**, sous les notes, ajoutent chaque section. Voir [Les tâches](taches.md).
+
+### Je ne peux pas cocher la liste d'une tâche d'équipe
+Il faut le droit « Modifier » sur le calendrier de l'équipe, ou être attribué à la tâche. Demandez au responsable.
 
 ### L'heure affichée est décalée
 L'agenda suit le **fuseau de l'entreprise** (indiqué en bas de l'agenda), pas celui de votre ordinateur. Si vous êtes en déplacement, c'est normal.

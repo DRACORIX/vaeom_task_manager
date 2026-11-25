@@ -9,7 +9,11 @@
    - « Mot de passe sécurisé » s'affiche quand elles le sont toutes ;
    - la confirmation est dite « Identique » ou « Différente ».
 4. **Créer mon compte** : votre **identifiant** s'affiche, par exemple `julie.martin`. Notez-le.
-5. **Personnaliser l'affichage** (facultatif) : vos horaires habituels, les jours ouvrables seulement, l'agenda limité à vos heures. **Enregistrer et commencer** enregistre vos choix et ouvre le tableau de bord ; **Passer** si vous préférez plus tard (Compte → Affichage).
+5. Un **assistant en trois étapes** (facultatif) règle l'agenda à votre image :
+   - **Journée type** : vos heures habituelles de début et de fin (repère du « temps prévu » du tableau de bord) ;
+   - **Affichage** : jours non travaillés, premier jour de la semaine, agenda limité à vos heures, jours ouvrables seulement ; un **aperçu d'une semaine** se met à jour pendant que vous réglez ;
+   - **C'est prêt** : le récapitulatif de vos choix ;
+   - **Suivant** et **Précédent** passent d'une étape à l'autre ; **Terminer** enregistre le tout et ouvre le tableau de bord ; **Passer** garde les réglages par défaut. Tout reste modifiable à tout moment dans **Compte → Affichage**.
 
 Règles du mot de passe : **12 caractères** au minimum, avec une **minuscule**, une **majuscule**, un **chiffre** et un **symbole**. Une courte phrase marche très bien : `Café-du-matin-7h`.
 
