@@ -36,7 +36,7 @@ Ces choix sont enregistrés dans votre compte : vous les retrouvez sur tous vos 
 | Fond à motif | La première étiquette de la tâche (voir [Étiquettes et rappels](etiquettes-rappels.md)) |
 | Drapeau, cadre en pointillés | Échéance d'une tâche |
 | Petite icône de groupe | Tâche du calendrier d'une équipe |
-| Icône de personne et un nom | Tâche d'équipe attribuée à cette personne (« Vous » : à vous) ; « à accepter » ou « en attente » tant qu'elle n'est pas acceptée |
+| Icône de personne et un nom | Tâche d'équipe attribuée à cette personne (« Vous » : à vous ; « +2 » : et à deux autres personnes) ; « à accepter » ou « en attente » tant qu'elle n'est pas acceptée |
 | Petite cloche | Vous avez posé un rappel |
 | Deux blocs côte à côte | Deux tâches au même moment |
 | Texte barré, coche | Tâche faite |

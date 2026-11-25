@@ -5,7 +5,7 @@ import { Ban, Bell, BellRing, CalendarClock, CalendarOff, Check, Circle, Clock, 
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
-import { AssignBox } from "../components/AssignBox";
+import { Assignments } from "../components/AssignBox";
 import { absenceText } from "../components/AbsenceDialog";
 import { ErrorText } from "../components/Form";
 import { Halftone } from "../components/Halftone";
@@ -333,7 +333,7 @@ function ToDecide({ meId }: { meId: number }) {
         {q.data.map((t) => (
           <li key={t.id} className="space-y-1.5 rounded-lg bg-surface/80 p-2.5">
             <p className="font-medium">{t.title}</p>
-            <AssignBox task={t} meId={meId} compact />
+            <Assignments task={t} meId={meId} compact />
           </li>
         ))}
       </ul>

@@ -7,7 +7,7 @@ C'est la page d'accueil : **ce qu'il y a à faire**, d'un coup d'œil. Sur un gr
 Si un rappel sonne aujourd'hui (ou a sonné sans être traité), un bandeau l'affiche avant tout le reste. Par exemple : « Modifier le document contrat », rappel 1 jour avant l'échéance. Pour chacun : **Ouvrir** la tâche, **1 h** (revient dans une heure) ou **Vu**.
 
 ## À décider
-Si une tâche d'équipe vous est **attribuée**, ou si la personne à qui vous en avez attribué une **propose une autre date**, elle apparaît dans **À décider** : **Accepter**, **En attente**, **Proposer une autre date** ou **Refuser**. Voir [Travailler en équipe](equipe.md).
+Si une tâche d'équipe vous est **attribuée**, ou si une personne à qui vous en avez attribué une **propose une autre date**, elle apparaît dans **À décider** : **Accepter**, **En attente**, **Proposer une autre date** ou **Refuser**. Voir [Travailler en équipe](equipe.md).
 
 ## En haut : quatre chiffres et la journée
 Les chiffres portent sur **vos** tâches : les vôtres, et celles qui vous sont attribuées (pas celles des collègues de l'équipe).

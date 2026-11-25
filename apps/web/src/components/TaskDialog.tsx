@@ -1,11 +1,11 @@
 import type { MyTeam, ReminderInput, Task } from "@vaeom/shared";
-import { REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
+import { MAX_ASSIGNEES, REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Check, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
-import { AssignBox } from "./AssignBox";
+import { Assignments } from "./AssignBox";
 import { ErrorText, Field } from "./Form";
 import { LabelBadge } from "./LabelBadge";
 import { URGENCY } from "./Reminders";
@@ -15,6 +15,9 @@ const defaultAt = (date: string | null) => `${date ?? new Date(Date.now() + 864e
 
 /** `lockTeam` : calendrier imposé par la page (agenda personnel ou espace d'équipe), pas de choix du calendrier à la création. */
 export type Draft = { date: string | null; startTime?: string | null; endTime?: string | null; teamId?: number | null; lockTeam?: boolean };
+
+/** Recherche sans casse ni accents (« lea » trouve « Léa »). */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 
 const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 480, 960];
 
@@ -46,8 +49,9 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     labelIds: task?.labels.map((l) => l.id) ?? [] as number[],
     reminders: (task?.reminders.map(({ anchor, offsetMinutes, at, repeat, until, urgency }) => ({ anchor, offsetMinutes, at, repeat, until, urgency })) ?? []) as ReminderInput[],
     done: task?.status === "fait",
-    assigneeId: task?.assignment?.assigneeId ?? null as number | null,
+    assigneeIds: task?.assignees.map((a) => a.assigneeId) ?? [] as number[],
   }));
+  const [who, setWho] = useState(""); // recherche parmi les membres de l'équipe
   // Étiquettes du calendrier de la tâche : celles de l'équipe, ou les miennes (le serveur refuse tout mélange).
   const labels = useQuery({ queryKey: ["labels", f.teamId ?? "moi"], queryFn: () => api.labels(f.teamId ?? undefined) });
   // Étiquettes modifiables : tâche d'équipe avec « Modifier », ou tâche personnelle dont je suis le propriétaire (décidé par le serveur).
@@ -80,12 +84,13 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     mutationFn: () => {
       const content = { title: f.title, description: f.description, important: f.important, ...(canLabel ? { labelIds: f.labelIds } : {}) };
       const when = { ...timing, estimateMinutes: f.estimate };
-      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeId: f.teamId ? f.assigneeId : null, reminders: f.reminders });
+      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders });
       const p: Record<string, unknown> = { reminders: f.reminders };
       const status = f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status;
       if (task.canEdit) Object.assign(p, content, { status });
       else if (assignedToMe && status !== task.status) p.status = status; // la personne attribuée fait avancer sa tâche
-      if (task.canEdit && f.teamId && f.assigneeId !== (task.assignment?.assigneeId ?? null)) p.assigneeId = f.assigneeId;
+      const before = task.assignees.map((a) => a.assigneeId);
+      if (task.canEdit && f.teamId && (f.assigneeIds.length !== before.length || f.assigneeIds.some((id) => !before.includes(id)))) p.assigneeIds = f.assigneeIds;
       if (task.canReschedule) Object.assign(p, when);
       if (task.ownerId === meId && f.teamId !== task.teamId) p.teamId = f.teamId;
       return api.patchTask(task.id, p);
@@ -117,7 +122,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     if (f.title.trim() && !problem) save.mutate();
   };
   const readOnly = !!task && !task.canEdit;
-  const assignedToMe = !!task && task.assignment?.assigneeId === meId;
+  const assignedToMe = !!task && task.assignees.some((a) => a.assigneeId === meId);
   const canAssign = !!f.teamId && (!task || task.canEdit);
   const lockedTime = !!task && !task.canReschedule;
   const addable = teams.filter((t) => hasPerm(t.perms, "ajouter"));
@@ -135,7 +140,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
           <button type="button" className="btn-icon" onClick={requestClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
         </div>
         {task && <p className="-mt-3 text-sm text-ink-2">Par {task.ownerName}</p>}
-        {task?.assignment && <AssignBox task={task} meId={meId} />}
+        {task && <Assignments task={task} meId={meId} />}
         <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => set({ title: e.target.value })} />
 
         <Group title="Quand" hint="sans date : à planifier · sans heure : la journée">
@@ -250,21 +255,36 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
         {mine && addable.length > 0 && !(draft?.lockTeam && !task) && (
           <div>
             <label className="label" htmlFor="cal">Calendrier</label>
-            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null, assigneeId: null, labelIds: [] })}>
+            <select id="cal" className="input" value={f.teamId ?? ""} onChange={(e) => set({ teamId: e.target.value ? Number(e.target.value) : null, assigneeIds: [], labelIds: [] })}>
               <option value="">Le mien (privé)</option>
               {addable.map((t) => <option key={t.id} value={t.id}>Équipe {t.name}</option>)}
             </select>
           </div>
         )}
         {canAssign && (
-          <div>
-            <label className="label" htmlFor="assignee">Attribuer à <span className="font-normal text-ink-3">(facultatif)</span></label>
-            <select id="assignee" className="input" value={f.assigneeId ?? ""} disabled={!members.data} onChange={(e) => set({ assigneeId: e.target.value ? Number(e.target.value) : null })}>
-              <option value="">Personne en particulier</option>
-              {members.data?.list.filter((m) => hasPerm(m.perms, "voir")).map((m) => <option key={m.userId} value={m.userId}>{m.userId === meId ? `Moi (${m.displayName})` : m.displayName}</option>)}
-            </select>
-            {f.assigneeId && f.assigneeId !== meId && <p className="mt-1.5 text-sm text-ink-3">La personne accepte, met en attente ou propose une autre date ; le jour indiqué ci-dessus lui est proposé.</p>}
-          </div>
+          <fieldset>
+            <legend className="label">Attribuer à <span className="font-normal text-ink-3">(facultatif, {MAX_ASSIGNEES} personnes au plus)</span></legend>
+            <input type="search" className="input h-9" placeholder="Rechercher un membre" aria-label="Rechercher un membre de l'équipe" value={who} disabled={!members.data} onChange={(e) => setWho(e.target.value)} />
+            <ul className="mt-1.5 max-h-44 space-y-0.5 overflow-y-auto rounded-md border hairline p-1.5">
+              {members.data?.list.filter((m) => hasPerm(m.perms, "voir") && (f.assigneeIds.includes(m.userId) || fold(m.displayName).includes(fold(who)))).map((m) => {
+                const on = f.assigneeIds.includes(m.userId);
+                const full = !on && f.assigneeIds.length >= MAX_ASSIGNEES;
+                return (
+                  <li key={m.userId}>
+                    <label className={`flex items-center gap-2 rounded px-1.5 py-1 text-sm ${full ? "text-ink-3" : "hover:bg-surface-2/60"}`} title={full ? `${MAX_ASSIGNEES} personnes au plus` : undefined}>
+                      <input type="checkbox" className="size-4" checked={on} disabled={full}
+                        onChange={() => set({ assigneeIds: on ? f.assigneeIds.filter((x) => x !== m.userId) : [...f.assigneeIds, m.userId] })} />
+                      {m.userId === meId ? `Moi (${m.displayName})` : m.displayName}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-1.5 text-sm text-ink-3">
+              {f.assigneeIds.length === 0 ? "Personne en particulier." : `${f.assigneeIds.length} personne${f.assigneeIds.length > 1 ? "s" : ""} choisie${f.assigneeIds.length > 1 ? "s" : ""}.`}
+              {f.assigneeIds.some((id) => id !== meId) && " Chacune accepte, met en attente ou propose une autre date ; le jour indiqué ci-dessus lui est proposé."}
+            </p>
+          </fieldset>
         )}
         <div>
           <label className="label" htmlFor="desc">Notes <span className="font-normal text-ink-3">(facultatif)</span></label>

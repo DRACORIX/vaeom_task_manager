@@ -5,7 +5,7 @@ import { timezone } from "./settings.js";
 
 /**
  * Export complet des données d'une personne (RGPD, droit à la portabilité) : profil, préférences, étiquettes,
- * tâches dont elle est l'auteur (avec étiquettes et rappels), absences, demandes de support.
+ * tâches dont elle est l'auteur (avec étiquettes et rappels), attributions reçues (sa réponse), absences, demandes de support.
  * Jamais de haché de mot de passe, de session ni de donnée d'une autre personne (messages du support : les siens
  * et les réponses reçues, sans l'identité de qui a répondu).
  */
@@ -46,6 +46,13 @@ export function exportUser(db: Db, userId: number) {
     tasks,
     absences: all("SELECT type, start_date startDate, end_date endDate, period, note, created_at createdAt FROM absences WHERE user_id=? ORDER BY start_date", userId),
     teams: all("SELECT t.name, m.role FROM team_members m JOIN teams t ON t.id=m.team_id WHERE m.user_id=? ORDER BY t.name", userId),
+    // Tâches d'équipe qui lui sont attribuées : sa propre réponse (état, date qu'elle propose), sans l'identité des autres.
+    assignments: all(
+      `SELECT k.title task, tm.name team, x.state, x.assigned_at assignedAt, x.state_at stateAt,
+              CASE WHEN x.prop_by = x.user_id THEN x.prop_date END proposedDate, CASE WHEN x.prop_by = x.user_id THEN x.prop_start END proposedStart,
+              CASE WHEN x.prop_by = x.user_id THEN x.prop_end END proposedEnd
+         FROM task_assignees x JOIN tasks k ON k.id=x.task_id LEFT JOIN teams tm ON tm.id=k.team_id WHERE x.user_id=? ORDER BY x.assigned_at`, userId,
+    ),
     tickets,
   };
 }

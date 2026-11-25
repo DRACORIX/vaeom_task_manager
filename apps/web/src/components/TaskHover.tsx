@@ -115,12 +115,13 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
   const same = to.date === (t.date ?? "") && (!t.startTime || to.time === t.startTime);
   const done = t.status === "fait";
   const head = labelStyle(t.labels[0] ?? { fill: null, outline: null, pattern: "aucun", patternColor: "#000000", text: "auto" });
-  const a = t.assignment;
   const who = (id: number | null | undefined) => {
     const p = t.people.find((x) => x.id === id);
     return p ? <Avatar p={p} size={16} /> : <UserRound aria-hidden />;
   };
-  const state = a ? (a.state === "acceptee" ? "acceptée" : a.state === "en_attente" ? "en attente" : a.proposal ? "autre date proposée" : "à accepter") : "";
+  // État d'une attribution ; rien si le serveur ne me le montre pas (réponse d'une autre personne attribuée).
+  const state = (a: Task["assignees"][number]) =>
+    a.state === null ? "" : a.state === "acceptee" ? "acceptée" : a.state === "en_attente" ? "en attente" : a.proposal ? "autre date proposée" : "à accepter";
   return (
     <div>
       {/* En-tête : date et heure (plus claires), Ouvrir en haut à droite, titre en gras. */}
@@ -147,9 +148,13 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
           {t.estimateMinutes && <li><Hourglass aria-hidden /><span>Durée estimée : {formatDuration(t.estimateMinutes)}</span></li>}
           {t.reminders.length > 0 && <li><Bell aria-hidden /><span>{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""} (visibles de vous seul)</span></li>}
           <li>{who(t.ownerId)}<span>Créée par {t.ownerId === meId ? "vous" : t.ownerName}{assignedOn(t.createdAt)}</span></li>
-          {a && <li>{who(a.assigneeId)}<span>Attribuée à {a.assigneeId === meId ? "vous" : a.assigneeName}</span></li>}
-          {a && a.byId !== a.assigneeId && <li>{who(a.byId ?? t.ownerId)}<span>Attribuée par {a.byId === meId ? "vous" : a.byName}{assignedOn(a.assignedAt)}</span></li>}
-          {a && <li><Check aria-hidden /><span>Statut : {state}{a.state !== "proposee" || a.proposal ? assignedOn(a.stateAt) : ""}</span></li>}
+          {t.assignees.map((a) => (
+            <li key={a.assigneeId}>{who(a.assigneeId)}<span>
+              Attribuée à {a.assigneeId === meId ? "vous" : a.assigneeName}
+              {a.byId !== a.assigneeId && <> par {a.byId === meId ? "vous" : a.byName}</>}{assignedOn(a.assignedAt)}
+              {state(a) && <> · {state(a)}{a.state !== "proposee" || a.proposal ? assignedOn(a.stateAt) : ""}</>}
+            </span></li>
+          ))}
           {t.doneAt && <li><Check aria-hidden /><span>Faite{assignedOn(t.doneAt)}</span></li>}
         </ul>
         {moving && (

@@ -400,6 +400,44 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
           WHERE id = NEW.id;
         END;`,
   },
+  {
+    // Attribution à une ou plusieurs personnes : une ligne par personne attribuée, avec son propre état et sa propre
+    // contre-proposition de date. Les colonnes d'attribution de tasks (migrations 13 à 15) restent (append-only) mais ne
+    // sont plus ni lues ni écrites : leurs données sont reprises ici puis effacées ; leur index et leur déclencheur sont retirés.
+    // Identifiant 18 : la 17 (préférences v2, archivage) est développée en parallèle ; elles sont indépendantes.
+    id: 18,
+    name: "attribution-multiple",
+    sql: `
+      CREATE TABLE task_assignees(
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        state TEXT NOT NULL CHECK(state IN ('proposee','acceptee','en_attente')),
+        state_at TEXT,
+        prop_date TEXT,
+        prop_start TEXT,
+        prop_end TEXT,
+        prop_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        assigned_at TEXT NOT NULL,
+        PRIMARY KEY(task_id, user_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX task_assignees_user ON task_assignees(user_id, state);
+      -- « À décider » de la personne qui a attribué (contre-propositions reçues).
+      CREATE INDEX task_assignees_by ON task_assignees(assigned_by) WHERE assigned_by IS NOT NULL;
+      INSERT INTO task_assignees(task_id,user_id,assigned_by,state,state_at,prop_date,prop_start,prop_end,prop_by,assigned_at)
+        SELECT id, assignee_id, assigned_by, assign_state, coalesce(assign_state_at, assigned_at, updated_at),
+               prop_date, prop_start, prop_end, prop_by, coalesce(assigned_at, updated_at)
+        FROM tasks WHERE assignee_id IS NOT NULL AND assign_state IS NOT NULL AND team_id IS NOT NULL;
+      DROP TRIGGER IF EXISTS tasks_assign_state_at;
+      DROP INDEX IF EXISTS tasks_assignee;
+      UPDATE tasks SET assignee_id = NULL, assigned_by = NULL, assign_state = NULL, assigned_at = NULL, assign_state_at = NULL,
+        prop_date = NULL, prop_start = NULL, prop_end = NULL, prop_by = NULL
+        WHERE assignee_id IS NOT NULL OR assign_state IS NOT NULL OR prop_date IS NOT NULL OR assigned_by IS NOT NULL;
+      -- Moment du dernier changement d'état (acceptée, en attente, autre date proposée…), posé par la base.
+      CREATE TRIGGER task_assignees_state_at AFTER UPDATE OF state, prop_date ON task_assignees
+        WHEN NEW.state IS NOT OLD.state OR NEW.prop_date IS NOT OLD.prop_date
+        BEGIN UPDATE task_assignees SET state_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_id = NEW.task_id AND user_id = NEW.user_id; END;`,
+  },
 ];
 
 export class DowngradeError extends Error {}

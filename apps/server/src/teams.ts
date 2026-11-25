@@ -128,7 +128,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     db.prepare(
       "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
     ).run(id, userId, b.role, perms, now());
-    sweepAssignments(db); // droit « voir » retiré : ses attributions dans l'équipe tombent
+    sweepAssignments(db, { teamId: id }); // droit « voir » retiré : ses attributions dans l'équipe tombent
     audit(db, req, prev ? "equipe.droits" : "equipe.membre_ajoute", `${teamOr404(db, id).name} : ${u.username} (${b.role}, ${perms})`);
     return detail(db, id);
   });
@@ -143,7 +143,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     guardStaffTarget(req, userId, db.prepare("SELECT role, sub_admin FROM users WHERE id=?").get(userId) as { role: string; sub_admin: number });
     if (!isStaff(req.user!.role) && prev.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur retire un responsable");
     db.prepare("DELETE FROM team_members WHERE team_id=? AND user_id=?").run(id, userId);
-    sweepAssignments(db);
+    sweepAssignments(db, { teamId: id });
     audit(db, req, "equipe.membre_retire", `${t.name} : utilisateur ${userId}`);
     return detail(db, id);
   });
