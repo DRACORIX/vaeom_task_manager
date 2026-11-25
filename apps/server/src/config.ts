@@ -44,9 +44,13 @@ const Env = z.object({
   // Journal des requêtes (journal.db, base séparée) : rétention en jours ET plafond de lignes par table.
   JOURNAL_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90),
   JOURNAL_MAX_ROWS: z.coerce.number().int().min(1000).max(20_000_000).default(2_000_000),
+  // Taille maximale de journal.db (Mio) : au-delà, SQLite refuse d'écrire et les plus anciennes lignes sont purgées ; jamais le disque plein.
+  JOURNAL_MAX_MB: z.coerce.number().int().min(16).max(65_536).default(512),
   // Temps réel (GET /api/events) : connexions simultanées par utilisateur et pour toute l'instance.
   EVENTS_MAX_PER_USER: z.coerce.number().int().min(1).max(20).default(5),
-  EVENTS_MAX_TOTAL: z.coerce.number().int().min(1).max(20_000).default(2000),
+  // Une connexion = un descripteur de fichier : plafond 6000, sous LimitNOFILE=8192 (deploy/systemd/vaeom.service) avec
+  // une marge pour la base, le journal, les fichiers servis et les autres requêtes. Relever les deux ensemble.
+  EVENTS_MAX_TOTAL: z.coerce.number().int().min(1).max(6000).default(2000),
 });
 export type Config = z.infer<typeof Env>;
 

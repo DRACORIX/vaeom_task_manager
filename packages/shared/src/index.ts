@@ -446,7 +446,10 @@ export type Task = {
   archivedAt: string | null; // instant d'archivage (posé par le serveur), null = tâche active
   /** Personnes attribuées (ordre d'attribution), chacune avec son état. */
   assignees: Assignment[];
-  /** Compatibilité (anciens onglets) : mon attribution si j'en ai une, sinon la première ; null sans attribution. */
+  /**
+   * Compatibilité (onglets ouverts avant v0.16.0) : mon attribution si j'en ai une, sinon la première dont l'état m'est
+   * montré ; null sinon (jamais d'état null ici : l'ancien onglet le suppose connu). L'interface actuelle lit `assignees`.
+   */
   assignment: Assignment | null;
   /** Autres personnes concernées (auteur, personnes attribuées, qui les a attribuées), hors moi : pastilles. */
   people: Person[];

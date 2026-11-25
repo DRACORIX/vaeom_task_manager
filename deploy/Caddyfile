@@ -6,7 +6,8 @@
 {
 	# API d'administration sur un socket Unix (droits 0200, propriétaire caddy) et non sur localhost:2019 :
 	# aucun port TCP, inaccessible aux autres comptes locaux, et « systemctl reload caddy » reste possible
-	# (rechargement sans coupure, par exemple après renouvellement d'un certificat fourni).
+	# (rechargement de la configuration, par exemple après renouvellement d'un certificat fourni : les requêtes
+	# ordinaires ne sont pas coupées ; les flux temps réel le sont au plus tard 10 s après, voir grace_period).
 	admin unix//run/caddy/admin.sock
 	# Ne pas tenter d'installer l'autorité interne dans le magasin de certificats du système.
 	skip_install_trust
@@ -23,6 +24,10 @@
 	# HTTP/1.1 et HTTP/2 seulement : pas de HTTP/3, donc aucune écoute UDP.
 	servers {
 		protocols h1 h2
+		# Rechargement ou arrêt : l'ancienne configuration finit les requêtes en cours pendant 10 s au plus, puis ferme ce
+		# qui reste ouvert. Sans cette borne, chaque flux temps réel (jamais terminé) garderait l'ancienne configuration
+		# en mémoire indéfiniment. Les navigateurs se reconnectent seuls (délai croissant).
+		grace_period 10s
 	}
 }
 
@@ -44,7 +49,8 @@
 	redir @autre https://{$VAEOM_DOMAIN}{uri} permanent
 	# Application : boucle locale uniquement (127.0.0.1:8080), jamais exposée sur le réseau.
 	# Flux temps réel : transmis sans mise en tampon (chaque signal part aussitôt). Pas de délai de lecture :
-	# le battement de l'application (25 s) garde la connexion active ; un rechargement de Caddy la coupe, le navigateur se reconnecte.
+	# le battement de l'application (25 s) garde la connexion active. Un rechargement de Caddy laisse le flux à
+	# l'ancienne configuration, qui le ferme au bout de grace_period (10 s, bloc global) ; le navigateur se reconnecte.
 	handle /api/events {
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1

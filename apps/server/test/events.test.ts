@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { auth, createUser, makeApp, setupAdmin, type Session } from "./helpers.js";
+import { ORIGIN, auth, createUser, makeApp, setupAdmin, type Session } from "./helpers.js";
 
 type App = Awaited<ReturnType<typeof makeApp>>["app"];
 const opened: App[] = [];
@@ -113,7 +113,7 @@ describe("temps réel : GET /api/events (SSE)", () => {
     st2.close();
   });
 
-  it("fermé quand la session disparaît, expire ou que le compte est désactivé ou verrouillé (vérification groupée)", async () => {
+  it("fermé quand la session disparaît, expire ou que le compte est désactivé (vérification groupée) ; pas pour un verrouillage", async () => {
     const { app, db, port } = await live();
     await setupAdmin(app);
     const alice = await createUser(app, db, "alice");
@@ -124,19 +124,24 @@ describe("temps réel : GET /api/events (SSE)", () => {
     await Promise.all([sa, sb, sc, sd].map((s) => s.until(": connecte")));
     db.prepare("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username='alice')").run();
     db.prepare("UPDATE sessions SET expires_at='2000-01-01T00:00:00.000Z' WHERE user_id=(SELECT id FROM users WHERE username='bob')").run();
-    db.prepare("UPDATE users SET locked_until=? WHERE username='carol'").run(new Date(Date.now() + 15 * 60e3).toISOString());
+    // Verrouillage par les échecs de connexion d'un tiers : la session valide de carol garde son temps réel (comme l'API).
+    for (let i = 0; i < 10; i++) await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN, "x-forwarded-for": `10.1.0.${i}` }, payload: { username: "carol", password: "faux-mot-de-passe" } });
+    expect((db.prepare("SELECT locked_until l FROM users WHERE username='carol'").get() as { l: string | null }).l).not.toBeNull();
     app.events.revalidate();
-    await Promise.all([sa.ended, sb.ended, sc.ended]);
+    await Promise.all([sa.ended, sb.ended]);
     await tick();
-    expect(app.events.size).toBe(1); // dave
-    // Compte verrouillé : pas de nouveau flux.
-    expect((await stream(port, carol)).status).toBe(403);
+    expect(app.events.size).toBe(2); // carol, dave
+    expect((await app.inject({ url: "/api/notifications", headers: auth(carol) })).statusCode).toBe(200);
+    const c2 = await stream(port, carol);
+    expect(c2.status).toBe(200);
+    c2.close();
     db.prepare("UPDATE users SET disabled_at=? WHERE username='dave'").run(new Date().toISOString());
     app.events.revalidate();
     await sd.ended;
+    sc.close();
   });
 
-  it("limite par personne (la plus ancienne connexion est fermée) et limite globale (503)", async () => {
+  it("limite par personne : nouvelle connexion refusée (429), les ouvertes restent ; limite globale (503)", async () => {
     const { app, db, port } = await live({ EVENTS_MAX_PER_USER: "2", EVENTS_MAX_TOTAL: "3" });
     await setupAdmin(app);
     const alice = await createUser(app, db, "alice");
@@ -145,15 +150,82 @@ describe("temps réel : GET /api/events (SSE)", () => {
     await s1.until(": connecte");
     const s2 = await stream(port, alice);
     await s2.until(": connecte");
-    const s3 = await stream(port, alice);
-    await s3.until(": connecte");
-    await s1.ended; // la plus ancienne
+    // Au-delà : refus, sans fermer une connexion ouverte (sinon son onglet se reconnecterait et fermerait la suivante, sans fin).
+    for (let i = 0; i < 3; i++) expect((await stream(port, alice)).status).toBe(429);
+    await tick();
     expect(app.events.size).toBe(2);
+    app.events.heartbeat();
+    await s1.until("event: ping");
+    await s2.until("event: ping");
     const b1 = await stream(port, bob);
     expect(b1.status).toBe(200);
     const b2 = await stream(port, bob);
     expect(b2.status).toBe(503);
     expect(app.events.size).toBe(3);
+  });
+
+  it("le flux ne prolonge pas la session : ses (re)connexions ne comptent pas comme activité", async () => {
+    const { app, db, port } = await live();
+    await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    const old = new Date(Date.now() - 30 * 60e3).toISOString();
+    const sql = "FROM sessions WHERE user_id=(SELECT id FROM users WHERE username='alice')";
+    const seen = () => (db.prepare(`SELECT last_seen_at l ${sql}`).get() as { l: string }).l;
+    db.prepare(`UPDATE sessions SET last_seen_at=? WHERE id_hash IN (SELECT id_hash ${sql})`).run(old);
+    for (let i = 0; i < 3; i++) {
+      const s = await stream(port, alice);
+      expect(s.status).toBe(200);
+      s.close();
+      await tick();
+    }
+    expect(seen()).toBe(old);
+    // Une vraie requête de l'API, elle, prolonge la session.
+    await app.inject({ url: "/api/notifications", headers: auth(alice) });
+    expect(seen() > old).toBe(true);
+    // Session inactive au-delà du délai : le flux est refusé (401), comme l'API.
+    db.prepare(`UPDATE sessions SET last_seen_at='2000-01-01T00:00:00.000Z' WHERE id_hash IN (SELECT id_hash ${sql})`).run();
+    expect((await stream(port, alice)).status).toBe(401);
+  });
+
+  it("connexion ou inscription depuis un navigateur déjà connecté : les flux de l'ancienne session sont fermés aussitôt", async () => {
+    const { app, db, port } = await live();
+    await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    await createUser(app, db, "bob");
+    const sa = await stream(port, alice);
+    await sa.until(": connecte");
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN, cookie: alice.cookie }, payload: { username: "bob", password: "motdepasse-solide-2" } });
+    expect(login.statusCode).toBe(200);
+    await sa.ended;
+    const bob: Session = { cookie: String(login.headers["set-cookie"]).split(";")[0]!, csrf: login.json().csrfToken };
+    const sb = await stream(port, bob);
+    await sb.until(": connecte");
+    const reg = await app.inject({ method: "POST", url: "/api/auth/register", headers: { origin: ORIGIN, cookie: bob.cookie }, payload: { firstName: "Zoé", lastName: "Neuve", password: "Solide-Motdepasse-1" } });
+    expect(reg.statusCode).toBe(200);
+    await sb.ended;
+    await tick();
+    expect(app.events.size).toBe(0);
+  });
+
+  it("compte désactivé, supprimé ou mot de passe réinitialisé par l'administration : flux fermés aussitôt", async () => {
+    const { app, db, port } = await live();
+    const admin = await setupAdmin(app);
+    const ids: Record<string, number> = {};
+    const streams: Record<string, Stream> = {};
+    for (const n of ["alice", "bob", "carol"]) {
+      const s = await createUser(app, db, n);
+      ids[n] = (db.prepare("SELECT id FROM users WHERE username=?").get(n) as { id: number }).id;
+      streams[n] = await stream(port, s);
+      await streams[n].until(": connecte");
+    }
+    expect((await app.inject({ method: "POST", url: `/api/admin/users/${ids.alice}/desactiver`, headers: auth(admin) })).statusCode).toBe(200);
+    await streams.alice!.ended;
+    expect((await app.inject({ method: "DELETE", url: `/api/admin/users/${ids.bob}`, headers: auth(admin), payload: { confirm: "bob" } })).statusCode).toBe(204);
+    await streams.bob!.ended;
+    expect((await app.inject({ method: "POST", url: `/api/admin/users/${ids.carol}/reinitialiser-mdp`, headers: auth(admin) })).statusCode).toBe(200);
+    await streams.carol!.ended;
+    await tick();
+    expect(app.events.size).toBe(0);
   });
 
   it("mot de passe temporaire : pas de flux ; la connexion est journalisée à sa fermeture", async () => {

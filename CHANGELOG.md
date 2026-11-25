@@ -4,7 +4,8 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 
 ## v0.16.0f — 2026-11-25
 **Préférences d'affichage v2, archivage des tâches, attribution à plusieurs personnes, journal complet et temps réel**
-- **Relancer `install.sh` sur les serveurs existants** (Caddyfile : flux temps réel sans tampon ; `vaeom.service` : `LimitNOFILE`).
+- **Relancer `install.sh` sur les serveurs existants** (Caddyfile : flux temps réel sans tampon, `grace_period 10s` ; `vaeom.service` : `LimitNOFILE`).
+- **Premier passage de l'archivage, juste après la mise à jour** : les tâches faites ou annulées depuis plus d'une semaine (délai par défaut) sont archivées d'un coup ; elles restent consultables et restaurables dans « Archives » (Mes tâches, tâches d'équipe).
 
 **Corrigé**
 - « Enregistrer et commencer » (écran « Compte créé ») fonctionne dès le premier clic : le formulaire, recréé par la mise à jour optimiste, perdait la confirmation du serveur ; les erreurs serveur s'affichent désormais. Même correctif pour Compte → Affichage.
@@ -14,9 +15,9 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 
 **Ajouté**
 - Préférences d'affichage : jours non travaillés réglables (cases à cocher, samedi-dimanche par défaut), premier jour de la semaine, « Jours ouvrables seulement » remplace « Afficher les week-ends » (ancien réglage repris), dans l'agenda et le tableau de bord. Le bilan de la semaine commence au premier jour choisi (calcul serveur).
-- Archivage des tâches faites ou annulées après un délai réglable (immédiatement, 1 h, 1 jour, 1 semaine par défaut, 1 mois) ; tâche d'équipe : réglage de son auteur ; balayage serveur chaque minute par lots bornés. Vue « Archives » (Mes tâches, tâches d'équipe) : liste paginée, « Restaurer » (état inchangé, délai relancé ; droit « Modifier »). Les archivées sortent des listes, de l'agenda, du tableau de bord et de « à décider » ; le bilan compte encore les tâches faites dans la semaine.
+- Archivage des tâches faites ou annulées après un délai réglable (immédiatement, 1 h, 1 jour, 1 semaine par défaut, 1 mois) ; tâche d'équipe : réglage de son auteur ; balayage serveur chaque minute par lots bornés. Vue « Archives » (Mes tâches, tâches d'équipe) : liste paginée, « Restaurer » (état inchangé, délai relancé ; droit « Modifier »). Les archivées sortent des listes, de l'agenda, du tableau de bord et de « à décider » ; le bilan compte encore les tâches faites dans la semaine. Le premier passage archive les tâches terminées depuis plus d'une semaine.
 - Attribution d'une tâche d'équipe à plusieurs personnes (20 au plus) : chacune accepte, met en attente, propose une autre date ou refuse pour elle-même, chacune notifiée ; choix multiple avec recherche, une ligne par personne au survol, « Vous +2 » dans l'agenda. Une date proposée et acceptée s'applique à la tâche et est reproposée aux autres attribués.
-- Journal complet des requêtes (base séparée `journal.db`) : chaque requête (route paramétrée, statut, durée, compte, IP, taille), connexions, échecs (identifiant tronqué), verrouillages, déconnexions. Administration → Journal : onglet « Requêtes » filtrable.
+- Journal complet des requêtes (base séparée `journal.db`) : chaque requête (route paramétrée, statut, durée, compte, IP, taille), connexions, échecs (identifiant d'un compte existant seulement), verrouillages, déconnexions. Administration → Journal : onglet « Requêtes » filtrable.
 - Temps réel : cloche, invitations, tâches à décider et archives rafraîchies aussitôt (signal sans donnée, relecture par l'API, reconnexion à délai croissant). Archivage, restauration et changement des personnes attribuées préviennent les personnes concernées.
 - Page de connexion : la phrase « Administrateur, premier accès… » n'apparaît que tant que l'admin local ne s'est jamais connecté (booléen serveur).
 - Aide : bouton « Copier le lien de la documentation » pour un assistant IA (sélection du lien si la copie est refusée).
@@ -25,13 +26,24 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Une inscription depuis un navigateur déjà connecté supprime l'ancienne session, comme la connexion.
 - La réponse d'une personne attribuée n'est visible que d'elle, de qui a attribué, de l'auteur et des membres ayant « Modifier ».
 - Journal : jamais de mot de passe, jeton, cookie, corps ni query string ; écriture par lots hors requête, file bornée (pertes journalisées), rétention 90 jours + plafond de lignes (`JOURNAL_RETENTION_DAYS`, `JOURNAL_MAX_ROWS`), purge par lots. API `/api/admin/journal/requetes` et `/evenements` (admin, sous-admin ; noms lisibles calculés par le serveur), prête pour l'export CSV.
-- `GET /api/events` (SSE) authentifié par la session, battement 25 s, 5 connexions par personne, 2000 par instance ; fermé à la déconnexion, expiration, désactivation ou verrouillage. Caddyfile : `/api/events` sans compression ni tampon ; `vaeom.service` : `LimitNOFILE=8192`.
+- `GET /api/events` (SSE) authentifié par la session, battement 25 s, 5 connexions par personne, 2000 par instance ; fermé à la déconnexion, expiration, désactivation ou suppression du compte. Caddyfile : `/api/events` sans compression ni tampon ; `vaeom.service` : `LimitNOFILE=8192`.
+- Revue de sécurité de la v0.16.0 :
+  - Temps réel : au-delà de 5 flux par personne, la nouvelle connexion est refusée (429) au lieu de fermer la plus ancienne (boucle de reconnexion sans fin entre onglets) ; un seul flux par navigateur (verrou entre onglets, signaux relayés aux autres) ; compteur de tentatives remis à zéro après 30 s de connexion seulement, relecture complète au plus une fois par 30 s ; le flux ne prolonge plus la session (ses reconnexions ne sont pas une activité) ; 401 sur le flux = session expirée, retour à la page de connexion sans nouvel essai.
+  - Les flux de l'ancienne session sont fermés aussitôt à la connexion et à l'inscription depuis le même navigateur, ceux d'un compte désactivé, supprimé ou dont le mot de passe est réinitialisé par l'administration aussi. Un verrouillage (échecs de connexion d'un tiers) ne coupe plus le temps réel d'une session valide, comme l'API.
+  - Journal : `journal.db` plafonné (`JOURNAL_MAX_MB`, 512 Mio par défaut ; plein, il purge ses plus anciennes lignes et continue), purge complète par plages d'identifiants (plus de limite de tours), réponses 429 répétées d'une même adresse regroupées (une ligne puis un décompte par minute, mémoire bornée). Échec de connexion : l'identifiant tenté n'est gardé (audit et `journal.db`) que s'il désigne un compte existant, sinon « (inconnu) » ; lignes d'audit antérieures inchangées.
+  - `EVENTS_MAX_TOTAL` plafonné à 6000 (sous `LimitNOFILE=8192`, lien documenté). Caddy : `grace_period 10s` (un flux ouvert ne retient plus l'ancienne configuration après un rechargement).
+  - Onglets ouverts pendant la mise à jour : l'ancien champ `assigneeId` sur une tâche attribuée à plusieurs personnes est refusé (409 « rechargez la page ») au lieu d'écraser la liste ; `Task.assignment` n'a jamais d'état `null` (attribution dont l'état m'est montré, sinon `null`).
+  - Membre retiré d'une équipe (ou privé de « voir ») : ses notifications non lues sur les tâches de l'équipe qu'il ne voit plus sont supprimées et ses vues se relisent aussitôt.
 
 **Technique**
 - Migration 17 : `tasks.archive_from`, `tasks.archived_at`, trois index partiels. Migration 18 : table `task_assignees`, reprise des attributions ; anciennes colonnes d'attribution de `tasks` plus utilisées. Vérifiées depuis une base au schéma 16 et sur une base neuve.
 - API : `GET /api/tasks/archives`, `POST /api/tasks/:id/restaurer`, champ `archivedAt` ; `assigneeIds` (`assigneeId` accepté), `assigneeId` facultatif sur `/attribution`, `Task.assignees` (`Task.assignment` conservé). Export RGPD : `archivedAt` et section des attributions reçues.
 - Préférences : un `PATCH` avec l'ancienne clé `weekends` (onglet d'avant la mise à jour) est converti (`false` → `workdaysOnly: true`) puis ignoré, jamais enregistré.
 - Performance : plus de balayage global des attributions à chaque modification de tâche ; signaux d'archivage calculés en une requête par lot, une fois par passage et par personne ; plans d'exécution vérifiés par les tests (`raccords-v016.test.ts`).
+- Migration 19 : index partiels des échéances par calendrier (`tasks_owner_deadline`, `tasks_team_deadline`). `GET /api/tasks` (avec ou sans période) : candidates relevées par une UNION de branches indexées (auteur / équipes où j'ai « voir » × jour prévu / échéance), plus de balayage de `tasks` ; mêmes résultats (test d'équivalence sur un jeu varié) et plans vérifiés (`revue-v016.test.ts`).
+- Journal (`journal.db`, schéma 2) : index `events(actor COLLATE NOCASE, at)`, `events(ip, at)`, `requests(ip, at)`, `requests(route, at)` ; filtre « utilisateur » des événements en UNION de deux branches indexées au lieu d'un OR ; début de route en intervalle indexé (sensible à la casse, comme les routes).
+- Balayages d'attribution limités aux tâches du compte concerné (désactivation, suppression, retrait d'équipe, droits) ou de l'équipe supprimée ; « premier accès » de l'admin local calculé une seule fois puis mémorisé (plus de lecture de l'audit à chaque démarrage).
+- Temps réel côté navigateur : lecture du flux par `fetch` (statut connu : 401, 429, 503) au lieu d'`EventSource`.
 - ADR-008 (proposée) : gestion des certificats depuis l'administration.
 
 ## v0.15.2b — 2026-11-24

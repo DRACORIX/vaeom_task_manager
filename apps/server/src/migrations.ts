@@ -457,6 +457,16 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
         WHEN NEW.state IS NOT OLD.state OR NEW.prop_date IS NOT OLD.prop_date
         BEGIN UPDATE task_assignees SET state_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_id = NEW.task_id AND user_id = NEW.user_id; END;`,
   },
+  {
+    // Agenda et listes sur une période (GET /api/tasks?from&to) : une tâche y figure par son jour prévu OU son échéance.
+    // Les jours prévus sont déjà indexés par calendrier (tasks_owner_due, tasks_team_due) ; les échéances le sont ici,
+    // partiellement (seules les tâches qui en ont une), pour que chaque branche de la requête passe par un index.
+    id: 19,
+    name: "index-echeances",
+    sql: `
+      CREATE INDEX tasks_owner_deadline ON tasks(owner_id, deadline_date) WHERE deadline_date IS NOT NULL;
+      CREATE INDEX tasks_team_deadline ON tasks(team_id, deadline_date) WHERE deadline_date IS NOT NULL;`,
+  },
 ];
 
 export class DowngradeError extends Error {}

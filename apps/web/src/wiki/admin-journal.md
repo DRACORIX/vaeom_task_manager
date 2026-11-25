@@ -17,15 +17,16 @@ Un point rouge signale un événement à surveiller (échecs, verrouillages, ten
 ### Onglet Requêtes
 Chaque requête reçue par le serveur : date, méthode et **route** (par exemple `/api/tasks/:id`, jamais l'adresse complète ni ses paramètres), statut, durée, compte (ou « anonyme ») et adresse IP. Aucun mot de passe, jeton, cookie ni contenu de formulaire n'y est inscrit.
 
-- **Filtres** : période (du, au), compte (identifiant, ou `anonyme`), adresse IP, méthode, statut (`404`, ou une famille : `4xx`, `5xx`…), début de route (`/api/admin` par exemple). **Filtrer** applique, **Effacer** remet tout.
+- **Filtres** : période (du, au), compte (identifiant, ou `anonyme`), adresse IP, méthode, statut (`404`, ou une famille : `4xx`, `5xx`…), début de route (`/api/admin` par exemple, en minuscules comme les routes). **Filtrer** applique, **Effacer** remet tout.
 - **Plus anciennes** charge la page suivante (100 lignes à la fois).
-- Conservation : 90 jours, avec un plafond de lignes (les plus anciennes partent d'abord). Le journal est une base à part (`journal.db`), sans effet sur la vitesse de l'application.
+- Conservation : 90 jours, avec un plafond de lignes et de taille (512 Mio par défaut ; les plus anciennes partent d'abord) : le journal ne remplit jamais le disque. C'est une base à part (`journal.db`), sans effet sur la vitesse de l'application.
+- Requêtes refusées pour excès de débit (statut 429) : la première d'une adresse est inscrite, les suivantes sont comptées et résumées une fois par minute (événement `journal.429_regroupees`).
 - Accès : administrateurs et sous-administrateurs, comme l'onglet Événements.
 
-Les connexions, échecs, verrouillages et déconnexions y sont aussi recopiés (identifiant tenté tronqué à 32 caractères).
+Les connexions, échecs, verrouillages et déconnexions y sont aussi recopiés (identifiant tenté gardé seulement s'il désigne un compte existant, sinon « (inconnu) » : un identifiant inconnu peut être un mot de passe saisi dans le mauvais champ).
 
 ## Temps réel
-La cloche, les invitations d'équipe et les tâches à décider se mettent à jour d'elles-mêmes, sans recharger la page, dès qu'une notification arrive. Le serveur envoie seulement un signal (« relire les notifications ») ; le navigateur relit ensuite ce que la personne a le droit de voir. Après une coupure, la connexion se rétablit seule (délai croissant, jusqu'à une minute).
+La cloche, les invitations d'équipe et les tâches à décider se mettent à jour d'elles-mêmes, sans recharger la page, dès qu'une notification arrive. Le serveur envoie seulement un signal (« relire les notifications ») ; le navigateur relit ensuite ce que la personne a le droit de voir. Après une coupure, la connexion se rétablit seule (délai croissant, jusqu'à une minute). Les onglets d'un même navigateur partagent une seule connexion. Elle ne prolonge pas la session : sans activité, la session expire comme d'habitude et la page revient à la connexion.
 
 ## Mises à jour
 **Administration → Mises à jour.**

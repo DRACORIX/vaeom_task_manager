@@ -317,8 +317,8 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
           {!dl && t.startTime && <span className="shrink-0 tabular-nums opacity-80">{t.startTime}</span>}
           {dl && t.deadlineTime && <span className="shrink-0 tabular-nums opacity-80">{t.deadlineTime}</span>}
           <span className="min-w-[2.5rem] flex-1 truncate">{t.title}</span>
-          {!compact && t.assignment && <Assignee t={t} meId={c.meId} short />}
-          <AvatarStack people={t.people} size={compact ? 14 : 16} className={t.assignment && !compact ? "" : "ml-auto"} />
+          {!compact && t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}
+          <AvatarStack people={t.people} size={compact ? 14 : 16} className={t.assignees.length > 0 && !compact ? "" : "ml-auto"} />
           {!compact && team && <Users aria-hidden className="ml-auto size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
           {!compact && t.important && <Flame aria-hidden className="size-3.5 shrink-0 text-danger" strokeWidth={1.5} />}
           {!compact && t.reminders.length > 0 && <Bell aria-hidden className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
@@ -333,7 +333,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
  * état de mon attribution (ou de la première) si pas encore acceptée et si le serveur me le montre.
  */
 function Assignee({ t, meId, short = false }: { t: Task; meId: number; short?: boolean }) {
-  const a = t.assignment!;
+  const a = t.assignees.find((x) => x.assigneeId === meId) ?? t.assignees[0]!;
   const more = t.assignees.length > 1 ? ` +${t.assignees.length - 1}` : "";
   const name = `${a.assigneeId === meId ? "Vous" : a.assigneeName}${more}`;
   const pending = a.state !== null && a.state !== "acceptee";
@@ -634,12 +634,12 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
         className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
         {h < 40 ? (
-          <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignment && <Assignee t={t} meId={c.meId} short />}</span>
+          <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}</span>
         ) : (
           <>
             <span className="flex items-center gap-1 overflow-hidden whitespace-nowrap tabular-nums opacity-80">{dot}{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
             <span className="block truncate">{t.title}</span>
-            {t.assignment && <Assignee t={t} meId={c.meId} />}
+            {t.assignees.length > 0 && <Assignee t={t} meId={c.meId} />}
             {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}
             {/* Grande case (grand écran, longue tâche) : plus de détails, sans agrandir le texte. */}
             {h > 64 && t.labels.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{t.labels.slice(0, h > 120 ? 4 : 1).map((l) => <LabelBadge key={l.id} label={l} />)}</span>}

@@ -78,15 +78,18 @@ export function noteLogin(db: Db, userId: number) {
   if (setting(db, ADMIN_CONNECTED) !== "1" && setting(db, "admin_local_id") === String(userId)) setSetting(db, ADMIN_CONNECTED, "1");
 }
 
-/** Installations antérieures (avant v0.16.0) : l'admin local déjà connecté se lit dans le journal ou ses sessions. Une requête au démarrage. */
+/**
+ * Installations antérieures (avant v0.16.0) : l'admin local déjà connecté se lit dans le journal ou ses sessions. Calculé
+ * une seule fois puis mémorisé (« 1 » ou « 0 ») : plus aucune lecture du journal d'audit aux démarrages suivants.
+ */
 export function initFirstAccessFlag(db: Db) {
   const id = setting(db, "admin_local_id");
-  if (!id || setting(db, ADMIN_CONNECTED) === "1") return;
+  if (!id || setting(db, ADMIN_CONNECTED) !== undefined) return;
   const seen = db.prepare(
     `SELECT 1 FROM sessions WHERE user_id = ?1
      UNION ALL SELECT 1 FROM audit WHERE action = 'auth.connexion' AND actor = (SELECT username FROM users WHERE id = ?1) LIMIT 1`,
   ).get(Number(id));
-  if (seen) setSetting(db, ADMIN_CONNECTED, "1");
+  setSetting(db, ADMIN_CONNECTED, seen ? "1" : "0");
 }
 
 /** Affiche les identifiants initiaux une seule fois, puis les détruit. */

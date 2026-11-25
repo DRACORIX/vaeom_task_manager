@@ -33,7 +33,7 @@ describe("journal des requêtes (journal.db)", () => {
     expect(rows.every((r) => r.ip === "127.0.0.1")).toBe(true);
   });
 
-  it("connexions : réussie, échouée (identifiant tronqué, jamais le mot de passe), verrouillage, déconnexion", async () => {
+  it("connexions : réussie, échouée (identifiant d'un compte existant seulement, jamais le mot de passe), verrouillage, déconnexion", async () => {
     const { app, db } = await makeApp();
     const admin = await setupAdmin(app);
     await createUser(app, db, "alice");
@@ -46,7 +46,9 @@ describe("journal des requêtes (journal.db)", () => {
     expect(all).not.toContain(long);
     const ev = app.journal.read().prepare("SELECT action, actor, user_id FROM events ORDER BY id").all() as { action: string; actor: string | null; user_id: number | null }[];
     expect(ev.map((e) => e.action)).toEqual(expect.arrayContaining(["auth.connexion", "auth.echec", "auth.verrouillage", "auth.deconnexion"]));
-    expect(ev.find((e) => e.action === "auth.echec")!.actor).toBe(long.slice(0, 32));
+    // Identifiant sans compte : masqué (peut être un mot de passe mal placé) ; celui d'un compte existant est gardé.
+    expect(ev.find((e) => e.action === "auth.echec")!.actor).toBe("(inconnu)");
+    expect(ev.filter((e) => e.action === "auth.echec").map((e) => e.actor)).toContain("alice");
     expect(ev.find((e) => e.action === "auth.deconnexion")!.user_id).toBe(1);
   });
 
@@ -123,7 +125,7 @@ describe("journal des requêtes (journal.db)", () => {
     j.flush();
     const db = j.read();
     expect((db.prepare("SELECT count(*) n FROM requests").get() as { n: number }).n).toBe(3);
-    expect(db.prepare("SELECT action, detail FROM events").all()).toEqual([{ action: "journal.pertes", detail: "2 entrée(s) non journalisée(s) : file pleine" }]);
+    expect(db.prepare("SELECT action, detail FROM events").all()).toEqual([{ action: "journal.pertes", detail: "2 entrée(s) non journalisée(s) : file pleine ou journal plein" }]);
     j.close();
   });
 

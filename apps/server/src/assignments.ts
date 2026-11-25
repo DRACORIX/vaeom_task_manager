@@ -4,8 +4,17 @@ import type { Db } from "./db.js";
 const ACTIVE_MEMBER = (who: string) => `EXISTS (SELECT 1 FROM team_members m JOIN users u ON u.id = m.user_id
   WHERE m.team_id = t.team_id AND m.user_id = ${who} AND (m.perms & 1) = 1 AND u.disabled_at IS NULL)`;
 
-/** Limite du balayage : une tâche, ou les tâches d'une équipe ; sans limite, toutes les attributions. */
-export type SweepScope = { taskId?: number; teamId?: number };
+/** Limite du balayage : une tâche, des tâches, ou les tâches d'une équipe ; sans limite, toutes les attributions. */
+export type SweepScope = { taskId?: number; taskIds?: number[]; teamId?: number };
+
+/**
+ * Tâches attribuées où `userId` est une partie : personne attribuée, qui a attribué, ou auteur (partie par défaut).
+ * Trois branches indexées (task_assignees PK/(user_id), assigned_by, tasks(owner_id)) ; à relever AVANT une suppression.
+ */
+export const assignmentTasksOf = (db: Db, userId: number): number[] =>
+  (db.prepare(`SELECT task_id id FROM task_assignees WHERE user_id = ?1
+      UNION SELECT task_id FROM task_assignees WHERE assigned_by = ?1
+      UNION SELECT x.task_id FROM tasks t JOIN task_assignees x ON x.task_id = t.id WHERE t.owner_id = ?1`).all(userId) as { id: number }[]).map((r) => r.id);
 
 /**
  * Remet les attributions (table task_assignees) en cohérence après un changement d'équipe ou de compte (retrait d'un
@@ -17,8 +26,9 @@ export type SweepScope = { taskId?: number; teamId?: number };
  * limité à une tâche ou à une équipe quand l'appelant le sait.
  */
 export function sweepAssignments(db: Db, scope: SweepScope = {}) {
-  const where = scope.taskId ? "t.id = ?" : scope.teamId ? "t.team_id = ?" : "1";
-  const arg = scope.taskId ?? scope.teamId;
+  if (scope.taskIds && !scope.taskIds.length) return;
+  const where = scope.taskId ? "t.id = ?" : scope.taskIds ? "t.id IN (SELECT value FROM json_each(?))" : scope.teamId ? "t.team_id = ?" : "1";
+  const arg = scope.taskId ?? (scope.taskIds ? JSON.stringify(scope.taskIds) : scope.teamId);
   const args = arg ? [arg] : [];
   const tasks = `SELECT x.task_id FROM task_assignees x JOIN tasks t ON t.id = x.task_id WHERE ${where}`;
   db.prepare(`DELETE FROM task_assignees WHERE (task_id, user_id) IN (

@@ -10,10 +10,15 @@ import { HttpError } from "./http.js";
  * Temps réel (socle) : GET /api/events en Server-Sent Events.
  * - Authentifié par la session (cookie) comme toute route /api ; aucune donnée dans le flux : un simple signal
  *   { type } et le navigateur RELIT l'API (droits appliqués à la lecture, comme d'habitude).
- * - Bornes : EVENTS_MAX_PER_USER connexions par personne (la plus ancienne est fermée au-delà), EVENTS_MAX_TOTAL
- *   pour l'instance (refus 503 au-delà) ; client trop lent (tampon > MAX_BUFFER) : connexion fermée.
- * - Fermeture : déconnexion (immédiate), puis vérification groupée des sessions toutes les CHECK_MS (session
- *   supprimée, expirée, inactive, compte désactivé ou verrouillé) ; arrêt du serveur.
+ * - Bornes : EVENTS_MAX_PER_USER connexions par personne (refus 429 au-delà : la nouvelle connexion est refusée, les
+ *   ouvertes restent ; fermer la plus ancienne ferait reconnecter son onglet, qui fermerait à son tour la suivante :
+ *   boucle sans fin), EVENTS_MAX_TOTAL pour l'instance (refus 503 au-delà) ; client trop lent (tampon > MAX_BUFFER) :
+ *   connexion fermée. Le navigateur n'ouvre qu'un flux pour tous ses onglets (web/src/lib/live.ts).
+ * - Fermeture : déconnexion, nouvelle connexion ou inscription depuis le navigateur, compte désactivé ou supprimé
+ *   (immédiate), puis vérification groupée des sessions toutes les CHECK_MS (session supprimée, expirée, inactive,
+ *   compte désactivé) ; arrêt du serveur. Un compte verrouillé (échecs de connexion d'un tiers) garde ses sessions
+ *   valides, comme l'API : le verrouillage n'empêche que les nouvelles connexions.
+ * - Le flux ne compte pas comme activité : il ne prolonge pas la session (security.ts, last_seen_at).
  * - Battement (« event: ping ») toutes les HEARTBEAT_MS : garde la connexion ouverte à travers les mandataires.
  */
 
@@ -41,11 +46,11 @@ export class EventHub {
     return this.count;
   }
 
-  /** Nouvelle connexion ; null si l'instance est pleine. Au-delà de la limite par personne, la plus ancienne est fermée. */
-  open(userId: number, sid: string): PassThrough | null {
+  /** Nouvelle connexion ; "personne" si la personne a déjà sa limite de flux, "instance" si l'instance est pleine. */
+  open(userId: number, sid: string): PassThrough | "personne" | "instance" {
     const set = this.byUser.get(userId) ?? new Set<Conn>();
-    while (set.size >= this.cfg.EVENTS_MAX_PER_USER) this.drop(set.values().next().value!);
-    if (this.count >= this.cfg.EVENTS_MAX_TOTAL) return null;
+    if (set.size >= this.cfg.EVENTS_MAX_PER_USER) return "personne";
+    if (this.count >= this.cfg.EVENTS_MAX_TOTAL) return "instance";
     const conn: Conn = { userId, sidHash: hashSid(sid), stream: new PassThrough() };
     set.add(conn);
     this.byUser.set(userId, set);
@@ -102,13 +107,14 @@ export class EventHub {
     for (const set of [...this.byUser.values()]) for (const c of [...set]) this.send(c, "event: ping\ndata: {}\n\n");
   }
 
-  /** Ferme les flux d'une session (déconnexion). */
+  /** Ferme les flux d'une session (déconnexion ; ancienne session d'un navigateur à la connexion ou l'inscription). */
   closeSession(sid: string) {
     const h = hashSid(sid);
+    if (!this.count) return;
     for (const set of [...this.byUser.values()]) for (const c of [...set]) if (c.sidHash === h) this.drop(c);
   }
 
-  /** Ferme tous les flux d'une personne. */
+  /** Ferme tous les flux d'une personne (compte désactivé, supprimé, mot de passe réinitialisé). */
   closeUser(userId: number) {
     for (const c of [...(this.byUser.get(userId) ?? [])]) this.drop(c);
   }
@@ -123,9 +129,8 @@ export class EventHub {
     try {
       ok = new Set(
         (this.db.prepare(`SELECT s.id_hash h FROM sessions s JOIN users u ON u.id = s.user_id
-            WHERE s.id_hash IN (SELECT value FROM json_each(?)) AND u.disabled_at IS NULL AND s.expires_at > ? AND s.last_seen_at > ?
-              AND (u.locked_until IS NULL OR u.locked_until <= ?)`)
-          .all(JSON.stringify([...new Set(all.map((c) => c.sidHash))]), t.toISOString(), idle, t.toISOString()) as { h: string }[]).map((r) => r.h),
+            WHERE s.id_hash IN (SELECT value FROM json_each(?)) AND u.disabled_at IS NULL AND s.expires_at > ? AND s.last_seen_at > ?`)
+          .all(JSON.stringify([...new Set(all.map((c) => c.sidHash))]), t.toISOString(), idle) as { h: string }[]).map((r) => r.h),
       );
     } catch {
       return; // base momentanément indisponible : nouvel essai au prochain tour
@@ -147,14 +152,12 @@ export const hubOf = (db: Db) => registry.get(db);
 /** Bus interne : signale un événement aux personnes concernées (sans effet si aucune n'est connectée). */
 export const publish = (db: Db, userIds: Iterable<number>, event: LiveEvent) => registry.get(db)?.publish(userIds, event);
 
-export async function eventRoutes(app: FastifyInstance, db: Db, hub: EventHub) {
+export async function eventRoutes(app: FastifyInstance, hub: EventHub) {
   app.get("/api/events", async (req, reply) => {
     const u = req.user!;
-    // Compte verrouillé : pas de flux (la vérification périodique fermerait aussitôt la connexion).
-    const lock = db.prepare("SELECT locked_until l FROM users WHERE id=?").get(u.id) as { l: string | null } | undefined;
-    if (lock?.l && Date.parse(lock.l) > Date.now()) throw new HttpError(403, "Compte verrouillé");
     const stream = hub.open(u.id, u.sid);
-    if (!stream) throw new HttpError(503, "Trop de connexions en temps réel : réessayez plus tard");
+    if (stream === "personne") throw new HttpError(429, "Trop de connexions en temps réel pour ce compte");
+    if (stream === "instance") throw new HttpError(503, "Trop de connexions en temps réel : réessayez plus tard");
     req.raw.on("close", () => stream.destroy());
     return reply
       .header("Content-Type", "text/event-stream; charset=utf-8")

@@ -7,10 +7,11 @@ import { type Db, tx } from "./db.js";
 import { HttpError, noContent, parse } from "./http.js";
 import { initFirstAccessFlag, noteLogin } from "./bootstrap.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./passwords.js";
-import { COOKIE, createSession, destroySession, sha256, roleOf } from "./security.js";
+import { createSession, destroySession, dropBrowserSession, sha256, roleOf } from "./security.js";
 import { displayName } from "./users.js";
 
 const MAX_FAILS = 10;
+export const UNKNOWN_ACTOR = "(inconnu)";
 const LOCK_MINUTES = 15;
 const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip: string }) => `login:${req.ip}` };
 
@@ -33,7 +34,9 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
           .get(MAX_FAILS, MAX_FAILS, until, u.id) as { locked_until: string | null };
         if (r.locked_until === until) audit(db, req, "auth.verrouillage", `${MAX_FAILS} échecs`, u.username);
       }
-      audit(db, req, "auth.echec", locked ? "compte verrouillé" : "", body.username);
+      // Identifiant tenté conservé seulement s'il désigne un compte existant (alors sous son identifiant réel) : un
+      // identifiant inconnu peut être un mot de passe saisi dans le mauvais champ.
+      audit(db, req, "auth.echec", locked ? "compte verrouillé" : "", u ? u.username : UNKNOWN_ACTOR);
       throw new HttpError(401, "Identifiants invalides");
     }
     // Compte désactivé : dit seulement après un mot de passe correct (pas d'indice pour qui devine).
@@ -43,8 +46,7 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     }
     db.prepare("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?").run(u.id);
     noteLogin(db, u.id);
-    const old = req.cookies[COOKIE];
-    if (old) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
+    dropBrowserSession(db, req);
     const csrfToken = createSession(db, cfg, req, reply, u.id);
     audit(db, req, "auth.connexion", "", u.username);
     return { id: u.id, username: u.username, displayName: displayName(u), role: roleOf(u), csrfToken, mustChangePassword: u.must_change_password === 1 };

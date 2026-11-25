@@ -61,8 +61,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 MemoryMax=512M
 TasksMax=200
-# Une connexion temps réel (SSE) = un descripteur ouvert entre Caddy et l'application : marge au-dessus de
-# EVENTS_MAX_TOTAL (2000 par défaut), au lieu du plafond par défaut de 1024.
+# Une connexion temps réel (SSE) = un descripteur ouvert entre Caddy et l'application. EVENTS_MAX_TOTAL vaut 2000 par
+# défaut et ne peut dépasser 6000 (refusé au démarrage au-delà) : il reste toujours plus de 2000 descripteurs pour la
+# base, le journal, les fichiers servis et les autres requêtes. Relever cette limite avant de relever ce plafond (config.ts).
 LimitNOFILE=8192
 
 [Install]

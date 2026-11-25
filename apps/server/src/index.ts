@@ -62,7 +62,7 @@ pruneAudit(db);
 db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOString());
 
 // Journal des requêtes : base séparée dans DATA_DIR (même compte, mêmes droits), jamais bloquante au démarrage.
-const journal = openJournal(join(cfg.DATA_DIR, "journal.db"), { days: cfg.JOURNAL_RETENTION_DAYS, maxRows: cfg.JOURNAL_MAX_ROWS });
+const journal = openJournal(join(cfg.DATA_DIR, "journal.db"), { days: cfg.JOURNAL_RETENTION_DAYS, maxRows: cfg.JOURNAL_MAX_ROWS, maxBytes: cfg.JOURNAL_MAX_MB * 1024 * 1024 });
 const app = await buildApp(cfg, db, journal);
 await app.listen({ host: cfg.HOST, port: cfg.PORT });
 // Archivage des tâches terminées : un passage global par minute, par lots bornés (aucune boucle par personne).

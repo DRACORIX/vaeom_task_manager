@@ -14,6 +14,8 @@ const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export type SessionUser = { id: number; username: string; displayName: string; role: Role; csrfToken: string; mustChangePassword: boolean; sid: string };
 // Seules routes permises avec un mot de passe temporaire : se voir, le changer, se déconnecter.
+// Flux temps réel : ses (re)connexions automatiques ne sont pas une activité de la personne.
+const EVENTS_ROUTE = "/api/events";
 const TEMP_OK = new Set(["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/version"]);
 
 declare module "fastify" {
@@ -52,13 +54,22 @@ export function createSession(db: Db, cfg: Config, req: FastifyRequest, reply: F
   return csrf;
 }
 
+/** Supprime la session portée par le cookie de ce navigateur (connexion, inscription) et ferme ses flux temps réel. */
+export function dropBrowserSession(db: Db, req: FastifyRequest) {
+  const old = req.cookies[COOKIE];
+  if (!old || old.length >= 100) return;
+  db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
+  hubOf(db)?.closeSession(old);
+}
+
 export function destroySession(db: Db, reply: FastifyReply, sid: string) {
   db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(sid));
   hubOf(db)?.closeSession(sid); // flux temps réel de cette session fermés tout de suite
   reply.clearCookie(COOKIE, { path: "/", httpOnly: true, secure: true, sameSite: "strict" });
 }
 
-function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
+/** `touch` : la requête compte comme activité (prolonge la session inactive) ; pas le flux temps réel, qui se reconnecte seul. */
+function loadSession(db: Db, cfg: Config, sid: string, touch: boolean): SessionUser | null {
   const row = db
     .prepare(
       `SELECT s.user_id id, u.username, u.first_name, u.last_name, ${roleSql()} role, s.csrf_token csrfToken, u.must_change_password mcp, s.last_seen_at lastSeen, s.expires_at expires
@@ -71,7 +82,7 @@ function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
     db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(sid));
     return null;
   }
-  if (t - Date.parse(row.lastSeen) > 60e3) db.prepare("UPDATE sessions SET last_seen_at=? WHERE id_hash=?").run(now(), sha256(sid));
+  if (touch && t - Date.parse(row.lastSeen) > 60e3) db.prepare("UPDATE sessions SET last_seen_at=? WHERE id_hash=?").run(now(), sha256(sid));
   return { id: row.id, username: row.username, displayName: displayName(row), role: row.role, csrfToken: row.csrfToken, mustChangePassword: row.mcp === 1, sid };
 }
 
@@ -109,7 +120,7 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
   app.addHook("onRequest", async (req) => {
     if (!req.routeOptions.url?.startsWith("/api/")) return;
     const sid = req.cookies[COOKIE];
-    if (sid && sid.length < 100) req.user = loadSession(db, cfg, sid) ?? undefined;
+    if (sid && sid.length < 100) req.user = loadSession(db, cfg, sid, req.routeOptions.url !== EVENTS_ROUTE) ?? undefined;
 
     if (!SAFE.has(req.method)) {
       const origin = req.headers.origin;

@@ -57,6 +57,46 @@ const MY_TURN = `t.id IN (
 /** Requêtes exposées aux tests de plan d'exécution (index utilisés, pas de balayage complet). */
 export const TASK_SQL = { SELECT, MINE, MY_TURN } as const;
 
+export type TaskRange = { from?: string; to?: string; team?: number; owner?: number };
+
+/**
+ * GET /api/tasks : tâches non archivées visibles (SELECT), d'un calendrier ou par défaut de MES calendriers (le mien et
+ * mes équipes, sans les calendriers partagés), sur une période (jour prévu OU échéance dedans) si from et to sont donnés.
+ * Les candidates sont d'abord relevées par une UNION de branches indexées, sans fonction sur les colonnes indexées :
+ * calendrier (auteur : tasks_owner_due / tasks_owner_deadline ; équipe où j'ai « voir » : team_members_user puis
+ * tasks_team_due / tasks_team_deadline) × (jour prévu | échéance) ; la requête principale les lit par clé primaire
+ * et garde tous ses filtres (visibilité, archives, calendrier) : mêmes résultats qu'un filtre direct, sans balayer tasks.
+ * Paramètres numérotés : ?1 moi, puis ?2… dans l'ordre d'ajout.
+ */
+export function taskListSql(q: TaskRange, uid: number) {
+  const args: (string | number)[] = [uid];
+  const p = (v: string | number) => `?${args.push(v)}`;
+  const period = q.from && q.to ? { from: p(q.from), to: p(q.to) } : null;
+  // Une source (calendrier) → ses tâches de la période : deux branches (jour prévu, échéance), chacune servie par un index.
+  const branches = (from: string, where: string) =>
+    period
+      ? `SELECT k.id ${from} WHERE ${where} AND k.due_date BETWEEN ${period.from} AND ${period.to}
+         UNION SELECT k.id ${from} WHERE ${where} AND k.deadline_date IS NOT NULL AND k.deadline_date BETWEEN ${period.from} AND ${period.to}`
+      : `SELECT k.id ${from} WHERE ${where}`;
+  const owner = q.owner === undefined ? null : q.owner === uid ? "?1" : p(q.owner);
+  const team = q.team === undefined ? null : p(q.team);
+  const candidates = owner
+    ? branches("FROM tasks k", `k.owner_id = ${owner}`)
+    : team
+      ? branches("FROM tasks k", `k.team_id = ${team}`)
+      : `${branches("FROM tasks k", "k.owner_id = ?1")}
+         UNION ${branches("FROM team_members m2 JOIN tasks k ON k.team_id = m2.team_id", "m2.user_id = ?1 AND (m2.perms & 1) = 1")}`;
+  // Les tâches archivées ne sont lues que par la vue « Archives ».
+  let sql = `${SELECT} AND t.archived_at IS NULL AND t.id IN (${candidates})`;
+  if (team) sql += ` AND t.team_id = ${team}`;
+  // Calendrier personnel (le mien, ou partagé avec moi : la jointure SELECT vérifie le partage accepté) : tâches sans équipe.
+  if (owner) sql += ` AND t.owner_id = ${owner} AND t.team_id IS NULL`;
+  // Par défaut : mes calendriers (le mien et mes équipes), sans les calendriers partagés (pas dans ma charge).
+  else sql += " AND (t.owner_id = ?1 OR t.team_id IS NOT NULL)";
+  sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id LIMIT 2000";
+  return { sql, args };
+}
+
 const nameOf = (u: string | null, f: string | null, l: string | null) => (u ? displayName({ username: u, first_name: f ?? "", last_name: l ?? "" }) : "un compte supprimé");
 
 /** Droits effectifs : l'auteur a tout ; sinon ceux de son rôle dans l'équipe, ou ceux du partage de calendrier. */
@@ -301,7 +341,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         canLabel: r.team_id ? hasPerm(p, "modifier") : r.owner_id === uid,
         cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, createdAt: r.created_at, updatedAt: r.updated_at,
         assignees,
-        assignment: assignees.find((a) => a.assigneeId === uid) ?? assignees[0] ?? null,
+        // Compatibilité (onglets d'avant v0.16.0, qui supposent un état toujours connu) : mon attribution, sinon la
+        // première dont l'état m'est montré ; null si je n'en vois aucun (l'ancien onglet n'affiche alors pas d'attribution).
+        assignment: assignees.find((a) => a.assigneeId === uid) ?? assignees.find((a) => a.state !== null) ?? null,
         people: involved(r).flatMap((id) => people.get(id) ?? []),
         mine: assignees.length ? assignees.some((a) => a.assigneeId === uid) : r.owner_id === uid,
       };
@@ -309,31 +351,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   }
 
   app.get("/api/tasks", async (req) => {
-    const q = parse(Range, req.query);
     const uid = req.user!.id;
-    // Les tâches archivées ne sont lues que par la vue « Archives ».
-    let sql = `${SELECT} AND t.archived_at IS NULL`;
-    const args: (string | number)[] = [uid];
-    if (q.from && q.to) {
-      // Une tâche apparaît si son jour prévu OU son échéance tombe dans la période.
-      sql += " AND (t.due_date BETWEEN ? AND ? OR substr(coalesce(t.deadline_date, ''),1,10) BETWEEN ? AND ?)";
-      args.push(q.from, q.to, q.from, q.to);
-    }
-    if (q.team) {
-      sql += " AND t.team_id = ?";
-      args.push(q.team);
-    }
-    if (q.owner && q.owner !== uid) {
-      // Calendrier personnel partagé avec moi : ses tâches sans équipe (la jointure SELECT vérifie le partage accepté).
-      sql += " AND t.owner_id = ? AND t.team_id IS NULL";
-      args.push(q.owner);
-    } else if (q.owner === uid) {
-      sql += " AND t.owner_id = ?1 AND t.team_id IS NULL";
-    } else {
-      // Par défaut : mes calendriers (le mien et mes équipes), sans les calendriers partagés (pas dans ma charge).
-      sql += " AND (t.owner_id = ?1 OR t.team_id IS NOT NULL)";
-    }
-    sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC LIMIT 2000";
+    const { sql, args } = taskListSql(parse(Range, req.query), uid);
     return present(db.prepare(sql).all(...args) as Row[], uid, timezone(db));
   });
 
@@ -375,6 +394,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const cur = present([r], uid, tz)[0]!;
     const before = cur.assignees.map((a) => a.assigneeId);
     const isAssignee = before.includes(uid);
+    // Ancienne forme (onglet ouvert avant la mise à jour) : une seule personne. Sur une tâche qui en a plusieurs, elle
+    // écraserait la liste sans que l'onglet l'ait vue : refusée, l'onglet doit être rechargé.
+    if (p.assigneeId !== undefined && before.length > 1) throw new HttpError(409, "Cette tâche est attribuée à plusieurs personnes : rechargez la page");
     // Une personne attribuée fait avancer la tâche (statut) sans le droit « modifier ».
     const assigneeStatus = !!r.team_id && isAssignee && Object.keys(p).length > 0 && Object.keys(p).every((k) => k === "status");
     if (!assigneeStatus && ["title", "description", "status", "important", "labelIds", "cancelled"].some((k) => k in p)) need(r, uid, "modifier");

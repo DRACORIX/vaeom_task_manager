@@ -14,14 +14,21 @@ import { displayName } from "./users.js";
  * BATCH entrées) dans une transaction, hors du traitement de la requête. File bornée : au-delà, les entrées sont
  * perdues, comptées, et la perte est elle-même journalisée (événement « journal.pertes »).
  * Jamais de mot de passe, jeton, cookie, corps de requête ni query string : seulement la route paramétrée.
+ * Le journal ne remplit jamais le disque : taille plafonnée par SQLite (PRAGMA max_page_count, JOURNAL_MAX_MB), purge
+ * complète par plages d'identifiants (rétention, plafond de lignes, et les plus anciennes au-delà de 90 % de la taille),
+ * et les réponses 429 répétées d'une même adresse sont regroupées (une ligne, puis un décompte par minute).
  */
 
 export const QUEUE_MAX = 10_000;
 const BATCH = 500;
 const FLUSH_MS = 1000;
 const PRUNE_MS = 10 * 60e3;
-const PRUNE_BATCH = 5000;
-const PRUNE_ROUNDS = 20;
+const PRUNE_CHUNK = 5000; // lignes par instruction DELETE (plage d'identifiants) ; la purge va jusqu'au bout, en rendant la main entre deux plages
+const FULL_RATIO = 0.9; // au-delà de 90 % de la taille maximale : les plus anciennes lignes partent
+const FULL_DROP = 0.2; // … à raison de 20 % de chaque table
+const WAL_LIMIT = 64 * 1024 * 1024; // fichier -wal ramené à 64 Mio après chaque point de contrôle
+export const RATE_WINDOW_MS = 60_000; // 429 : une ligne par adresse et par minute, les suivantes comptées
+const RATE_MAX_IPS = 1000; // adresses suivies par fenêtre ; au-delà, un seul compteur global
 
 // Schéma versionné à part (PRAGMA user_version), append-only comme celui de la base métier.
 const SCHEMA: string[] = [
@@ -50,16 +57,26 @@ const SCHEMA: string[] = [
    );
    CREATE INDEX events_at ON events(at);
    CREATE INDEX events_user ON events(user_id, at);`,
+  // v0.16.0 (revue) : filtres de l'administration servis par index (personne par identifiant tenté, IP, début de route).
+  `CREATE INDEX events_actor ON events(actor COLLATE NOCASE, at);
+   CREATE INDEX events_ip ON events(ip, at);
+   CREATE INDEX requests_ip ON requests(ip, at);
+   CREATE INDEX requests_route ON requests(route, at);`,
 ];
 export const JOURNAL_SCHEMA = SCHEMA.length;
 
 type ReqEntry = { k: "r"; at: string; method: string; route: string; status: number; ms: number; userId: number | null; ip: string | null; size: number | null };
 type EvtEntry = { k: "e"; at: string; action: string; userId: number | null; actor: string | null; ip: string | null; detail: string };
+export type JournalOptions = { days: number; maxRows: number; maxBytes?: number; queueMax?: number };
+export const JOURNAL_MAX_BYTES = 512 * 1024 * 1024;
 
-function openFile(file: string): DatabaseSync {
+function openFile(file: string, maxBytes: number): DatabaseSync {
   const db = new DatabaseSync(file);
   try {
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000;");
+    // Taille plafonnée : au-delà, SQLite refuse d'écrire (SQLITE_FULL) au lieu de remplir le disque ; le journal purge alors.
+    const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    db.exec(`PRAGMA max_page_count=${Math.max(64, Math.floor(maxBytes / pageSize))}; PRAGMA journal_size_limit=${WAL_LIMIT};`);
     const v = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
     if (v > SCHEMA.length) throw new Error(`journal au schéma ${v}, application au schéma ${SCHEMA.length}`);
     for (let i = v; i < SCHEMA.length; i++) {
@@ -84,13 +101,18 @@ export class Journal {
   private queue: (ReqEntry | EvtEntry)[] = [];
   private dropped = 0;
   private scheduled = false;
+  private pruning = false;
   private timers: NodeJS.Timeout[] = [];
+  // 429 regroupées : adresse → réponses 429 non journalisées depuis le début de la fenêtre (la première l'est).
+  private limited = new Map<string, number>();
+  private limitedOther = 0;
+  private limitedSince = Date.now();
 
-  constructor(private db: DatabaseSync | null, private opts: { days: number; maxRows: number; queueMax?: number }) {
+  constructor(private db: DatabaseSync | null, private opts: JournalOptions) {
     if (!db) return;
     this.timers.push(setInterval(() => this.flush(), FLUSH_MS).unref());
-    this.timers.push(setInterval(() => this.prune(), PRUNE_MS).unref());
-    this.timers.push(setTimeout(() => this.prune(), 30e3).unref());
+    this.timers.push(setInterval(() => this.pruneInBackground(), PRUNE_MS).unref());
+    this.timers.push(setTimeout(() => this.pruneInBackground(), 30e3).unref());
   }
 
   get enabled() {
@@ -116,7 +138,19 @@ export class Journal {
     }
   }
 
+  /**
+   * Une requête. Réponse 429 (limite de débit) : seule la première d'une adresse dans la fenêtre RATE_WINDOW_MS est
+   * journalisée, les suivantes sont comptées puis résumées en une ligne « journal.429_regroupees » par adresse. Mémoire
+   * bornée : RATE_MAX_IPS adresses suivies, les autres dans un compteur unique.
+   */
   request(r: Omit<ReqEntry, "k" | "at">) {
+    if (r.status === 429 && this.db) {
+      const key = r.ip ?? "";
+      const n = this.limited.get(key);
+      if (n !== undefined) return void this.limited.set(key, n + 1);
+      if (this.limited.size >= RATE_MAX_IPS) return void this.limitedOther++;
+      this.limited.set(key, 0);
+    }
     this.push({ k: "r", at: new Date().toISOString(), ...r });
   }
 
@@ -124,25 +158,37 @@ export class Journal {
     this.push({ k: "e", at: new Date().toISOString(), ...e });
   }
 
+  /** Fin de fenêtre (ou fermeture) : un résumé par adresse ayant eu des 429 non journalisées, puis remise à zéro. */
+  private summarizeLimited(force: boolean) {
+    if (!force && Date.now() - this.limitedSince < RATE_WINDOW_MS) return;
+    const at = new Date().toISOString();
+    const line = (ip: string | null, detail: string) => this.queue.push({ k: "e", at, action: "journal.429_regroupees", userId: null, actor: null, ip, detail });
+    for (const [ip, n] of this.limited) if (n > 0) line(ip || null, `${n} autre(s) réponse(s) 429 de cette adresse non journalisée(s) une à une`);
+    if (this.limitedOther > 0) line(null, `${this.limitedOther} réponse(s) 429 d'autres adresses non journalisée(s) une à une`);
+    this.limited.clear();
+    this.limitedOther = 0;
+    this.limitedSince = Date.now();
+  }
+
   /** Vide la file par transactions de BATCH entrées. Synchrone : appelé par minuterie, jamais dans une requête. */
-  flush() {
+  flush(force = false) {
     this.scheduled = false;
     const db = this.db;
     if (!db) return;
+    this.summarizeLimited(force);
     if (this.dropped > 0) {
       const n = this.dropped;
       this.dropped = 0;
-      this.queue.push({ k: "e", at: new Date().toISOString(), action: "journal.pertes", userId: null, actor: null, ip: null, detail: `${n} entrée(s) non journalisée(s) : file pleine` });
+      this.queue.push({ k: "e", at: new Date().toISOString(), action: "journal.pertes", userId: null, actor: null, ip: null, detail: `${n} entrée(s) non journalisée(s) : file pleine ou journal plein` });
     }
     if (!this.queue.length) return;
     const all = this.queue;
     this.queue = [];
     const insR = db.prepare("INSERT INTO requests(at,method,route,status,ms,user_id,ip,size) VALUES(?,?,?,?,?,?,?,?)");
     const insE = db.prepare("INSERT INTO events(at,action,user_id,actor,ip,detail) VALUES(?,?,?,?,?,?)");
-    for (let i = 0; i < all.length; i += BATCH) {
-      const chunk = all.slice(i, i + BATCH);
+    const write = (chunk: (ReqEntry | EvtEntry)[]) => {
+      db.exec("BEGIN IMMEDIATE");
       try {
-        db.exec("BEGIN IMMEDIATE");
         for (const e of chunk) {
           if (e.k === "r") insR.run(e.at, e.method, e.route, e.status, e.ms, e.userId, e.ip, e.size);
           else insE.run(e.at, e.action, e.userId, e.actor, e.ip, e.detail);
@@ -154,29 +200,82 @@ export class Journal {
         } catch {
           // transaction déjà annulée
         }
-        this.dropped += chunk.length;
-        console.error(JSON.stringify({ msg: "journal : écriture impossible", err: err instanceof Error ? err.message : String(err) }));
+        throw err;
+      }
+    };
+    for (let i = 0; i < all.length; i += BATCH) {
+      const chunk = all.slice(i, i + BATCH);
+      try {
+        write(chunk);
+      } catch (e) {
+        let err = e;
+        // Taille maximale atteinte : les plus anciennes lignes partent (FULL_DROP de chaque table), puis nouvel essai ;
+        // au plus trois fois (alors plus de la moitié du journal a été libérée), sinon les entrées sont perdues et comptées.
+        let lost = true;
+        for (let attempt = 0; lost && attempt < 3 && isFull(err); attempt++) {
+          try {
+            this.prune(true);
+            write(chunk);
+            lost = false;
+          } catch (again) {
+            err = again;
+          }
+        }
+        if (lost) {
+          this.dropped += chunk.length;
+          console.error(JSON.stringify({ msg: "journal : écriture impossible", err: err instanceof Error ? err.message : String(err) }));
+        }
       }
     }
   }
 
-  /** Rétention : plus vieux que `days` OU au-delà de `maxRows` lignes par table. Par lots bornés (PRUNE_BATCH × PRUNE_ROUNDS). */
-  prune() {
+  /**
+   * Rétention, par plages d'identifiants (les identifiants croissent avec le temps) : part tout ce qui est plus vieux que
+   * `days`, au-delà de `maxRows` lignes par table, et, si le fichier dépasse FULL_RATIO de sa taille maximale, les FULL_DROP
+   * plus anciennes. Aucune limite de tours : chaque étape supprime au plus PRUNE_CHUNK lignes (une instruction courte) et
+   * rend le nombre supprimé, pour que la purge de fond rende la main entre deux étapes.
+   */
+  private *pruneSteps(full = false): Generator<number> {
     const db = this.db;
-    if (!db) return 0;
+    if (!db) return;
     const cutoff = new Date(Date.now() - this.opts.days * 864e5).toISOString();
-    let total = 0;
+    const pages = (p: string) => (db.prepare(`PRAGMA ${p}`).get() as Record<string, number>)[p]!;
+    const tight = full || pages("page_count") - pages("freelist_count") > FULL_RATIO * pages("max_page_count");
     for (const t of ["requests", "events"] as const) {
-      const max = (db.prepare(`SELECT max(id) m FROM ${t}`).get() as { m: number | null }).m ?? 0;
-      const capId = max - this.opts.maxRows; // les identifiants croissent : au plus maxRows lignes au-dessus de capId
-      const del = db.prepare(`DELETE FROM ${t} WHERE id IN (SELECT id FROM ${t} ORDER BY id LIMIT ${PRUNE_BATCH}) AND (id <= ? OR at < ?)`);
-      for (let i = 0; i < PRUNE_ROUNDS; i++) {
-        const n = Number(del.run(capId, cutoff).changes);
-        total += n;
-        if (n < PRUNE_BATCH) break; // les lignes les plus anciennes sont en tête : la suite est à garder
-      }
+      const r = db.prepare(`SELECT min(id) lo, max(id) hi FROM ${t}`).get() as { lo: number | null; hi: number | null };
+      if (r.lo === null || r.hi === null) continue;
+      const { lo, hi } = r;
+      // Première ligne récente (index sur at, une recherche) ; toutes celles d'avant sont plus vieilles que la rétention.
+      const recent = (db.prepare(`SELECT id FROM ${t} WHERE at >= ? ORDER BY at, id LIMIT 1`).get(cutoff) as { id: number } | undefined)?.id ?? hi + 1;
+      let keepFrom = Math.max(recent, hi - this.opts.maxRows + 1);
+      if (tight) keepFrom = Math.max(keepFrom, lo + Math.ceil((hi - lo + 1) * FULL_DROP));
+      const del = db.prepare(`DELETE FROM ${t} WHERE id >= ? AND id < ?`);
+      for (let a = lo; a < keepFrom; a += PRUNE_CHUNK) yield Number(del.run(a, Math.min(a + PRUNE_CHUNK, keepFrom)).changes);
     }
+  }
+
+  /** Purge complète, d'un seul tenant (tests ; full = journal plein, les plus anciennes partent). Renvoie le nombre de lignes supprimées. */
+  prune(full = false) {
+    let total = 0;
+    for (const n of this.pruneSteps(full)) total += n;
     return total;
+  }
+
+  /** Purge périodique : mêmes étapes, en rendant la main à la boucle d'événements entre deux plages. */
+  private pruneInBackground() {
+    if (this.pruning || !this.db) return;
+    this.pruning = true;
+    const steps = this.pruneSteps();
+    const next = () => {
+      try {
+        if (!this.db || steps.next().done) return void (this.pruning = false);
+      } catch (err) {
+        this.pruning = false;
+        return void console.error(JSON.stringify({ msg: "journal : purge impossible", err: err instanceof Error ? err.message : String(err) }));
+      }
+      setImmediate(next);
+    };
+    next();
   }
 
   read(): DatabaseSync {
@@ -187,20 +286,24 @@ export class Journal {
   close() {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
-    this.flush();
+    this.flush(true);
     this.db?.close();
     this.db = null;
   }
 }
 
+/** SQLITE_FULL (13) : base à sa taille maximale (max_page_count) ou disque plein. */
+const isFull = (e: unknown) => (e as { errcode?: number }).errcode === 13 || /full/i.test(e instanceof Error ? e.message : "");
+
 /**
  * Ouvre (ou crée) le journal. Le journal n'empêche jamais le démarrage : un fichier illisible ou d'un schéma plus récent
  * est mis de côté (renommé, jamais supprimé) et un journal neuf est créé ; en dernier recours, journalisation désactivée.
  */
-export function openJournal(file: string | null, opts: { days: number; maxRows: number; queueMax?: number }): Journal {
-  if (file === null) return new Journal(openFile(":memory:"), opts);
+export function openJournal(file: string | null, opts: JournalOptions): Journal {
+  const maxBytes = opts.maxBytes ?? JOURNAL_MAX_BYTES;
+  if (file === null) return new Journal(openFile(":memory:", maxBytes), opts);
   try {
-    const db = openFile(file);
+    const db = openFile(file, maxBytes);
     try {
       chmodSync(file, 0o640);
     } catch {
@@ -212,7 +315,7 @@ export function openJournal(file: string | null, opts: { days: number; maxRows: 
     console.error(JSON.stringify({ msg: "journal illisible ou plus récent : mis de côté", file: aside, err: e instanceof Error ? e.message : String(e) }));
     try {
       for (const suffix of ["", "-wal", "-shm"]) if (existsSync(file + suffix)) renameSync(file + suffix, aside + suffix);
-      return new Journal(openFile(file), opts);
+      return new Journal(openFile(file, maxBytes), opts);
     } catch (e2) {
       console.error(JSON.stringify({ msg: "journal désactivé", err: e2 instanceof Error ? e2.message : String(e2) }));
       return new Journal(null, opts);
@@ -260,23 +363,48 @@ function where(f: { du?: string; au?: string; ip?: string }, user: number | null
   return { cond, args, table };
 }
 
-/** Page suivante : (at, id) strictement avant ceux de la ligne curseur ; ordre (at, id) décroissant servi par les index. */
-function page<T extends { id: number }>(jdb: DatabaseSync, w: { cond: string[]; args: (string | number)[]; table: string }, cols: string, avant: number | undefined, limite: number): { rows: T[]; next: number | null } {
+type Where = { cond: string[]; args: (string | number)[]; table: string };
+/** Branche d'une UNION (filtre propre à la branche, chacune servie par son index). */
+type Arm = { cond: string; args: (string | number)[] };
+
+/**
+ * SQL d'une page : ordre (at, id) décroissant servi par les index. Avec des branches (`arms`), une UNION de sous-requêtes
+ * déjà triées et limitées (chacune par son index), puis triée et limitée à nouveau : jamais de OR entre deux index.
+ */
+export function pageSql(w: Where, cols: string, limite: number, arms?: Arm[]) {
+  const whereOf = (extra: string[]) => (extra.length ? `WHERE ${extra.join(" AND ")}` : "");
+  const order = `ORDER BY at DESC, id DESC LIMIT ?`;
+  if (!arms?.length) return { sql: `SELECT ${cols} FROM ${w.table} ${whereOf(w.cond)} ${order}`, args: [...w.args, limite + 1] };
+  const one = (a: Arm) => `SELECT * FROM (SELECT ${cols} FROM ${w.table} ${whereOf([a.cond, ...w.cond])} ${order})`;
+  return {
+    sql: `SELECT * FROM (${arms.map(one).join(" UNION ")}) ${order}`,
+    args: [...arms.flatMap((a) => [...a.args, ...w.args, limite + 1]), limite + 1],
+  };
+}
+
+/** Page suivante : (at, id) strictement avant ceux de la ligne curseur. */
+function page<T extends { id: number }>(jdb: DatabaseSync, w: Where, cols: string, avant: number | undefined, limite: number, arms?: Arm[]): { rows: T[]; next: number | null } {
   if (avant !== undefined) {
     const c = jdb.prepare(`SELECT at FROM ${w.table} WHERE id = ?`).get(avant) as { at: string } | undefined;
     if (!c) return { rows: [], next: null }; // ligne curseur purgée entre-temps
     w.cond.push("(at, id) < (?, ?)");
     w.args.push(c.at, avant);
   }
-  const sql = `SELECT ${cols} FROM ${w.table} ${w.cond.length ? `WHERE ${w.cond.join(" AND ")}` : ""} ORDER BY at DESC, id DESC LIMIT ?`;
-  const rows = jdb.prepare(sql).all(...w.args, limite + 1) as T[];
+  const { sql, args } = pageSql(w, cols, limite, arms);
+  const rows = jdb.prepare(sql).all(...args) as T[];
   const more = rows.length > limite;
   if (more) rows.pop();
   return { rows, next: more ? rows.at(-1)!.id : null };
 }
 
-/** Requêtes filtrées, une page. Conçu pour être réutilisé tel quel par un export CSV (parcours page à page). */
-export function queryRequests(jdb: DatabaseSync, f: z.infer<typeof RequestFilters>, user: number | null) {
+/**
+ * Début de route : intervalle [préfixe, préfixe + U+FFFF[ (index requests_route) au lieu d'un LIKE, que SQLite ne sert
+ * pas par un index ici. Sensible à la casse, comme les routes (motifs en minuscules, paramètres :camelCase).
+ */
+const ROUTE_END = "￿";
+
+/** Filtres des requêtes → SQL paramétré (exporté pour les tests de plan d'exécution). */
+export function requestsWhere(f: z.infer<typeof RequestFilters>, user: number | null): Where {
   const w = where(f, user, "requests");
   if (f.methode) { w.cond.push("method = ?"); w.args.push(f.methode); }
   if (f.statut) {
@@ -284,22 +412,40 @@ export function queryRequests(jdb: DatabaseSync, f: z.infer<typeof RequestFilter
     w.cond.push("status BETWEEN ? AND ?");
     w.args.push(lo, f.statut.endsWith("xx") ? lo + 99 : lo);
   }
-  if (f.route) { w.cond.push("route LIKE ? ESCAPE '\\'"); w.args.push(likePrefix(f.route)); }
+  if (f.route) { w.cond.push("route >= ? AND route < ?"); w.args.push(f.route, f.route + ROUTE_END); }
+  return w;
+}
+
+/**
+ * Filtres des événements. Personne : ses événements (user_id) ET ceux qui portent son identifiant (connexion échouée,
+ * sans session) : deux branches indexées (events_user, events_actor) réunies par UNION, au lieu d'un OR.
+ */
+export function eventsWhere(f: z.infer<typeof EventFilters>, user: number | null, username: string | null): { w: Where; arms?: Arm[] } {
+  const w = where(f, null, "events");
+  if (f.action) { w.cond.push("action LIKE ? ESCAPE '\\'"); w.args.push(likePrefix(f.action)); }
+  if (user === 0) w.cond.push("user_id IS NULL");
+  else if (user !== null) return { w, arms: [{ cond: "user_id = ?", args: [user] }, { cond: "actor = ? COLLATE NOCASE", args: [username ?? ""] }] };
+  return { w };
+}
+
+const REQ_COLS = "id, at, method, route, status, ms, user_id, ip, size";
+const EVT_COLS = "id, at, action, user_id, actor, ip, detail";
+
+/** Requêtes filtrées, une page. Conçu pour être réutilisé tel quel par un export CSV (parcours page à page). */
+export function queryRequests(jdb: DatabaseSync, f: z.infer<typeof RequestFilters>, user: number | null) {
   return page<{ id: number; at: string; method: string; route: string; status: number; ms: number; user_id: number | null; ip: string | null; size: number | null }>(
-    jdb, w, "id, at, method, route, status, ms, user_id, ip, size", f.avant, f.limite,
+    jdb, requestsWhere(f, user), REQ_COLS, f.avant, f.limite,
   );
 }
 
 export function queryEvents(jdb: DatabaseSync, f: z.infer<typeof EventFilters>, user: number | null, username: string | null) {
-  const w = where(f, null, "events");
-  // Un événement de connexion porte l'identifiant (actor) même quand la session n'existe pas encore.
-  if (user === 0) w.cond.push("user_id IS NULL");
-  else if (user !== null) { w.cond.push("(user_id = ? OR actor = ? COLLATE NOCASE)"); w.args.push(user, username ?? ""); }
-  if (f.action) { w.cond.push("action LIKE ? ESCAPE '\\'"); w.args.push(likePrefix(f.action)); }
+  const { w, arms } = eventsWhere(f, user, username);
   return page<{ id: number; at: string; action: string; user_id: number | null; actor: string | null; ip: string | null; detail: string }>(
-    jdb, w, "id, at, action, user_id, actor, ip, detail", f.avant, f.limite,
+    jdb, w, EVT_COLS, f.avant, f.limite, arms,
   );
 }
+
+export const JOURNAL_COLS = { requests: REQ_COLS, events: EVT_COLS } as const;
 
 /** Noms lisibles des comptes d'une page, en une requête sur la base métier (pas de N+1). */
 function names(db: Db, ids: (number | null)[]) {

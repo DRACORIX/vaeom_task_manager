@@ -1,4 +1,5 @@
-import { sweepAssignments } from "./assignments.js";
+import { assignmentTasksOf, sweepAssignments } from "./assignments.js";
+import { hubOf } from "./events.js";
 import type { FastifyInstance } from "fastify";
 import { type AdminUser, CreateUserBody, RoleInput, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { seedLabels } from "./labels.js";
 import { HttpError, IdParam, parse } from "./http.js";
 import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
-import { COOKIE, createSession, roleOf, sha256 } from "./security.js";
+import { createSession, dropBrowserSession, roleOf } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
 
 // Inscription : limitée par IP (anti-création de masse), en plus de la limite globale.
@@ -99,8 +100,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const u = await insertUser(db, b, b.password, false);
     audit(db, req, "compte.inscription", "", u.username);
     // Comme à la connexion : une session déjà présente dans ce navigateur (autre compte) est supprimée, jamais réutilisée.
-    const old = req.cookies[COOKIE];
-    if (old && old.length < 100) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
+    dropBrowserSession(db, req);
     const csrfToken = createSession(db, cfg, req, reply, u.id);
     return { id: u.id, username: u.username, displayName: displayName(u), role: roleOf(u), csrfToken, mustChangePassword: false };
   });
@@ -142,10 +142,11 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       }
       tx(db, () => {
         db.prepare("UPDATE users SET disabled_at=coalesce(disabled_at, ?) WHERE id=?").run(now(), id);
-        sweepAssignments(db);
+        sweepAssignments(db, { taskIds: assignmentTasksOf(db, id) }); // seulement les tâches où le compte est partie
         db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
         db.prepare("DELETE FROM team_invitations WHERE user_id=?").run(id);
       });
+      hubOf(db)?.closeUser(id); // flux temps réel coupés tout de suite
     } else if (action === "reactiver") {
       db.prepare("UPDATE users SET disabled_at=NULL, failed_logins=0, locked_until=NULL WHERE id=?").run(id);
     } else {
@@ -176,6 +177,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       db.prepare("UPDATE users SET password_hash=?, must_change_password=1, failed_logins=0, locked_until=NULL WHERE id=?").run(hash, id);
       db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
     });
+    hubOf(db)?.closeUser(id);
     audit(db, req, "admin.mdp_reinitialise", u.username);
     return reply.header("Cache-Control", "no-store").send({ user: toAdminUser(userOr404(id)), password });
   });
@@ -234,10 +236,13 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       if (!im.candidates.some((c) => c.id === b.transferTo)) throw new HttpError(400, "Cette personne doit être active et avoir le droit « Modifier » dans chaque équipe concernée");
     } else if (b.transferTo) throw new HttpError(400, "Aucune tâche d'équipe à transférer");
     tx(db, () => {
+      // Tâches où le compte est partie d'une attribution (relevées avant la suppression, qui efface ses lignes) : seules à revoir.
+      const taskIds = assignmentTasksOf(db, u.id);
       if (moved) db.prepare("UPDATE tasks SET owner_id=?, updated_at=? WHERE owner_id=? AND team_id IS NOT NULL").run(b.transferTo!, now(), u.id);
       db.prepare("DELETE FROM users WHERE id=?").run(u.id); // le reste suit (ON DELETE CASCADE) ; tickets : auteur effacé
-      sweepAssignments(db);
+      sweepAssignments(db, { taskIds });
     });
+    hubOf(db)?.closeUser(u.id);
     const to = b.transferTo ? displayName(userOr404(b.transferTo)) : "";
     audit(db, req, "admin.compte_supprime", `${u.username} : ${im.personalTasks} tâche(s) personnelle(s) supprimée(s)${moved ? `, ${moved} tâche(s) d'équipe confiée(s) à ${to} (sans ses étiquettes personnelles)` : ""}`);
     return reply.code(204).send();

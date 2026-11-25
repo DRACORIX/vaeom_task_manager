@@ -16,6 +16,8 @@ export const onUnauthorized = (cb: () => void) => {
   unauthorized = cb;
   return () => { unauthorized = () => {}; };
 };
+/** Même traitement qu'une réponse 401 de l'API (flux temps réel refusé pour session expirée : lib/live.ts). */
+export const signalUnauthorized = () => unauthorized();
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {

@@ -43,12 +43,13 @@ describe("admin local : nom lisible calculé par le serveur", () => {
     expect(notifs).toContain("Administrateur");
     expect(notifs).not.toContain(username);
 
-    // Journal : nom lisible à côté de l'identifiant ; null pour un identifiant sans compte.
+    // Journal : nom lisible à côté de l'identifiant ; identifiant sans compte masqué (« (inconnu) »), sans nom.
     await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN }, payload: { username: "inconnu", password: "x" } });
     const audit = (await app.inject({ url: "/api/admin/audit", headers: auth(adm) })).json() as { action: string; actor: string | null; actorName: string | null }[];
     expect(audit.find((a) => a.action === "auth.connexion")).toMatchObject({ actor: username, actorName: "Administrateur" });
     expect(audit.find((a) => a.action === "compte.inscription")).toMatchObject({ actorName: "Alice Durand" });
-    expect(audit.find((a) => a.actor === "inconnu")).toMatchObject({ actorName: null });
+    expect(audit.find((a) => a.action === "auth.echec")).toMatchObject({ actor: "(inconnu)", actorName: null });
+    expect(JSON.stringify(audit)).not.toContain(`"inconnu"`);
   });
 
   it("un autre compte sans nom garde son identifiant (seul l'admin local devient « Administrateur »)", async () => {
@@ -81,10 +82,16 @@ describe("page de connexion : phrase « premier accès » tant que l'admin local
     migrate(db, { dataDir: null, appVersion: "1.0.0" });
     db.prepare("INSERT INTO users(username,password_hash,role,created_at) VALUES('techid','x','admin',?)").run(new Date().toISOString());
     db.prepare("INSERT INTO settings(key,value) VALUES('admin_local_id',(SELECT id FROM users WHERE username='techid'))").run();
+    const flag = () => db.prepare("SELECT value FROM settings WHERE key='admin_local_connecte'").get();
     initFirstAccessFlag(db);
-    expect(db.prepare("SELECT value FROM settings WHERE key='admin_local_connecte'").get()).toBeUndefined();
+    expect(flag()).toEqual({ value: "0" }); // calculé une fois, mémorisé
+    // Démarrages suivants : le résultat mémorisé suffit, le journal d'audit n'est plus relu.
     db.prepare("INSERT INTO audit(at,actor,action,ip,detail) VALUES(?,?,?,?,?)").run(new Date().toISOString(), "techid", "auth.connexion", "127.0.0.1", "");
     initFirstAccessFlag(db);
-    expect(db.prepare("SELECT value FROM settings WHERE key='admin_local_connecte'").get()).toEqual({ value: "1" });
+    expect(flag()).toEqual({ value: "0" });
+    // Installation d'avant v0.16.0 (aucun résultat mémorisé) dont l'admin local s'est déjà connecté : lu dans le journal.
+    db.prepare("DELETE FROM settings WHERE key='admin_local_connecte'").run();
+    initFirstAccessFlag(db);
+    expect(flag()).toEqual({ value: "1" });
   });
 });

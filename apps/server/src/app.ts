@@ -46,7 +46,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   });
   app.decorate("routesList", routes);
 
-  const jr = journal ?? openJournal(null, { days: cfg.JOURNAL_RETENTION_DAYS, maxRows: cfg.JOURNAL_MAX_ROWS });
+  const jr = journal ?? openJournal(null, { days: cfg.JOURNAL_RETENTION_DAYS, maxRows: cfg.JOURNAL_MAX_ROWS, maxBytes: cfg.JOURNAL_MAX_MB * 1024 * 1024 });
   attachJournal(db, jr);
   const hub = new EventHub(db, cfg);
   attachHub(db, hub);
@@ -79,7 +79,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   await notificationRoutes(app, db);
   await avatarRoutes(app, db);
   await journalRoutes(app, db, jr);
-  await eventRoutes(app, db, hub);
+  await eventRoutes(app, hub);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });
