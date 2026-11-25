@@ -37,5 +37,6 @@ Demandez à un administrateur. Il vous donnera un **mot de passe temporaire**. �
 
 ## Sessions
 - Vous êtes déconnecté automatiquement après **60 minutes sans activité**, et au plus tard **12 heures** après la connexion.
-- Quand la session a expiré, la page revient d'elle-même à l'écran de **connexion**, avec un message ; une fois reconnecté, vous retrouvez la page où vous étiez.
+- Quand la session a expiré, la page revient d'elle-même à l'écran de **connexion** (adresse d'accueil `/`), avec un message ; une fois reconnecté, vous arrivez sur le **tableau de bord**.
+- Il n'y a qu'une page de connexion, à l'adresse d'accueil : toute autre adresse ouverte sans être connecté (un favori, un lien) y ramène.
 - Sur un poste partagé, cliquez sur **Déconnexion** en partant.

@@ -4,20 +4,25 @@ import { z } from "zod";
 import { audit } from "./audit.js";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
-import { displayName } from "./users.js";
+import { LOCAL_ADMIN_NAME, displayName } from "./users.js";
 
 /** Colonnes nécessaires pour présenter une personne (pastille) : nom, initiales, couleur attribuée, photo. */
 export const PERSON_COLS = "id, username, first_name, last_name, color_index, avatar_at, disabled_at";
 type PersonRow = { id: number; username: string; first_name: string; last_name: string; color_index: number | null; avatar_at: string | null; disabled_at: string | null };
 
-export const toPerson = (r: PersonRow): Person => ({
-  id: r.id,
-  name: displayName(r),
-  initials: initialsOf(r.first_name, r.last_name, r.username),
-  color: avatarColor(r.color_index ?? r.id),
-  // URL versionnée : la photo change d'adresse quand elle change (mise en cache sûre côté navigateur).
-  avatar: r.avatar_at && !r.disabled_at ? `/api/users/${r.id}/avatar?v=${encodeURIComponent(r.avatar_at)}` : null,
-});
+export const toPerson = (r: PersonRow): Person => {
+  const name = displayName(r);
+  const named = !!`${r.first_name}${r.last_name}`.trim();
+  return {
+    id: r.id,
+    name,
+    // Admin local sans nom : initiale de « Administrateur », jamais celles de son identifiant technique.
+    initials: !named && name === LOCAL_ADMIN_NAME ? "A" : initialsOf(r.first_name, r.last_name, r.username),
+    color: avatarColor(r.color_index ?? r.id),
+    // URL versionnée : la photo change d'adresse quand elle change (mise en cache sûre côté navigateur).
+    avatar: r.avatar_at && !r.disabled_at ? `/api/users/${r.id}/avatar?v=${encodeURIComponent(r.avatar_at)}` : null,
+  };
+};
 
 /** Personnes par identifiant (une seule requête), pour les pastilles des tâches. */
 export function peopleByIds(db: Db, ids: number[]): Map<number, Person> {

@@ -6,6 +6,7 @@ import type { Role } from "@vaeom/shared";
 import type { Config } from "./config.js";
 import { type Db, now } from "./db.js";
 import { HttpError } from "./http.js";
+import { displayName } from "./users.js";
 
 export const COOKIE = "__Host-vaeom_sid";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -58,10 +59,10 @@ export function destroySession(db: Db, reply: FastifyReply, sid: string) {
 function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
   const row = db
     .prepare(
-      `SELECT s.user_id id, u.username, trim(u.first_name || ' ' || u.last_name) displayName, ${roleSql()} role, s.csrf_token csrfToken, u.must_change_password mcp, s.last_seen_at lastSeen, s.expires_at expires
+      `SELECT s.user_id id, u.username, u.first_name, u.last_name, ${roleSql()} role, s.csrf_token csrfToken, u.must_change_password mcp, s.last_seen_at lastSeen, s.expires_at expires
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND u.disabled_at IS NULL`,
     )
-    .get(sha256(sid)) as (Omit<SessionUser, "sid" | "mustChangePassword"> & { mcp: number; lastSeen: string; expires: string }) | undefined;
+    .get(sha256(sid)) as (Omit<SessionUser, "sid" | "mustChangePassword" | "displayName"> & { first_name: string; last_name: string; mcp: number; lastSeen: string; expires: string }) | undefined;
   if (!row) return null;
   const t = Date.now();
   if (Date.parse(row.expires) < t || Date.parse(row.lastSeen) + cfg.SESSION_IDLE_MINUTES * 60e3 < t) {
@@ -69,7 +70,7 @@ function loadSession(db: Db, cfg: Config, sid: string): SessionUser | null {
     return null;
   }
   if (t - Date.parse(row.lastSeen) > 60e3) db.prepare("UPDATE sessions SET last_seen_at=? WHERE id_hash=?").run(now(), sha256(sid));
-  return { id: row.id, username: row.username, displayName: row.displayName || row.username, role: row.role, csrfToken: row.csrfToken, mustChangePassword: row.mcp === 1, sid };
+  return { id: row.id, username: row.username, displayName: displayName(row), role: row.role, csrfToken: row.csrfToken, mustChangePassword: row.mcp === 1, sid };
 }
 
 export async function security(app: FastifyInstance, db: Db, cfg: Config) {

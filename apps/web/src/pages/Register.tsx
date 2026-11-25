@@ -22,7 +22,7 @@ export function Register({ onDone }: { onDone: (m: Me) => void }) {
 
   if (created) {
     return (
-      <AuthShell title="Compte créé" intro={`Bienvenue, ${created.displayName}.`}>
+      <AuthShell wide title="Compte créé" intro={`Bienvenue, ${created.displayName}.`}>
         <div className="card space-y-2">
           <p className="text-ink-2">Votre identifiant de connexion</p>
           <p className="font-display text-2xl text-ink">{created.username}</p>

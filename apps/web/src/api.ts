@@ -40,7 +40,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 export const api = {
   login: (b: { username: string; password: string }) => req<Me>("POST", "/api/auth/login", b),
   register: (b: RegisterBody) => req<Me>("POST", "/api/auth/register", b),
-  registration: () => req<{ open: boolean }>("GET", "/api/auth/registration"),
+  registration: () => req<{ open: boolean; firstAccess: boolean }>("GET", "/api/auth/registration"),
   logout: () => req<void>("POST", "/api/auth/logout"),
   me: () => req<Me>("GET", "/api/auth/me"),
   person: () => req<Person>("GET", "/api/auth/personne"),

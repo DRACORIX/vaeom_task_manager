@@ -12,25 +12,31 @@ const STARTS: { id: WeekStart; label: string; hint: string }[] = [
 ];
 const ORDINAL = ["1re", "2e", "3e", "4e", "5e", "6e", "7e"];
 
-/** Réglages d'affichage : utilisés après l'inscription (questionnaire facultatif) et dans Compte. Validés par le serveur. */
+/** Réglages d'affichage : utilisés après l'inscription (questionnaire facultatif) et dans Compte. Validés par le serveur.
+ *  La mutation et l'état « Enregistré » vivent ici, hors du formulaire : celui-ci est recréé (clé) dès que les préférences
+ *  changent, y compris par la mise à jour optimiste de son propre envoi. S'ils vivaient dans le formulaire recréé, le rappel
+ *  de réussite (onSaved) et l'erreur seraient perdus : « Enregistrer et commencer » semblait refusé au premier clic. */
 export function PreferencesForm({ submitLabel = "Enregistrer", onSaved, extra }: { submitLabel?: string; onSaved?: () => void; extra?: ReactNode }) {
-  const { prefs, ready } = usePrefs();
+  const { prefs, ready, save, saving, error } = usePrefs();
+  const [saved, setSaved] = useState(false);
   if (!ready) return <p className="text-sm text-ink-3">Chargement…</p>;
-  return <Inner key={JSON.stringify(prefs)} initial={prefs} submitLabel={submitLabel} onSaved={onSaved} extra={extra} />;
+  const submit = (d: Draft) => save({ ...d, onboarded: true }, { onSuccess: () => { setSaved(true); onSaved?.(); } });
+  return <Inner key={JSON.stringify(prefs)} initial={prefs} submitLabel={submitLabel} extra={extra}
+    onSubmit={submit} saving={saving} error={error} saved={saved} onEdit={() => setSaved(false)} />;
 }
 
-function Inner({ initial, submitLabel, onSaved, extra }: { initial: Draft; submitLabel: string; onSaved?: () => void; extra?: ReactNode }) {
-  const { save, saving, error } = usePrefs();
+type InnerProps = { initial: Draft; submitLabel: string; extra?: ReactNode; onSubmit: (d: Draft) => void; saving: boolean; error: unknown; saved: boolean; onEdit: () => void };
+
+function Inner({ initial, submitLabel, extra, onSubmit, saving, error, saved, onEdit }: InnerProps) {
   const [f, setF] = useState<Draft>({ weekends: initial.weekends, weekStart: initial.weekStart, todayIndex: initial.todayIndex, dayStart: initial.dayStart, dayEnd: initial.dayEnd, workHoursOnly: initial.workHoursOnly, confirmMoves: initial.confirmMoves });
-  const [saved, setSaved] = useState(false);
   const problem = f.dayEnd <= f.dayStart ? "La fin de journée doit être après le début" : null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (problem) return;
-    save({ ...f, onboarded: true }, { onSuccess: () => { setSaved(true); onSaved?.(); } });
+    if (problem || saving) return; // double clic : un seul envoi
+    onSubmit(f);
   };
   const set = (p: Partial<Draft>) => {
-    setSaved(false);
+    onEdit();
     setF((x) => ({ ...x, ...p }));
   };
   return (

@@ -38,9 +38,10 @@ export function ErrorText({ error }: { error: unknown }) {
 }
 
 /** Écrans hors session : panneau tramé à gauche (≥ md), formulaire à droite. */
-export function AuthShell({ title, intro, children, footer }: { title: string; intro?: string; children: ReactNode; footer?: ReactNode }) {
+/** wide : contenu plus large (questionnaire « Compte créé ») ; sinon colonne étroite des formulaires de connexion. */
+export function AuthShell({ title, intro, children, footer, wide = false }: { title: string; intro?: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   return (
-    <div className="grid min-h-screen md:grid-cols-[minmax(320px,38%)_minmax(0,1fr)] xl:grid-cols-[560px_minmax(0,1fr)]">
+    <div className={`grid min-h-screen ${wide ? "md:grid-cols-[minmax(240px,28%)_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]" : "md:grid-cols-[minmax(320px,38%)_minmax(0,1fr)] xl:grid-cols-[560px_minmax(0,1fr)]"}`}>
       <aside className="relative hidden overflow-hidden border-r hairline bg-surface md:block">
         <Halftone shape="vague" cols={52} rows={72} className="absolute inset-0 h-full w-full text-dot" />
         <div className="relative flex h-full flex-col justify-between p-10">
@@ -50,8 +51,8 @@ export function AuthShell({ title, intro, children, footer }: { title: string; i
           </p>
         </div>
       </aside>
-      <main className="flex items-center justify-center px-6 py-12">
-        <div className="enter w-full max-w-[380px] space-y-6">
+      <main className="flex items-center justify-center px-4 py-12 sm:px-6">
+        <div className={`enter w-full space-y-6 ${wide ? "max-w-[44rem]" : "max-w-[380px]"}`}>
           <Brand className="md:hidden" />
           <div className="space-y-1.5">
             <h1>{title}</h1>

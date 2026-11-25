@@ -67,6 +67,28 @@ export async function ensureAdmin(db: Db, dataDir: string): Promise<boolean> {
   return created;
 }
 
+// Phrase « Administrateur, premier accès » de la page de connexion : affichée tant que l'admin local ne s'est jamais connecté.
+const ADMIN_CONNECTED = "admin_local_connecte";
+
+/** Vrai tant que l'admin local ne s'est jamais connecté (calculé par le serveur ; aucune autre information exposée). */
+export const adminFirstAccessPending = (db: Db) => !!setting(db, "admin_local_id") && setting(db, ADMIN_CONNECTED) !== "1";
+
+/** À la connexion réussie d'un compte : retient la première connexion de l'admin local (une écriture, une seule fois). */
+export function noteLogin(db: Db, userId: number) {
+  if (setting(db, ADMIN_CONNECTED) !== "1" && setting(db, "admin_local_id") === String(userId)) setSetting(db, ADMIN_CONNECTED, "1");
+}
+
+/** Installations antérieures (avant v0.16.0) : l'admin local déjà connecté se lit dans le journal ou ses sessions. Une requête au démarrage. */
+export function initFirstAccessFlag(db: Db) {
+  const id = setting(db, "admin_local_id");
+  if (!id || setting(db, ADMIN_CONNECTED) === "1") return;
+  const seen = db.prepare(
+    `SELECT 1 FROM sessions WHERE user_id = ?1
+     UNION ALL SELECT 1 FROM audit WHERE action = 'auth.connexion' AND actor = (SELECT username FROM users WHERE id = ?1) LIMIT 1`,
+  ).get(Number(id));
+  if (seen) setSetting(db, ADMIN_CONNECTED, "1");
+}
+
 /** Affiche les identifiants initiaux une seule fois, puis les détruit. */
 export function takeFirstAccess(dataDir: string): string | null {
   const f = join(dataDir, FIRST_ACCESS_FILE);

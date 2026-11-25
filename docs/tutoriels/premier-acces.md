@@ -24,9 +24,11 @@ sudo vaeom premier-acces
 **Ranger les trois éléments dans un gestionnaire de mots de passe** (KeePass, Bitwarden…). La clé de récupération se range à part : c'est la clé de secours.
 
 ## 2. Se connecter
-1. Ouvrir `https://<votre-domaine>`.
+1. Ouvrir `https://<votre-domaine>` : la page de connexion est à l'adresse d'accueil (toute autre adresse y redirige sans session). Elle rappelle la commande `premier-acces` **tant que l'administrateur créé à l'installation ne s'est jamais connecté** ; la phrase disparaît ensuite.
 2. Saisir l'identifiant et le mot de passe.
 3. Recommandé : **Compte → Changer le mot de passe**.
+
+Ce compte n'a ni prénom ni nom : partout où un nom est affiché (invitations, notifications, attributions, partages, journal), il apparaît comme « Administrateur », jamais par son identifiant technique. Pour un autre nom : **Compte → Profil**.
 
 ## 3. Accès perdu (mot de passe oublié, compte verrouillé)
 Sur le serveur :

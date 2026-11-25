@@ -23,3 +23,6 @@ Ces pages ne s'affichent que pour les administrateurs.
 - [Serveur : secours et sauvegardes](admin-serveur.md).
 
 > Raccourci : la touche `?` ouvre cette aide depuis n'importe quelle page (hors saisie).
+
+## Documentation complète et assistant IA
+Dans le menu de l'aide, **Copier le lien de la documentation** copie l'adresse du dépôt (documentation d'installation, tutoriels, choix techniques). Collez ce lien dans votre assistant IA avec votre question. Si le navigateur refuse la copie, le lien est sélectionné : faites Ctrl+C.

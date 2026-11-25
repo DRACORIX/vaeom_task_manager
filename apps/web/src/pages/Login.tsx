@@ -29,7 +29,7 @@ export function Login({ onDone, expired = false }: { onDone: (m: Me) => void; ex
       {expired && (
         <p role="status" className="flex items-start gap-2 rounded-lg border hairline bg-accent-soft/50 px-3 py-2.5 text-sm text-ink">
           <Clock3 aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" strokeWidth={1.75} />
-          Votre session a expiré (inactivité ou durée maximale). Reconnectez-vous : vous reviendrez sur la même page.
+          Votre session a expiré (inactivité ou durée maximale). Reconnectez-vous pour continuer.
         </p>
       )}
       <form className="space-y-4" onSubmit={submit}>
@@ -38,9 +38,12 @@ export function Login({ onDone, expired = false }: { onDone: (m: Me) => void; ex
         <ErrorText error={m.error} />
         <button className="btn-primary w-full" disabled={m.isPending}><LogIn aria-hidden />Se connecter</button>
       </form>
-      <p className="text-sm text-ink-3">
-        Administrateur, premier accès : identifiant et mot de passe affichés à l'installation (commande <code>premier-acces</code>).
-      </p>
+      {/* Seulement tant que l'admin local ne s'est jamais connecté (calculé par le serveur). */}
+      {reg.data?.firstAccess && (
+        <p className="text-sm text-ink-3">
+          Administrateur, premier accès : identifiant et mot de passe affichés à l'installation (commande <code>premier-acces</code>).
+        </p>
+      )}
     </AuthShell>
   );
 }

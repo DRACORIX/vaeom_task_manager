@@ -1,6 +1,7 @@
 import { isStaff } from "@vaeom/shared";
 import type { Me } from "@vaeom/shared";
 import { useNavigate, useParams } from "react-router";
+import { DocLink } from "../components/DocLink";
 import { Markdown } from "../components/Markdown";
 
 // Wiki embarqué : chaque page commence par <!-- titre: … | public: tous|admin | ordre: N -->.
@@ -43,6 +44,7 @@ export function Help({ me }: { me: Me }) {
             </ul>
           </div>
         ))}
+        <DocLink />
       </nav>
       <article className="card max-w-3xl px-8 py-7">
         <Markdown source={current.body} onNavigate={(slug) => go(pages.some((p) => p.slug === slug) ? slug : "accueil")} />
