@@ -14,6 +14,19 @@
 
 Un point rouge signale un événement à surveiller (échecs, verrouillages, tentatives refusées).
 
+### Onglet Requêtes
+Chaque requête reçue par le serveur : date, méthode et **route** (par exemple `/api/tasks/:id`, jamais l'adresse complète ni ses paramètres), statut, durée, compte (ou « anonyme ») et adresse IP. Aucun mot de passe, jeton, cookie ni contenu de formulaire n'y est inscrit.
+
+- **Filtres** : période (du, au), compte (identifiant, ou `anonyme`), adresse IP, méthode, statut (`404`, ou une famille : `4xx`, `5xx`…), début de route (`/api/admin` par exemple). **Filtrer** applique, **Effacer** remet tout.
+- **Plus anciennes** charge la page suivante (100 lignes à la fois).
+- Conservation : 90 jours, avec un plafond de lignes (les plus anciennes partent d'abord). Le journal est une base à part (`journal.db`), sans effet sur la vitesse de l'application.
+- Accès : administrateurs et sous-administrateurs, comme l'onglet Événements.
+
+Les connexions, échecs, verrouillages et déconnexions y sont aussi recopiés (identifiant tenté tronqué à 32 caractères).
+
+## Temps réel
+La cloche, les invitations d'équipe et les tâches à décider se mettent à jour d'elles-mêmes, sans recharger la page, dès qu'une notification arrive. Le serveur envoie seulement un signal (« relire les notifications ») ; le navigateur relit ensuite ce que la personne a le droit de voir. Après une coupure, la connexion se rétablit seule (délai croissant, jusqu'à une minute).
+
 ## Mises à jour
 **Administration → Mises à jour.**
 - **Automatiques** si l'option a été choisie à l'installation : au démarrage du service de mise à jour, puis toutes les 6 heures. Vaeom passe directement à la dernière version publiée.

@@ -1,4 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { JOURNAL_METHODS } from "@vaeom/shared";
+import { Filter, History, ListTree, RotateCcw, ShieldAlert } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { ErrorText, PageHeader } from "../components/Form";
 
@@ -37,11 +41,36 @@ const LABELS: Record<string, string> = {
 };
 const ALERT = new Set(["auth.echec", "auth.verrouillage", "installation.reset_refuse"]);
 
+const TABS = [
+  { id: "evenements", label: "Événements", icon: ShieldAlert },
+  { id: "requetes", label: "Requêtes", icon: ListTree },
+] as const;
+
 export function Audit() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("onglet") === "requetes" ? "requetes" : "evenements";
+  return (
+    <>
+      <PageHeader title="Journal" intro={tab === "requetes"
+        ? "Chaque requête reçue par le serveur : route, statut, durée, compte et adresse. Conservation : 90 jours au plus."
+        : "Les 200 derniers événements de sécurité. Conservation : 365 jours."} />
+      <div role="tablist" aria-label="Journal" className="mb-5 flex flex-wrap gap-1 border-b hairline">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setParams(t.id === "evenements" ? {} : { onglet: t.id }, { replace: true })}
+            className={`-mb-px flex h-10 items-center gap-2 border-b-2 px-3 text-[0.9375rem] transition-colors duration-200 [&_svg]:size-[18px] [&_svg]:stroke-[1.5] ${tab === t.id ? "border-accent text-ink" : "border-transparent text-ink-2 hover:text-ink"}`}>
+            <t.icon aria-hidden />{t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel">{tab === "requetes" ? <Requests /> : <SecurityEvents />}</div>
+    </>
+  );
+}
+
+function SecurityEvents() {
   const q = useQuery({ queryKey: ["audit"], queryFn: api.audit });
   return (
     <>
-      <PageHeader title="Journal" intro="Les 200 derniers événements de sécurité. Conservation : 365 jours." />
       <ErrorText error={q.error} />
       <div className="card overflow-x-auto p-0">
         <table className="w-full text-left text-[0.9375rem]">
@@ -75,6 +104,100 @@ export function Audit() {
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+type Filters = { du: string; au: string; utilisateur: string; methode: string; statut: string; route: string; ip: string };
+const EMPTY: Filters = { du: "", au: "", utilisateur: "", methode: "", statut: "", route: "", ip: "" };
+const STATUTS = ["2xx", "3xx", "4xx", "5xx", "401", "403", "404", "429"];
+
+/** Filtres saisis → paramètres de l'API (champs vides non envoyés ; dates locales converties en UTC). Le serveur valide tout. */
+function toQuery(f: Filters, avant?: number) {
+  const v = (x: string) => x.trim() || undefined;
+  const at = (x: string) => (x ? new Date(x).toISOString() : undefined);
+  return { du: at(f.du), au: at(f.au), utilisateur: v(f.utilisateur), methode: v(f.methode), statut: v(f.statut), route: v(f.route), ip: v(f.ip), avant, limite: 100 };
+}
+
+function Requests() {
+  const [draft, setDraft] = useState<Filters>(EMPTY);
+  const [applied, setApplied] = useState<Filters>(EMPTY);
+  const q = useInfiniteQuery({
+    queryKey: ["journal-requetes", applied],
+    queryFn: ({ pageParam }) => api.journalRequests(toQuery(applied, pageParam)),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+  });
+  const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
+  const set = (k: keyof Filters) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setApplied(draft);
+  };
+  return (
+    <>
+      <form onSubmit={submit} className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Filtrer les requêtes">
+        <label className="text-sm text-ink-2">Du<input className="input mt-1" type="datetime-local" value={draft.du} onChange={set("du")} /></label>
+        <label className="text-sm text-ink-2">Au<input className="input mt-1" type="datetime-local" value={draft.au} onChange={set("au")} /></label>
+        <label className="text-sm text-ink-2">Compte<input className="input mt-1" maxLength={64} placeholder="identifiant ou « anonyme »" value={draft.utilisateur} onChange={set("utilisateur")} /></label>
+        <label className="text-sm text-ink-2">Adresse IP<input className="input mt-1" maxLength={64} value={draft.ip} onChange={set("ip")} /></label>
+        <label className="text-sm text-ink-2">Méthode
+          <select className="input mt-1" value={draft.methode} onChange={set("methode")}>
+            <option value="">Toutes</option>
+            {JOURNAL_METHODS.map((m) => <option key={m}>{m}</option>)}
+          </select>
+        </label>
+        <label className="text-sm text-ink-2">Statut
+          <select className="input mt-1" value={draft.statut} onChange={set("statut")}>
+            <option value="">Tous</option>
+            {STATUTS.map((s) => <option key={s}>{s}</option>)}
+          </select>
+        </label>
+        <label className="text-sm text-ink-2">Route (début)<input className="input mt-1" maxLength={200} placeholder="/api/tasks" value={draft.route} onChange={set("route")} /></label>
+        <div className="flex items-end gap-2">
+          <button className="btn-primary"><Filter aria-hidden />Filtrer</button>
+          <button type="button" className="btn-ghost" onClick={() => { setDraft(EMPTY); setApplied(EMPTY); }}><RotateCcw aria-hidden />Effacer</button>
+        </div>
+      </form>
+      <ErrorText error={q.error} />
+      <div className="card overflow-x-auto p-0">
+        <table className="w-full text-left text-[0.9375rem]">
+          <thead className="border-b hairline text-sm text-ink-2">
+            <tr>
+              <th scope="col" className="px-5 py-3 font-medium">Date</th>
+              <th scope="col" className="px-5 py-3 font-medium">Requête</th>
+              <th scope="col" className="px-5 py-3 font-medium">Statut</th>
+              <th scope="col" className="px-5 py-3 font-medium">Durée</th>
+              <th scope="col" className="px-5 py-3 font-medium">Compte</th>
+              <th scope="col" className="px-5 py-3 font-medium">Adresse</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="border-b hairline transition-colors duration-200 last:border-0 hover:bg-surface-2/50">
+                <td className="px-5 py-2.5 whitespace-nowrap text-ink-2 tabular-nums">{new Date(r.at).toLocaleString("fr-FR")}</td>
+                <td className="px-5 py-2.5"><span className="text-ink-2">{r.method}</span> <span className="break-all">{r.route}</span></td>
+                <td className="px-5 py-2.5 tabular-nums">
+                  <span className="flex items-center gap-2">
+                    <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${r.status >= 500 ? "bg-danger" : "bg-control"}`} />
+                    {r.status}
+                    {r.status >= 500 && <span className="sr-only"> (erreur serveur)</span>}
+                  </span>
+                </td>
+                <td className="px-5 py-2.5 whitespace-nowrap text-ink-2 tabular-nums">{r.ms} ms</td>
+                <td className="px-5 py-2.5">{r.user ?? <span className="text-ink-3">anonyme</span>}</td>
+                <td className="px-5 py-2.5 text-ink-2 tabular-nums">{r.ip ?? ""}</td>
+              </tr>
+            ))}
+            {q.isSuccess && !rows.length && (
+              <tr><td colSpan={6} className="px-5 py-6 text-ink-2">Aucune requête pour ces filtres.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {q.hasNextPage && (
+        <button className="btn-secondary mt-4" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}><History aria-hidden />Plus anciennes</button>
+      )}
     </>
   );
 }

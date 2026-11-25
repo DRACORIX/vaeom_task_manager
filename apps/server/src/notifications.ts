@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { AppNotification, NotifKind, NotificationList } from "@vaeom/shared";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent } from "./http.js";
+import { publish } from "./events.js";
 import { displayName } from "./users.js";
 
 const KEEP_DAYS = 60;
@@ -25,6 +26,10 @@ export function notify(db: Db, userId: number | null, kind: NotifKind, o: { acto
   // Rétention : 60 jours, 200 au plus par personne.
   db.prepare("DELETE FROM notifications WHERE user_id=? AND (created_at < ? OR id NOT IN (SELECT id FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ?))")
     .run(userId, new Date(Date.now() - KEEP_DAYS * 864e5).toISOString(), userId, KEEP_MAX);
+  // Temps réel : la cloche (et, selon le cas, les invitations ou les tâches) se relit aussitôt chez la personne.
+  publish(db, [userId], { type: "notifications" });
+  if (kind === "invitation") publish(db, [userId], { type: "invitations" });
+  else if (kind !== "partage") publish(db, [userId], { type: "tasks" });
 }
 
 /** Marque comme lues les notifications d'une tâche (ou d'une équipe, d'un type) : la personne y a répondu. */

@@ -21,10 +21,13 @@ import { prefsRoutes } from "./prefs.js";
 import { absenceRoutes } from "./absences.js";
 import { notificationRoutes } from "./notifications.js";
 import { shareRoutes } from "./shares.js";
+import { attachJournal, journalHook, journalRoutes, openJournal, type Journal } from "./journal.js";
+import { attachHub, EventHub, eventRoutes } from "./events.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
-export async function buildApp(cfg: Config, db: Db) {
+/** `journal` : fourni par index.ts (DATA_DIR/journal.db) ; à défaut (tests), journal en mémoire. */
+export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   const app = Fastify({
     logger: cfg.NODE_ENV === "test" ? false : {
       level: cfg.LOG_LEVEL,
@@ -42,6 +45,17 @@ export async function buildApp(cfg: Config, db: Db) {
     for (const m of methods) routes.push({ method: m, url: r.url, public: !!r.config?.public, role: r.config?.role });
   });
   app.decorate("routesList", routes);
+
+  const jr = journal ?? openJournal(null, { days: cfg.JOURNAL_RETENTION_DAYS, maxRows: cfg.JOURNAL_MAX_ROWS });
+  attachJournal(db, jr);
+  const hub = new EventHub(db, cfg);
+  attachHub(db, hub);
+  app.decorate("journal", jr);
+  app.decorate("events", hub);
+  // Arrêt : flux temps réel fermés d'abord (sinon app.close() les attendrait), journal vidé et fermé en dernier.
+  app.addHook("preClose", async () => hub.close());
+  app.addHook("onClose", async () => jr.close());
+  journalHook(app, jr);
 
   await app.register(cookie);
   await security(app, db, cfg);
@@ -64,6 +78,8 @@ export async function buildApp(cfg: Config, db: Db) {
   await absenceRoutes(app, db);
   await notificationRoutes(app, db);
   await avatarRoutes(app, db);
+  await journalRoutes(app, db, jr);
+  await eventRoutes(app, db, hub);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });
@@ -80,5 +96,7 @@ export async function buildApp(cfg: Config, db: Db) {
 declare module "fastify" {
   interface FastifyInstance {
     routesList: RouteInfo[];
+    journal: Journal;
+    events: EventHub;
   }
 }

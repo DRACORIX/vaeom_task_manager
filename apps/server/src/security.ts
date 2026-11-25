@@ -6,6 +6,7 @@ import type { Role } from "@vaeom/shared";
 import type { Config } from "./config.js";
 import { type Db, now } from "./db.js";
 import { HttpError } from "./http.js";
+import { hubOf } from "./events.js";
 import { displayName } from "./users.js";
 
 export const COOKIE = "__Host-vaeom_sid";
@@ -53,6 +54,7 @@ export function createSession(db: Db, cfg: Config, req: FastifyRequest, reply: F
 
 export function destroySession(db: Db, reply: FastifyReply, sid: string) {
   db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(sid));
+  hubOf(db)?.closeSession(sid); // flux temps réel de cette session fermés tout de suite
   reply.clearCookie(COOKIE, { path: "/", httpOnly: true, secure: true, sameSite: "strict" });
 }
 

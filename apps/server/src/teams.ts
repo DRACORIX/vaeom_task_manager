@@ -1,5 +1,6 @@
 import { sweepAssignments } from "./assignments.js";
 import { markRead, notify } from "./notifications.js";
+import { publish } from "./events.js";
 import { roleOf } from "./security.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { InvitationInput, MemberInput, type MyTeam, type TeamDetail, type TeamInvitation, TeamInput, TeamPatch, type TeamSummary, hasPerm, normalizePerms, isStaff } from "@vaeom/shared";
@@ -202,6 +203,8 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     db.prepare("DELETE FROM team_invitations WHERE id=?").run(invId);
     // Invitation retirée : sa notification disparaît aussi.
     db.prepare("DELETE FROM notifications WHERE user_id=? AND team_id=? AND kind='invitation'").run(inv.user_id, id);
+    publish(db, [inv.user_id], { type: "invitations" });
+    publish(db, [inv.user_id], { type: "notifications" });
     audit(db, req, "equipe.invitation_retiree", teamOr404(db, id).name);
     return noContent(reply);
   });

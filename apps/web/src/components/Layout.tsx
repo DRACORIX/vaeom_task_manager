@@ -12,6 +12,7 @@ import { Brand } from "./Halftone";
 import { Avatar, useMyPerson } from "./Avatar";
 import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
+import { useLiveEvents } from "../lib/live";
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-[0.9375rem] transition-colors duration-200 [&_svg]:size-[18px] [&_svg]:stroke-[1.5] ${
@@ -36,6 +37,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const person = useMyPerson();
+  useLiveEvents(); // temps réel : cloche, invitations, tâches relues dès que le serveur le signale
   const admin = me.role === "admin";
   const staff = isStaff(me.role);
   const [confirmLogout, setConfirmLogout] = useState(false);

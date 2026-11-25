@@ -230,6 +230,7 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
     restauration.json             présent seulement pendant un retour arrière : demande de restauration de la base (0640)
   repo/                           dépôt git de l'updater (vaeom-maj 0700), remote https://github.com/DRACORIX/vaeom_task_manager.git
 /var/lib/vaeom/                   DONNÉES (vaeom:vaeom 0750, aucun autre compte n'y écrit) : vaeom.db, avatars,
+                                  journal.db (journal des requêtes, 0640, base séparée, rétention 90 jours),
   backups/                        sauvegardes avant migration et last-migration.json (0700)
 /var/lib/vaeom-maj/               updater (vaeom-maj 0700) : etat.json, build/, npm-cache/
 /var/lib/vaeom-install/           root 0700 : depot.git (miroir nu de root, utilisé par install.sh seulement),

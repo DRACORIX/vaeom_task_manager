@@ -29,7 +29,7 @@ RestartSec=5
 # Code 3 : base plus récente que l'application (retour arrière interdit) ; redémarrer n'y changerait rien.
 RestartPreventExitStatus=3
 TimeoutStopSec=20
-# Données privées : /var/lib/vaeom en 0750, aucun autre compte n'y écrit (la base est restaurée par l'application
+# Données privées : /var/lib/vaeom en 0750 (vaeom.db et journal.db, le journal des requêtes, en 0640), aucun autre compte n'y écrit (la base est restaurée par l'application
 # elle-même, sur demande de l'updater : RESTORE_REQUEST_FILE dans vaeom.env).
 UMask=0027
 
@@ -61,6 +61,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 MemoryMax=512M
 TasksMax=200
+# Une connexion temps réel (SSE) = un descripteur ouvert entre Caddy et l'application : marge au-dessus de
+# EVENTS_MAX_TOTAL (2000 par défaut), au lieu du plafond par défaut de 1024.
+LimitNOFILE=8192
 
 [Install]
 WantedBy=multi-user.target
