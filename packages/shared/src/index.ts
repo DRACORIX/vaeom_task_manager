@@ -696,7 +696,7 @@ export const initialsOf = (first: string, last: string, username: string) =>
   (first.trim() || last.trim() ? `${[...first.trim()][0] ?? ""}${[...last.trim()][0] ?? ""}` : [...username].slice(0, 2).join("")).toUpperCase();
 
 // ── Notifications ───────────────────────────────────────────────────
-export const NOTIF_KINDS = ["invitation", "partage", "attribution", "acceptee", "date_acceptee", "attente", "refusee", "proposition", "replanifiee"] as const;
+export const NOTIF_KINDS = ["invitation", "partage", "attribution", "acceptee", "date_acceptee", "attente", "refusee", "proposition", "replanifiee", "droits"] as const;
 export type NotifKind = (typeof NOTIF_KINDS)[number];
 /** Notification rédigée par le serveur (texte, lien) ; « lue » enregistrée par le serveur. */
 export type AppNotification = { id: number; kind: NotifKind; text: string; link: string; taskId: number | null; createdAt: string; read: boolean };

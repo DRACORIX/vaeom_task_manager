@@ -467,6 +467,51 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
       CREATE INDEX tasks_owner_deadline ON tasks(owner_id, deadline_date) WHERE deadline_date IS NOT NULL;
       CREATE INDEX tasks_team_deadline ON tasks(team_id, deadline_date) WHERE deadline_date IS NOT NULL;`,
   },
+  {
+    // Listes de contrôle : éléments ordonnés d'une tâche (position = rang dans la liste envoyée, 0 à 49), cochés par qui
+    // peut modifier la tâche ou par une personne attribuée ; done_at et done_by posés par le serveur.
+    // Notifications « droits » (rôle ou droits d'équipe, droits d'un partage de calendrier changés) : la contrainte CHECK
+    // de notifications est élargie, donc la table est reconstruite (clés étrangères suspendues puis vérifiées).
+    // Membres présents avant la migration 15 avec tous les droits d'alors (63) : ils reçoivent aussi « Gérer les
+    // étiquettes » (bit 64), arrivé avec les étiquettes d'équipe ; avant, chacun posait ses propres étiquettes.
+    id: 20,
+    name: "listes-de-controle-droits",
+    fkOff: true,
+    fkCheck: ["notifications", "task_checklist_items"],
+    sql: `
+      CREATE TABLE task_checklist_items(
+        id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 49),
+        text TEXT NOT NULL CHECK(length(text) BETWEEN 1 AND 200),
+        done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)),
+        done_at TEXT,
+        done_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+      );
+      CREATE INDEX task_checklist_items_task ON task_checklist_items(task_id, position);
+      -- Suppression d'un compte (ON DELETE SET NULL) : retrouve ses coches sans balayer la table.
+      CREATE INDEX task_checklist_items_done_by ON task_checklist_items(done_by) WHERE done_by IS NOT NULL;
+
+      CREATE TABLE notifications_new(
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('invitation','partage','attribution','acceptee','date_acceptee','attente','refusee','proposition','replanifiee','droits')),
+        actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+        team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        read_at TEXT
+      );
+      INSERT INTO notifications_new(id,user_id,kind,actor_id,task_id,team_id,detail,created_at,read_at)
+        SELECT id,user_id,kind,actor_id,task_id,team_id,detail,created_at,read_at FROM notifications;
+      DROP TABLE notifications;
+      ALTER TABLE notifications_new RENAME TO notifications;
+      CREATE INDEX notifications_user ON notifications(user_id, id);
+
+      UPDATE team_members SET perms = 127
+        WHERE role = 'membre' AND perms = 63 AND added_at < (SELECT applied_at FROM schema_migrations WHERE id = 15);`,
+  },
 ];
 
 export class DowngradeError extends Error {}

@@ -114,7 +114,7 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
   // ── Rappels : ceux qui sont échus (à afficher) et ceux à venir ──
   const SEL = `SELECT r.id, r.task_id taskId, t.title, r.urgency, r.fire_at fireAt, r.anchor, r.offset_minutes offsetMinutes, r.at_local "at", r.repeat_every "repeat", r.repeat_until "until"
                FROM reminders r JOIN tasks t ON t.id = r.task_id
-               WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL`;
+               WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL AND t.archived_at IS NULL`;
   const URGENCY = "CASE r.urgency WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
 
   app.get("/api/reminders/due", async (req): Promise<DueReminder[]> =>

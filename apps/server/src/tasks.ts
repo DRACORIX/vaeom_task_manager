@@ -2,7 +2,7 @@ import { sweepAssignments } from "./assignments.js";
 import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, type ArchivePage, type AssignAction, AssignInput, type Assignment, CivilDate, MAX_ASSIGNEES, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -13,7 +13,8 @@ import { toInstant, toLocal, todayIn } from "./time.js";
 import { displayName } from "./users.js";
 import { LABEL_COLS, toLabel } from "./labels.js";
 import { peopleByIds } from "./avatars.js";
-import { archiveTransition, restoreArchived } from "./archive.js";
+import { archiveTransition, restoreArchived, signalTasks } from "./archive.js";
+import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
 
@@ -132,6 +133,30 @@ function assignmentOf(e: Entry, r: Row, uid: number): Assignment {
 const wantedAssignees = (b: { assigneeId?: number | null; assigneeIds?: number[] }): number[] | undefined =>
   b.assigneeIds !== undefined ? b.assigneeIds : b.assigneeId !== undefined ? (b.assigneeId ? [b.assigneeId] : []) : undefined;
 const MORNING = "09:00"; // ancre des rappels pour une date sans heure
+
+/** Élément de liste de contrôle tel que stocké (position = rang dans la liste). */
+type CheckRow = { id: number; task_id: number; text: string; done: number };
+type CheckInput = z.output<typeof ChecklistItemInput>;
+
+/**
+ * Liste envoyée comparée à la liste actuelle de la tâche (le serveur fait foi) : un id doit désigner un élément de
+ * CETTE tâche, une seule fois ; au plus MAX_CHECKLIST éléments. content = textes, ajouts, suppressions ou ordre
+ * changent (droit « modifier ») ; done = des coches changent (qui peut cocher).
+ */
+function planChecklist(current: CheckRow[], wanted: CheckInput[]) {
+  if (wanted.length > MAX_CHECKLIST) throw new HttpError(400, `${MAX_CHECKLIST} éléments au plus dans une liste`);
+  const byId = new Map(current.map((c) => [c.id, c]));
+  const seen = new Set<number>();
+  for (const w of wanted) {
+    if (w.id === undefined) continue;
+    if (!byId.has(w.id)) throw new HttpError(400, "Élément de liste inconnu : il n'appartient pas à cette tâche");
+    if (seen.has(w.id)) throw new HttpError(400, "Un même élément figure deux fois dans la liste");
+    seen.add(w.id);
+  }
+  const content = wanted.length !== current.length || wanted.some((w, i) => w.id !== current[i]!.id || w.text !== current[i]!.text);
+  const done = wanted.some((w) => (w.id === undefined ? w.done : !!byId.get(w.id)!.done !== w.done));
+  return { content, done };
+}
 const addMin = (t: string, m: number) => {
   const total = Math.min(Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + m, 23 * 60 + 59);
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
@@ -186,6 +211,8 @@ const ArchiveQuery = z.object({
   avant: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[1-9]\d{0,14}$/, "curseur invalide").optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 }).strict();
+
+const CHECK_DENIED = "Droit insuffisant : cocher la liste demande le droit « Modifier » ou d'être attribué à la tâche";
 
 const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional() });
 
@@ -265,6 +292,28 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     for (const u of users) notify(db, u.user_id, "replanifiee", { actor: by, taskId, detail });
   };
 
+  /** Listes de contrôle de toutes ces tâches en une requête (index task_checklist_items_task), dans l'ordre. */
+  const checklistsOf = (ids: number[]) =>
+    ids.length ? (db.prepare("SELECT id, task_id, text, done FROM task_checklist_items WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY task_id, position").all(JSON.stringify(ids)) as CheckRow[]) : [];
+  /**
+   * Remplace la liste (même transaction que la tâche, vérifiée avant par planChecklist) : l'ordre du tableau fait foi ;
+   * un élément conservé garde son identifiant ; une coche qui change est horodatée par le serveur, avec son auteur.
+   */
+  const writeChecklist = (taskId: number, wanted: CheckInput[], uid: number, ts: string) => {
+    const kept = wanted.flatMap((w) => (w.id === undefined ? [] : [w.id]));
+    db.prepare("DELETE FROM task_checklist_items WHERE task_id=? AND id NOT IN (SELECT value FROM json_each(?))").run(taskId, JSON.stringify(kept));
+    const upd = db.prepare(`UPDATE task_checklist_items SET position=?1, text=?2, done=?3,
+      done_at = CASE WHEN done = ?3 THEN done_at WHEN ?3 = 1 THEN ?4 ELSE NULL END,
+      done_by = CASE WHEN done = ?3 THEN done_by WHEN ?3 = 1 THEN ?5 ELSE NULL END WHERE id=?6 AND task_id=?7`);
+    const ins = db.prepare("INSERT INTO task_checklist_items(task_id,position,text,done,done_at,done_by) VALUES(?,?,?,?,?,?)");
+    wanted.forEach((w, i) => {
+      if (w.id !== undefined) upd.run(i, w.text, w.done ? 1 : 0, ts, uid, w.id, taskId);
+      else ins.run(taskId, i, w.text, w.done ? 1 : 0, w.done ? ts : null, w.done ? uid : null);
+    });
+  };
+  /** Peut cocher : qui peut modifier la tâche, ou une personne attribuée (comme pour la marquer « fait »). */
+  const canCheckOf = (r: Row, uid: number, isAssignee: boolean) => hasPerm(permsOf(r, uid), "modifier") || isAssignee;
+
   /** Remplace les étiquettes de la tâche (toutes du même calendrier, vérifiées avant). */
   const setLabels = (taskId: number, ids: number[]) => {
     db.prepare("DELETE FROM task_labels WHERE task_id=?").run(taskId);
@@ -321,6 +370,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const involved = (r: Row) =>
       [...new Set([r.owner_id, ...(byTask.get(r.id) ?? []).flatMap((e) => [e.user_id, e.assigned_by ?? r.owner_id])])].filter((x) => x !== uid);
     const people = peopleByIds(db, rows.flatMap(involved));
+    // Listes de contrôle de toutes les tâches en une requête, regroupées par tâche.
+    const checks = new Map<number, ChecklistItem[]>();
+    for (const c of checklistsOf(ids)) checks.set(c.task_id, [...(checks.get(c.task_id) ?? []), { id: c.id, text: c.text, done: !!c.done }]);
     return rows.map((r) => {
       const p = permsOf(r, uid);
       const assignees = (byTask.get(r.id) ?? []).map((e) => assignmentOf(e, r, uid));
@@ -339,7 +391,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
         canLabel: r.team_id ? hasPerm(p, "modifier") : r.owner_id === uid,
-        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, checklist: [], canCheck: false, canArchive: false /* lot-srv : à calculer */, createdAt: r.created_at, updatedAt: r.updated_at,
+        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, checklist: checks.get(r.id) ?? [], canCheck: canCheckOf(r, uid, assignees.some((a) => a.assigneeId === uid)),
+        canArchive: hasPerm(p, "modifier") && !r.archived_at, createdAt: r.created_at, updatedAt: r.updated_at,
         assignees,
         // Compatibilité (onglets d'avant v0.16.0, qui supposent un état toujours connu) : mon attribution, sinon la
         // première dont l'état m'est montré ; null si je n'en vois aucun (l'ancien onglet n'affiche alors pas d'attribution).
@@ -367,6 +420,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const c = columns(b, tz);
     const reminders = normalize(b.reminders, tz);
     checkReminders(c, reminders);
+    planChecklist([], b.checklist); // nouvelle tâche : aucun identifiant d'élément n'est valable
     const ts = now();
     const id = tx(db, () => {
       const id = Number(
@@ -378,9 +432,11 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       setLabels(id, b.labelIds);
       setReminders(id, uid, reminders, c, tz);
       setAssignees(id, assignees, uid, []);
+      writeChecklist(id, b.checklist, uid, ts);
       archiveTransition(db, id, uid, false, b.status === "fait" || b.cancelled, ts);
       return id;
     });
+    if (b.checklist.length) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${b.checklist.length} élément(s)`);
     return reply.code(201).send(present([load(id, uid)!], uid, tz)[0]);
   });
 
@@ -397,8 +453,12 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     // Ancienne forme (onglet ouvert avant la mise à jour) : une seule personne. Sur une tâche qui en a plusieurs, elle
     // écraserait la liste sans que l'onglet l'ait vue : refusée, l'onglet doit être rechargé.
     if (p.assigneeId !== undefined && before.length > 1) throw new HttpError(409, "Cette tâche est attribuée à plusieurs personnes : rechargez la page");
-    // Une personne attribuée fait avancer la tâche (statut) sans le droit « modifier ».
-    const assigneeStatus = !!r.team_id && isAssignee && Object.keys(p).length > 0 && Object.keys(p).every((k) => k === "status");
+    // Une personne attribuée fait avancer la tâche (statut, coches de la liste) sans le droit « modifier ».
+    const assigneeStatus = !!r.team_id && isAssignee && Object.keys(p).length > 0 && Object.keys(p).every((k) => k === "status" || k === "checklist");
+    // Liste de contrôle : textes, ajouts, suppressions ou ordre = « modifier » ; coches seules = qui peut cocher.
+    const checklist = p.checklist ? planChecklist(checklistsOf([id]), p.checklist) : null;
+    if (checklist?.content) need(r, uid, "modifier");
+    else if (checklist?.done && !canCheckOf(r, uid, isAssignee)) throw new HttpError(403, CHECK_DENIED);
     if (!assigneeStatus && ["title", "description", "status", "important", "labelIds", "cancelled"].some((k) => k in p)) need(r, uid, "modifier");
     const nextTeam = p.teamId !== undefined ? p.teamId : r.team_id;
     const wanted = wantedAssignees(p);
@@ -469,8 +529,13 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       }
       if (timingChanged) recompute(id, c, tz);
       if (reminders) setReminders(id, uid, reminders, c, tz);
+      if (p.checklist && (checklist?.content || checklist?.done)) writeChecklist(id, p.checklist, uid, ts);
       if ("status" in p || moved) markRead(db, uid, { taskId: id });
     });
+    if (p.checklist && (checklist?.content || checklist?.done)) {
+      audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${p.checklist.length} élément(s)`);
+      signalTasks(db, [id]); // temps réel : chacun relit la tâche
+    }
     return present([load(id, uid)!], uid, tz)[0];
   });
 
@@ -562,7 +627,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   app.get("/api/tasks/review", async (req) => {
     const uid = req.user!.id;
     const t = Date.now();
-    const rows = db.prepare(`${SELECT} AND t.owner_id = ?1 AND t.status <> 'fait' AND t.cancelled_at IS NULL
+    const rows = db.prepare(`${SELECT} AND t.owner_id = ?1 AND t.status <> 'fait' AND t.cancelled_at IS NULL AND t.archived_at IS NULL
       AND coalesce(t.end_at, t.start_at) IS NOT NULL AND coalesce(t.end_at, t.start_at) <= ? AND coalesce(t.end_at, t.start_at) > ?
       AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id AND v.user_id = ?1)
       ORDER BY coalesce(t.end_at, t.start_at) LIMIT 20`).all(uid, new Date(t).toISOString(), new Date(t - 7 * 864e5).toISOString()) as Row[];
@@ -610,6 +675,47 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!r) throw new HttpError(404, "Introuvable");
     need(r, uid, "modifier");
     if (!restoreArchived(db, id, r.owner_id)) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
+    return present([load(id, uid)!], uid, timezone(db))[0];
+  });
+
+  // Cocher / décocher un élément de la liste : qui peut modifier la tâche, ou une personne attribuée. Horodaté par le serveur.
+  app.patch("/api/tasks/:id/checklist/:itemId", async (req) => {
+    const id = IdParam(req.params);
+    const itemId = IdParam({ id: (req.params as { itemId: string }).itemId });
+    const uid = req.user!.id;
+    const b = parse(ChecklistToggle, req.body);
+    const r = load(id, uid);
+    if (!r) throw new HttpError(404, "Introuvable");
+    const isAssignee = !!db.prepare("SELECT 1 FROM task_assignees WHERE task_id=? AND user_id=?").get(id, uid);
+    if (!canCheckOf(r, uid, isAssignee)) throw new HttpError(403, CHECK_DENIED);
+    const item = db.prepare("SELECT done FROM task_checklist_items WHERE id=? AND task_id=?").get(itemId, id) as { done: number } | undefined;
+    if (!item) throw new HttpError(404, "Élément introuvable");
+    if (!!item.done !== b.done) {
+      const ts = now();
+      tx(db, () => {
+        db.prepare("UPDATE task_checklist_items SET done=?, done_at=?, done_by=? WHERE id=? AND task_id=?").run(b.done ? 1 : 0, b.done ? ts : null, b.done ? uid : null, itemId, id);
+        db.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(ts, id);
+      });
+      audit(db, req, b.done ? "tache.liste_cochee" : "tache.liste_decochee", `tâche #${id}, élément #${itemId}`);
+      signalTasks(db, [id]);
+    }
+    return present([load(id, uid)!], uid, timezone(db))[0];
+  });
+
+  // Archiver maintenant (heure du serveur), terminée ou non : qui peut modifier la tâche (l'auteur a tous les droits).
+  // Une tâche archivée ouverte n'a pas de délai d'archivage : restaurée, elle n'est pas réarchivée par le balayage.
+  app.post("/api/tasks/:id/archiver", async (req) => {
+    const id = IdParam(req.params);
+    const uid = req.user!.id;
+    const r = load(id, uid);
+    if (!r) throw new HttpError(404, "Introuvable");
+    need(r, uid, "modifier");
+    const ts = now();
+    if (!Number(db.prepare("UPDATE tasks SET archived_at=?, updated_at=? WHERE id=? AND archived_at IS NULL").run(ts, ts, id).changes)) {
+      throw new HttpError(409, "Cette tâche est déjà archivée");
+    }
+    audit(db, req, "tache.archivee", `tâche #${id}`);
+    signalTasks(db, [id]);
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
 

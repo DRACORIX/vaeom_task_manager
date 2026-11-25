@@ -1,5 +1,5 @@
 import { assignmentTasksOf, sweepAssignments } from "./assignments.js";
-import { markRead, notify } from "./notifications.js";
+import { markRead, notify, rightsChange } from "./notifications.js";
 import { publish } from "./events.js";
 import { roleOf } from "./security.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -145,11 +145,18 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     if (!isStaff(req.user!.role) && userId === req.user!.id) throw new HttpError(403, "Vos propres droits sont réglés par un responsable ou un administrateur");
     if (!isStaff(req.user!.role) && mine && (b.perms & ~(prev?.perms ?? 0) & ~mine.perms) !== 0) throw new HttpError(403, "Vous ne pouvez pas donner un droit que vous n'avez pas");
     const perms = normalizePerms(b.perms, b.role);
-    db.prepare(
-      "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
-    ).run(id, userId, b.role, perms, now());
-    sweepAssignments(db, { taskIds: assignmentTasksOf(db, userId) }); // droit « voir » retiré : ses attributions dans l'équipe tombent
-    if (prev && hasPerm(prev.perms, "voir") && !hasPerm(perms, "voir")) lostTeamAccess(db, id, [userId]);
+    // Ce qui change réellement pour un membre déjà présent (rien pour un ajout direct, ni si rien ne change).
+    const change = prev ? rightsChange(prev, { role: b.role, perms }) : null;
+    tx(db, () => {
+      db.prepare(
+        "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
+      ).run(id, userId, b.role, perms, now());
+      sweepAssignments(db, { taskIds: assignmentTasksOf(db, userId) }); // droit « voir » retiré : ses attributions dans l'équipe tombent
+      if (prev && hasPerm(prev.perms, "voir") && !hasPerm(perms, "voir")) lostTeamAccess(db, id, [userId]);
+      // La personne est prévenue (cloche, temps réel), sauf si elle change ses propres droits (notify l'ignore alors).
+      // Nom de l'équipe figé dans la notification, comme pour une invitation.
+      if (change) notify(db, userId, "droits", { actor: req.user!.id, teamId: id, detail: `${change}|${teamOr404(db, id).name}` });
+    });
     audit(db, req, prev ? "equipe.droits" : "equipe.membre_ajoute", `${teamOr404(db, id).name} : ${u.username} (${b.role}, ${perms})`);
     return detail(db, id);
   });

@@ -342,7 +342,9 @@ describe("B10 : retrait d'un membre d'équipe", () => {
     await call(app, resp, "POST", "/api/tasks", { title: "Bilan", teamId: t.id, assigneeIds: [je] });
     expect(db.prepare("SELECT count(*) n FROM notifications WHERE user_id=? AND read_at IS NULL").get(je)).toEqual({ n: 1 });
     await call(app, admin, "PUT", `/api/teams/${t.id}/members/${je}`, { role: "membre", perms: 0 });
-    expect(db.prepare("SELECT count(*) n FROM notifications WHERE user_id=? AND read_at IS NULL").get(je)).toEqual({ n: 0 });
+    // Reste seulement la notification « vos droits ont changé » (sans tâche).
+    expect(db.prepare("SELECT count(*) n FROM notifications WHERE user_id=? AND read_at IS NULL AND task_id IS NOT NULL").get(je)).toEqual({ n: 0 });
+    expect(db.prepare("SELECT kind FROM notifications WHERE user_id=? AND read_at IS NULL").all(je)).toEqual([{ kind: "droits" }]);
     expect(db.prepare("SELECT count(*) n FROM task_assignees WHERE user_id=?").get(je)).toEqual({ n: 0 });
   });
 
