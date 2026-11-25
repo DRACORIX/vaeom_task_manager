@@ -13,6 +13,7 @@ import { HealthAlert } from "../components/HealthAlert";
 import { LabelBadge, cardGradient } from "../components/LabelBadge";
 import { URGENCY } from "../components/Reminders";
 import { Skeleton } from "../components/Skeleton";
+import { SORTERS, type Sort, TaskFilters, durationOf, keepSort, matchesLabel, storedSort } from "../components/TaskFilters";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useTaskHover } from "../components/TaskHover";
 import { useToast } from "../components/Toast";
@@ -20,40 +21,9 @@ import { addDays, addMonths, dayName, dayNum, isOffDay, longDate, minutes, nowTi
 import { loadLevel } from "../lib/load";
 import { usePrefs } from "../lib/prefs";
 
-const durationOf = (t: Task) => (t.startTime && t.endTime ? minutes(t.endTime) - minutes(t.startTime) : (t.estimateMinutes ?? 0));
 const live = (t: Task) => !t.cancelled;
 const open = (t: Task) => t.status !== "fait" && !t.cancelled;
 const shortDate = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
-
-const SORTS = [
-  { id: "importance", label: "Importance" },
-  { id: "date", label: "Date" },
-  { id: "duree", label: "Durée" },
-  { id: "etiquette", label: "Étiquette" },
-] as const;
-type Sort = (typeof SORTS)[number]["id"];
-const when = (t: Task) => `${t.date ?? "9999"}${t.startTime ?? ""}`;
-const SORTERS: Record<Sort, (a: Task, b: Task) => number> = {
-  importance: (a, b) => Number(b.important) - Number(a.important) || when(a).localeCompare(when(b)),
-  date: (a, b) => when(a).localeCompare(when(b)),
-  duree: (a, b) => durationOf(b) - durationOf(a) || when(a).localeCompare(when(b)),
-  etiquette: (a, b) => (a.labels[0]?.name ?? "￿").localeCompare(b.labels[0]?.name ?? "￿", "fr") || when(a).localeCompare(when(b)),
-};
-function stored<T extends string>(k: string, ok: readonly T[], d: T): T {
-  try {
-    const v = localStorage.getItem(k) as T | null;
-    return v && ok.includes(v) ? v : d;
-  } catch {
-    return d;
-  }
-}
-function keep(k: string, v: string) {
-  try {
-    localStorage.setItem(k, v);
-  } catch {
-    /* stockage indisponible : choix non mémorisé */
-  }
-}
 
 export function Dashboard({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -78,7 +48,7 @@ export function Dashboard({ me }: { me: Me }) {
   const absences = useQuery({ queryKey: ["absences", span0, span1, undefined], queryFn: () => api.absences(span0, span1), enabled: ctx.isSuccess });
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [span, setSpan] = useState<"semaine" | "mois">("semaine");
-  const [sort, setSort] = useState<Sort>(() => stored("tdb.tri", SORTS.map((x) => x.id), "importance"));
+  const [sort, setSort] = useState<Sort>(() => storedSort("tdb.tri"));
   const [label, setLabel] = useState<string>("toutes");
   const toggle = useMutation({
     mutationFn: (t: Task) => api.patchTask(t.id, { status: t.status === "fait" ? "a_faire" : "fait" }),
@@ -112,7 +82,7 @@ export function Dashboard({ me }: { me: Me }) {
     const end = span === "semaine" ? week[6]! : addDays(addMonths(startOfMonth(today), 1), -1);
     const todo = list
       .filter((t) => open(t) && inRange(t.date, today, end))
-      .filter((t) => label === "toutes" || (label === "sans" ? t.labels.length === 0 : t.labels.some((l) => String(l.id) === label)))
+      .filter((t) => matchesLabel(t, label))
       .sort(SORTERS[sort]);
     const history = list.filter((t) => t.status === "fait" && t.doneAt).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!)).slice(0, 8);
     // Charge : tout ce qui est prévu, fait ou non. Seules les tâches annulées en sortent.
@@ -224,20 +194,7 @@ export function Dashboard({ me }: { me: Me }) {
                 ))}
               </div>
             }>
-            <div className="mb-1.5 flex flex-wrap items-center gap-2 px-2 text-sm text-ink-2">
-              <label className="flex items-center gap-1.5">Trier par
-                <select className="input h-7 w-auto py-0 text-sm" value={sort} onChange={(e) => { setSort(e.target.value as Sort); keep("tdb.tri", e.target.value); }}>
-                  {SORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                </select>
-              </label>
-              <label className="flex items-center gap-1.5">Catégorie
-                <select className="input h-7 w-auto max-w-44 py-0 text-sm" value={label} onChange={(e) => setLabel(e.target.value)}>
-                  <option value="toutes">Toutes</option>
-                  {labels.data?.map((l) => <option key={l.id} value={String(l.id)}>{l.name}</option>)}
-                  <option value="sans">Sans étiquette</option>
-                </select>
-              </label>
-            </div>
+            <TaskFilters className="mb-1.5 px-2" sort={sort} onSort={(v) => { setSort(v); keepSort("tdb.tri", v); }} label={label} onLabel={setLabel} labels={labels.data ?? []} />
             {d.todo.length === 0 && <Empty>{label === "toutes" ? `Rien d'autre ${span === "semaine" ? "cette semaine" : "ce mois-ci"}` : "Aucune tâche dans cette catégorie"}</Empty>}
             <div className="stagger space-y-0.5">
               {d.todo.slice(0, 12).map((t) => <Row key={t.id} t={t} hv={hv} onToggle={() => toggle.mutate(t)} meta={`${t.date === today ? "Auj." : `${dayName(t.date!)} ${dayNum(t.date!)}`}${t.startTime ? ` · ${t.startTime}` : ""}${sort === "duree" && durationOf(t) ? ` · ${formatDuration(durationOf(t))}` : ""}`} />)}

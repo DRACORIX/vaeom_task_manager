@@ -7,7 +7,7 @@ import { Tasks } from "../src/pages/Tasks";
 describe("XSS", () => {
   it("affiche une charge <img onerror> comme texte", async () => {
     const payload = `<img src=x onerror="window.__xss=1">`;
-    vi.stubGlobal("fetch", async () => new Response(JSON.stringify([{ id: 1, title: payload, description: payload, status: "a_faire", important: false, date: null, startTime: null, endTime: null, deadlineDate: null, deadlineTime: null, estimateMinutes: null, teamId: null, ownerId: 1, ownerName: "x", labels: [], reminders: [], canEdit: true, canReschedule: true, canDelete: true, canLabel: true, cancelled: false, doneAt: null, assignees: [], assignment: null, people: [], mine: true, createdAt: "", updatedAt: "" }]), { status: 200 }));
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify([{ id: 1, title: payload, description: payload, status: "a_faire", important: false, date: null, startTime: null, endTime: null, deadlineDate: null, deadlineTime: null, estimateMinutes: null, teamId: null, ownerId: 1, ownerName: "x", labels: [], reminders: [], canEdit: true, canReschedule: true, canDelete: true, canLabel: true, cancelled: false, doneAt: null, archivedAt: null, checklist: [], canCheck: false, canArchive: false, assignees: [], assignment: null, people: [], mine: true, createdAt: "", updatedAt: "" }]), { status: 200 }));
     render(
       <QueryClientProvider client={new QueryClient()}>
         <Tasks me={{ id: 1, username: "x", displayName: "x", role: "user", csrfToken: "t", mustChangePassword: false }} />
