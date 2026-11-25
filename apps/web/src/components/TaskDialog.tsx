@@ -1,12 +1,14 @@
-import type { MyTeam, ReminderInput, Task } from "@vaeom/shared";
-import { MAX_ASSIGNEES, REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
+import type { ChecklistItem, ChecklistItemInput, MyTeam, ReminderInput, Task } from "@vaeom/shared";
+import { MAX_ASSIGNEES, MAX_CHECKLIST, REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Check, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
 import { Assignments } from "./AssignBox";
+import { ChecklistCounter, ChecklistEditor } from "./ChecklistEditor";
 import { ErrorText, Field } from "./Form";
+import { InfoTip } from "./InfoTip";
 import { LabelBadge } from "./LabelBadge";
 import { URGENCY } from "./Reminders";
 
@@ -21,12 +23,47 @@ const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").to
 
 const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 480, 960];
 
-function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+/** Paramètres facultatifs : chacun s'ajoute par un bouton « + … » et se retire par sa croix (qui vide ses valeurs). */
+type Key = "date" | "echeance" | "etiquettes" | "rappels" | "attribution" | "liste";
+const CHIPS: { key: Key; label: string }[] = [
+  { key: "date", label: "Date" },
+  { key: "echeance", label: "Échéance" },
+  { key: "etiquettes", label: "Étiquettes" },
+  { key: "rappels", label: "Rappel" },
+  { key: "attribution", label: "Attribuer" },
+  { key: "liste", label: "Liste" },
+];
+
+/** Liste envoyée au serveur : id conservé pour les éléments existants, texte nettoyé ; l'ordre du tableau fait foi. */
+const cleanChecklist = (l: ChecklistItemInput[]) => l.map(({ id, text, done }) => ({ ...(id ? { id } : {}), text: text.trim(), done: !!done }));
+
+/**
+ * Section d'un paramètre : titre, aide repliée (i), croix de retrait. À l'ouverture par son bouton « + … », le focus
+ * passe au premier champ ; l'en-tête est `relative` pour y placer l'infobulle sans déborder.
+ */
+function Section({ title, hint, info, extra, onRemove, focusOnMount, children }: {
+  title: string; hint?: string; info?: ReactNode; extra?: ReactNode; onRemove?: () => void; focusOnMount?: boolean; children: ReactNode;
+}) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusOnMount) box.current?.querySelector<HTMLElement>("input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not([data-remove]):not([aria-describedby]):not(:disabled), a[href]")?.focus();
+  }, [focusOnMount]);
   return (
-    <fieldset className="space-y-2.5">
-      <legend className="mb-1 text-sm font-medium text-ink-2">{title}{hint && <span className="ml-2 font-normal text-ink-3">{hint}</span>}</legend>
+    <div ref={box} role="group" aria-labelledby={id} className="space-y-2.5">
+      <div className="relative flex min-h-8 flex-wrap items-center gap-x-1.5">
+        <h3 id={id} className="text-sm font-medium text-ink-2">{title}</h3>
+        {extra}
+        {hint && <span className="text-sm text-ink-3">{hint}</span>}
+        {info && <InfoTip label={`Aide : ${title}`}>{info}</InfoTip>}
+        {onRemove && (
+          <button type="button" data-remove className="btn-icon ml-auto hover:text-danger" aria-label={`Retirer : ${title}`} title="Retirer (vide ses valeurs)" onClick={onRemove}>
+            <X aria-hidden />
+          </button>
+        )}
+      </div>
       {children}
-    </fieldset>
+    </div>
   );
 }
 
@@ -35,6 +72,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const ref = useRef<HTMLDialogElement>(null);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const initialChecklist: ChecklistItem[] = task?.checklist ?? [];
   const [f, setF] = useState(() => ({
     title: task?.title ?? "",
     description: task?.description ?? "",
@@ -50,7 +88,24 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     reminders: (task?.reminders.map(({ anchor, offsetMinutes, at, repeat, until, urgency }) => ({ anchor, offsetMinutes, at, repeat, until, urgency })) ?? []) as ReminderInput[],
     done: task?.status === "fait",
     assigneeIds: task?.assignees.map((a) => a.assigneeId) ?? [] as number[],
+    checklist: initialChecklist.map(({ id, text, done }) => ({ id, text, done })) as ChecklistItemInput[],
   }));
+  // Sections ouvertes : en modification (ou depuis un créneau de l'agenda), celles déjà renseignées le sont d'office.
+  const [open, setOpen] = useState<Set<Key>>(() => new Set(([
+    ["date", !!(f.date || f.startTime || f.estimate)],
+    ["echeance", !!f.deadlineDate],
+    ["etiquettes", f.labelIds.length > 0],
+    ["rappels", f.reminders.length > 0],
+    ["attribution", f.assigneeIds.length > 0],
+    ["liste", f.checklist.length > 0],
+  ] as [Key, boolean][]).filter(([, on]) => on).map(([k]) => k)));
+  const [justOpened, setJustOpened] = useState<Key | null>(null);
+  // Après le retrait d'une section, le focus revient sur son bouton « + … » (objet neuf : retirer deux fois la même relance l'effet).
+  const [refocus, setRefocus] = useState<{ key: Key } | null>(null);
+  const chips = useRef(new Map<Key, HTMLButtonElement>());
+  useEffect(() => {
+    if (refocus) chips.current.get(refocus.key)?.focus();
+  }, [refocus]);
   const [who, setWho] = useState(""); // recherche parmi les membres de l'équipe
   // Étiquettes du calendrier de la tâche : celles de l'équipe, ou les miennes (le serveur refuse tout mélange).
   const labels = useQuery({ queryKey: ["labels", f.teamId ?? "moi"], queryFn: () => api.labels(f.teamId ?? undefined) });
@@ -74,21 +129,25 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   };
   const timing = { date: f.date || null, startTime: f.date && f.startTime ? f.startTime : null, endTime: f.date && f.endTime ? f.endTime : null, deadlineDate: f.deadlineDate || null, deadlineTime: f.deadlineDate && f.deadlineTime ? f.deadlineTime : null };
   const problem = timingProblem(timing)
-    ?? (f.reminders.some((r) => r.anchor === "debut") && !f.date ? "Rappel avant le début : donnez d'abord une date" : null)
-    ?? (f.reminders.some((r) => r.anchor === "echeance") && !f.deadlineDate ? "Rappel avant l'échéance : indiquez d'abord une échéance" : null)
+    ?? (f.reminders.some((r) => r.anchor === "debut") && !f.date ? "Rappel avant le début : ajoutez d'abord une date" : null)
+    ?? (f.reminders.some((r) => r.anchor === "echeance") && !f.deadlineDate ? "Rappel avant l'échéance : ajoutez d'abord une échéance" : null)
     ?? (f.reminders.some((r) => r.anchor === "date" && !r.at) ? "Rappel à une date précise : indiquez la date et l'heure" : null)
     ?? (f.reminders.some((r) => r.repeat && !r.until) ? "Rappel répété : indiquez jusqu'à quand" : null)
-    ?? (f.reminders.some((r) => r.repeat && r.until && (r.at ?? "") > `${r.until}T23:59`) ? "Rappel répété : la fin doit suivre le premier rappel" : null);
+    ?? (f.reminders.some((r) => r.repeat && r.until && (r.at ?? "") > `${r.until}T23:59`) ? "Rappel répété : la fin doit suivre le premier rappel" : null)
+    ?? (f.checklist.some((c) => !c.text.trim()) ? "Liste : un élément est vide (écrivez-le ou supprimez-le)" : null);
 
   const save = useMutation({
     mutationFn: () => {
       const content = { title: f.title, description: f.description, important: f.important, ...(canLabel ? { labelIds: f.labelIds } : {}) };
       const when = { ...timing, estimateMinutes: f.estimate };
-      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders });
+      const checklist = cleanChecklist(f.checklist);
+      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders, checklist });
       const p: Record<string, unknown> = { reminders: f.reminders };
       const status = f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status;
       if (task.canEdit) Object.assign(p, content, { status });
       else if (assignedToMe && status !== task.status) p.status = status; // la personne attribuée fait avancer sa tâche
+      // Liste complète envoyée seulement si elle a changé : une coche faite entre-temps par une autre personne est préservée.
+      if (task.canEdit && JSON.stringify(checklist) !== JSON.stringify(cleanChecklist(initialChecklist))) p.checklist = checklist;
       const before = task.assignees.map((a) => a.assigneeId);
       if (task.canEdit && f.teamId && (f.assigneeIds.length !== before.length || f.assigneeIds.some((id) => !before.includes(id)))) p.assigneeIds = f.assigneeIds;
       if (task.canReschedule) Object.assign(p, when);
@@ -98,6 +157,14 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     onSuccess: done,
   });
   const del = useMutation({ mutationFn: () => api.deleteTask(task!.id), onSuccess: done });
+  // Droit de cocher sans droit de modifier : chaque coche part tout de suite (PATCH …/checklist/:itemId), hors du bouton Enregistrer.
+  const [checks, setChecks] = useState<ChecklistItem[]>(initialChecklist);
+  const toggle = useMutation({
+    mutationFn: ({ itemId, done }: { itemId: number; done: boolean }) => api.checkItem(task!.id, itemId, done),
+    onMutate: ({ itemId, done }) => setChecks((l) => l.map((c) => (c.id === itemId ? { ...c, done } : c))),
+    onError: (_e, { itemId, done }) => setChecks((l) => l.map((c) => (c.id === itemId ? { ...c, done: !done } : c))),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
+  });
   const guard = dirty && !save.isPending && !save.isSuccess && !del.isPending && !del.isSuccess;
   const blocker = useBlocker(({ currentLocation, nextLocation }) => guard && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
@@ -125,132 +192,234 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const assignedToMe = !!task && task.assignees.some((a) => a.assigneeId === meId);
   const canAssign = !!f.teamId && (!task || task.canEdit);
   const lockedTime = !!task && !task.canReschedule;
+  const editLabels = canLabel && !readOnly;
+  const editList = !readOnly;
   const addable = teams.filter((t) => hasPerm(t.perms, "ajouter"));
   const mine = !task || task.ownerId === meId;
   const toggleLabel = (id: number) => set({ labelIds: f.labelIds.includes(id) ? f.labelIds.filter((x) => x !== id) : [...f.labelIds, id] });
   const editReminder = (i: number, p: Partial<ReminderInput>) => set({ reminders: f.reminders.map((r, j) => (j === i ? { ...r, ...p } : r)) });
+  const newReminder = (): ReminderInput => (f.date || f.deadlineDate
+    ? { anchor: f.deadlineDate ? "echeance" : "debut", offsetMinutes: f.deadlineDate ? 10080 : 60, urgency: "normal" }
+    : { anchor: "date", at: defaultAt(null), urgency: "normal" });
+
+  // Qui peut ajouter / retirer chaque paramètre (le serveur revérifie tout).
+  const can: Record<Key, boolean> = { date: !lockedTime, echeance: !lockedTime, etiquettes: editLabels, rappels: true, attribution: canAssign, liste: editList };
+  const shown = (k: Key) => open.has(k) && (k !== "attribution" || canAssign);
+  const add = (k: Key) => {
+    setOpen((s) => new Set(s).add(k));
+    setJustOpened(k);
+    if (k === "rappels" && f.reminders.length === 0) set({ reminders: [newReminder()] });
+  };
+  // Retirer une section vide ses valeurs : date (avec heures et durée), échéance (avec heure)… timingProblem reste satisfait.
+  const remove = (k: Key) => {
+    const clear: Record<Key, Partial<typeof f>> = {
+      date: { date: "", startTime: "", endTime: "", estimate: null },
+      echeance: { deadlineDate: "", deadlineTime: "" },
+      etiquettes: { labelIds: [] },
+      rappels: { reminders: [] },
+      attribution: { assigneeIds: [] },
+      liste: { checklist: [] },
+    };
+    set(clear[k]);
+    setOpen((s) => { const n = new Set(s); n.delete(k); return n; });
+    setJustOpened(null);
+    setRefocus({ key: k });
+  };
+  const removable = (k: Key) => (can[k] ? () => remove(k) : undefined);
+  const chipList = CHIPS.filter((c) => can[c.key] && !open.has(c.key));
+  // Une tâche sans date avec une liste est une liste de tâches à part entière.
+  const isList = shown("liste") && !f.date;
+
+  const dateSection = shown("date") && (
+    <Section title="Date" onRemove={removable("date")} focusOnMount={justOpened === "date"}
+      info={<><p>Sans heure, la tâche occupe la journée. Sans fin, elle dure le temps estimé (30 min par défaut).</p><p>Sans date, elle reste « à planifier » : retirez cette section.</p></>}>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Field label="Jour" type="date" value={f.date} disabled={lockedTime} onChange={(e) => set({ date: e.target.value })} />
+        <Field label="Début" type="time" step={300} value={f.startTime} disabled={lockedTime || !f.date} onChange={(e) => set({ startTime: e.target.value })} />
+        <Field label="Fin" hint="(facultatif)" type="time" step={300} value={f.endTime} disabled={lockedTime || !f.date || !f.startTime} onChange={(e) => set({ endTime: e.target.value })} />
+        <div>
+          <label className="label" htmlFor="est">Durée estimée</label>
+          <select id="est" className="input" value={f.estimate ?? ""} disabled={lockedTime} onChange={(e) => set({ estimate: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">Non précisée</option>
+            {ESTIMATES.map((m) => <option key={m} value={m}>{formatDuration(m)}</option>)}
+          </select>
+        </div>
+      </div>
+      {f.startTime && !f.endTime && <p className="text-sm text-ink-3">Fin calculée : début + {f.estimate ? formatDuration(f.estimate) : "30 min"}.</p>}
+    </Section>
+  );
+
+  const deadlineSection = shown("echeance") && (
+    <Section title="Échéance" onRemove={removable("echeance")} focusOnMount={justOpened === "echeance"}
+      info={<p>Date limite, distincte du jour prévu : la tâche peut être prévue avant et rester due à cette date.</p>}>
+      <div className="grid grid-cols-2 gap-3 sm:w-1/2">
+        <Field label="Jour limite" type="date" value={f.deadlineDate} disabled={lockedTime} onChange={(e) => set({ deadlineDate: e.target.value })} />
+        <Field label="Heure" hint="(facultatif)" type="time" step={300} value={f.deadlineTime} disabled={lockedTime || !f.deadlineDate} onChange={(e) => set({ deadlineTime: e.target.value })} />
+      </div>
+    </Section>
+  );
+
+  const labelSection = shown("etiquettes") && (
+    <Section title="Étiquettes" hint={f.teamId ? "celles de l'équipe" : canLabel ? "les vôtres" : `celles de ${task?.ownerName ?? "son propriétaire"} (lecture seule)`}
+      onRemove={removable("etiquettes")} focusOnMount={justOpened === "etiquettes"}>
+      {!editLabels ? (
+        <div className="flex flex-wrap gap-2" title="Seul le propriétaire d'un calendrier personnel choisit ses étiquettes">
+          {(task?.labels ?? []).map((l) => <LabelBadge key={l.id} label={l} size="md" />)}
+          {!task?.labels.length && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {labels.data?.map((l) => {
+            const on = f.labelIds.includes(l.id);
+            return (
+              <button key={l.id} type="button" aria-pressed={on} onClick={() => toggleLabel(l.id)}
+                className={`rounded-lg p-0.5 transition-[box-shadow,opacity] duration-200 ${on ? "shadow-[0_0_0_2px_var(--color-ink)]" : "opacity-60 hover:opacity-100"}`}>
+                <LabelBadge label={l} size="md" />
+              </button>
+            );
+          })}
+          {labels.isSuccess && labels.data.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
+          <Link to={manageLabels} className="btn-ghost h-8 px-2 text-sm"
+            onClick={(e) => { e.preventDefault(); if (guard) setLeave(() => () => { onClose(); navigate(manageLabels); }); else { onClose(); navigate(manageLabels); } }}><Plus aria-hidden />Gérer</Link>
+        </div>
+      )}
+    </Section>
+  );
+
+  const reminderSection = shown("rappels") && (
+    <Section title="Rappels" hint="visibles de vous seul" onRemove={removable("rappels")} focusOnMount={justOpened === "rappels"}
+      info={<>
+        <p>Plusieurs dates précises (ce jour-là et ce jour-là) : un rappel par date, 10 au plus. Un rappel répété revient à chaque « Vu » jusqu'à sa date de fin.</p>
+        <p>Sans heure, le rappel se cale sur 9 h le jour concerné. Il apparaît dans la cloche en haut du menu.</p>
+      </>}>
+      {f.reminders.map((r, i) => (
+        <div key={i} className="space-y-2 rounded-lg border hairline bg-field/60 p-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Bell aria-hidden className="size-4 text-ink-3" strokeWidth={1.5} />
+            <select aria-label="Quand" className="input h-9 w-auto" value={r.anchor}
+              onChange={(e) => {
+                const anchor = e.target.value as ReminderInput["anchor"];
+                editReminder(i, { anchor, ...(anchor === "date" ? { at: r.at ?? defaultAt(f.date || null) } : {}), ...(anchor === "debut" || anchor === "echeance" ? { repeat: null, until: null } : {}) });
+              }}>
+              <option value="maintenant">Maintenant</option>
+              <option value="date">À une date précise</option>
+              {/* Sans date (ou sans échéance), l'ancrage correspondant n'a pas de sens : proposé seulement s'il est déjà choisi. */}
+              <option value="debut" disabled={!f.date && r.anchor !== "debut"}>Avant le début</option>
+              <option value="echeance" disabled={!f.deadlineDate && r.anchor !== "echeance"}>Avant l'échéance</option>
+            </select>
+            {(r.anchor === "debut" || r.anchor === "echeance") && (
+              <select aria-label="Délai" className="input h-9 w-auto" value={r.offsetMinutes ?? 0} onChange={(e) => editReminder(i, { offsetMinutes: Number(e.target.value) })}>
+                {REMINDER_PRESETS.map((p) => <option key={p.minutes} value={p.minutes}>{p.label}</option>)}
+                {!REMINDER_PRESETS.some((p) => p.minutes === r.offsetMinutes) && <option value={r.offsetMinutes}>{formatDuration(r.offsetMinutes ?? 0)} avant</option>}
+              </select>
+            )}
+            {r.anchor === "date" && (
+              <input type="datetime-local" aria-label="Date et heure du rappel" className="input h-9 w-auto min-w-0" step={300} value={r.at ?? ""} onChange={(e) => editReminder(i, { at: e.target.value.slice(0, 16) || null })} />
+            )}
+            <select aria-label="Urgence" className={`input h-9 w-auto ${URGENCY[r.urgency].text}`} value={r.urgency} onChange={(e) => editReminder(i, { urgency: e.target.value as ReminderInput["urgency"] })}>
+              <option value="info">Pour info</option>
+              <option value="normal">Normal</option>
+              <option value="urgent">Urgent</option>
+            </select>
+            <button type="button" className="btn-icon ml-auto hover:text-danger" aria-label="Retirer ce rappel" onClick={() => set({ reminders: f.reminders.filter((_, j) => j !== i) })}><Trash2 aria-hidden /></button>
+          </div>
+          {(r.anchor === "date" || r.anchor === "maintenant") && (
+            <div className="flex flex-wrap items-center gap-2 pl-6 text-sm text-ink-2">
+              <select aria-label="Répétition" className="input h-8 w-auto py-0 text-sm" value={r.repeat ?? ""}
+                onChange={(e) => editReminder(i, { repeat: (e.target.value || null) as ReminderInput["repeat"], until: e.target.value ? (r.until || f.deadlineDate || null) : null })}>
+                <option value="">Une seule fois</option>
+                {REPEATS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+              </select>
+              {r.repeat && (
+                <label className="flex items-center gap-1.5">jusqu'au
+                  <input type="date" className="input h-8 w-auto py-0 text-sm" value={r.until ?? ""} onChange={(e) => editReminder(i, { until: e.target.value || null })} />
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+      {f.reminders.length < 10 && (
+        <div className="flex flex-wrap gap-1">
+          <button type="button" className="btn-ghost h-8 px-2 text-sm" onClick={() => set({ reminders: [...f.reminders, newReminder()] })}>
+            <Plus aria-hidden />Ajouter un rappel
+          </button>
+          <button type="button" className="btn-ghost h-8 px-2 text-sm" onClick={() => set({ reminders: [...f.reminders, { anchor: "maintenant", urgency: "normal" }] })}>
+            <Bell aria-hidden />Me le rappeler maintenant
+          </button>
+        </div>
+      )}
+    </Section>
+  );
+
+  const assignSection = shown("attribution") && (
+    <Section title="Attribuer à" onRemove={removable("attribution")} focusOnMount={justOpened === "attribution"}
+      info={<><p>{MAX_ASSIGNEES} personnes au plus, parmi les membres de l'équipe.</p><p>Chacune accepte, met en attente ou propose une autre date ; le jour indiqué lui est proposé.</p></>}>
+      <input type="search" className="input h-9" placeholder="Rechercher un membre" aria-label="Rechercher un membre de l'équipe" value={who} disabled={!members.data} onChange={(e) => setWho(e.target.value)} />
+      <ul className="max-h-44 space-y-0.5 overflow-y-auto rounded-md border hairline p-1.5" aria-label="Membres de l'équipe">
+        {members.data?.list.filter((m) => hasPerm(m.perms, "voir") && (f.assigneeIds.includes(m.userId) || fold(m.displayName).includes(fold(who)))).map((m) => {
+          const on = f.assigneeIds.includes(m.userId);
+          const full = !on && f.assigneeIds.length >= MAX_ASSIGNEES;
+          return (
+            <li key={m.userId}>
+              <label className={`flex items-center gap-2 rounded px-1.5 py-1 text-sm ${full ? "text-ink-3" : "hover:bg-surface-2/60"}`} title={full ? `${MAX_ASSIGNEES} personnes au plus` : undefined}>
+                <input type="checkbox" className="size-4" checked={on} disabled={full}
+                  onChange={() => set({ assigneeIds: on ? f.assigneeIds.filter((x) => x !== m.userId) : [...f.assigneeIds, m.userId] })} />
+                {m.userId === meId ? `Moi (${m.displayName})` : m.displayName}
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-sm text-ink-3">
+        {f.assigneeIds.length === 0 ? "Personne en particulier." : `${f.assigneeIds.length} personne${f.assigneeIds.length > 1 ? "s" : ""} choisie${f.assigneeIds.length > 1 ? "s" : ""}.`}
+      </p>
+    </Section>
+  );
+
+  // Liste : modifiable avec « Modifier » ; sinon lecture seule, cochable si le serveur l'autorise (canCheck).
+  const listShown = editList ? shown("liste") : checks.length > 0;
+  const listSection = listShown && (
+    <Section title="Liste" extra={<ChecklistCounter items={editList ? f.checklist : checks} />} onRemove={removable("liste")} focusOnMount={justOpened === "liste"}
+      info={<>
+        <p>Entrée ajoute un élément ; Alt + ↑ / ↓ le déplace. {MAX_CHECKLIST} éléments au plus.</p>
+        <p>Sans date, la tâche devient une liste de tâches à part entière.</p>
+        {!editList && <p>{task?.canCheck ? "Chaque coche est enregistrée aussitôt." : "Lecture seule."}</p>}
+      </>}>
+      {editList ? (
+        <ChecklistEditor value={f.checklist} onChange={(checklist) => set({ checklist })} />
+      ) : (
+        <ChecklistEditor value={checks} readOnly
+          onToggle={task?.canCheck ? (i, d) => { const it = checks[i]; if (it) toggle.mutate({ itemId: it.id, done: d }); } : undefined} />
+      )}
+      <ErrorText error={toggle.error} />
+    </Section>
+  );
+
+  const groups = [
+    (dateSection || deadlineSection) && <div className="space-y-4">{dateSection}{deadlineSection}</div>,
+    labelSection,
+    reminderSection,
+    assignSection,
+    listSection,
+  ].filter(Boolean);
 
   return (
     <dialog ref={ref} onCancel={(e) => { e.preventDefault(); requestClose(); }}
       // Chrome ignore parfois preventDefault sur Échap (sans interaction récente) : on rouvre et on demande.
-      onClose={() => { if (guard) { ref.current?.showModal(); setLeave(() => onClose); } else onClose(); }} className="m-auto max-h-[92vh] w-[min(640px,calc(100vw-2rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25">
-      <form onSubmit={submit} className="space-y-5 p-6" noValidate>
+      onClose={() => { if (guard) { ref.current?.showModal(); setLeave(() => onClose); } else onClose(); }} className="m-auto max-h-[calc(100dvh-1rem)] w-[min(640px,calc(100vw-1rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25 sm:max-h-[92dvh]">
+      <form onSubmit={submit} className="space-y-5 p-4 sm:p-6" noValidate>
         <div className="flex items-start justify-between gap-4">
-          <h2>{task ? (readOnly ? "Tâche" : "Modifier la tâche") : "Nouvelle tâche"}</h2>
+          <h2>{task ? (readOnly ? "Tâche" : "Modifier la tâche") : isList ? "Nouvelle liste" : "Nouvelle tâche"}</h2>
           <button type="button" className="btn-icon" onClick={requestClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
         </div>
         {task && <p className="-mt-3 text-sm text-ink-2">Par {task.ownerName}</p>}
         {task && <Assignments task={task} meId={meId} />}
         <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => set({ title: e.target.value })} />
-
-        <Group title="Quand" hint="sans date : à planifier · sans heure : la journée">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Field label="Jour" type="date" value={f.date} disabled={lockedTime} onChange={(e) => set({ date: e.target.value })} />
-            <Field label="Début" type="time" step={300} value={f.startTime} disabled={lockedTime || !f.date} onChange={(e) => set({ startTime: e.target.value })} />
-            <Field label="Fin" hint="(facultatif)" type="time" step={300} value={f.endTime} disabled={lockedTime || !f.date || !f.startTime} onChange={(e) => set({ endTime: e.target.value })} />
-            <div>
-              <label className="label" htmlFor="est">Durée estimée</label>
-              <select id="est" className="input" value={f.estimate ?? ""} disabled={lockedTime} onChange={(e) => set({ estimate: e.target.value ? Number(e.target.value) : null })}>
-                <option value="">Non précisée</option>
-                {ESTIMATES.map((m) => <option key={m} value={m}>{formatDuration(m)}</option>)}
-              </select>
-            </div>
-          </div>
-          {f.startTime && !f.endTime && <p className="text-sm text-ink-3">Fin calculée : début + {f.estimate ? formatDuration(f.estimate) : "30 min"}.</p>}
-        </Group>
-
-        <Group title="Échéance" hint="date limite, distincte du jour prévu">
-          <div className="grid grid-cols-2 gap-3 sm:w-1/2">
-            <Field label="Jour limite" type="date" value={f.deadlineDate} disabled={lockedTime} onChange={(e) => set({ deadlineDate: e.target.value })} />
-            <Field label="Heure" hint="(facultatif)" type="time" step={300} value={f.deadlineTime} disabled={lockedTime || !f.deadlineDate} onChange={(e) => set({ deadlineTime: e.target.value })} />
-          </div>
-        </Group>
-
-        <Group title="Étiquettes" hint={f.teamId ? "celles de l'équipe" : canLabel ? "les vôtres" : `celles de ${task?.ownerName ?? "son propriétaire"} (lecture seule)`}>
-          {!canLabel ? (
-            <div className="flex flex-wrap gap-2" title="Seul le propriétaire d'un calendrier personnel choisit ses étiquettes">
-              {task!.labels.map((l) => <LabelBadge key={l.id} label={l} size="md" />)}
-              {task!.labels.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
-            </div>
-          ) : (
-          <div className="flex flex-wrap gap-2">
-            {labels.data?.map((l) => {
-              const on = f.labelIds.includes(l.id);
-              return (
-                <button key={l.id} type="button" disabled={readOnly} aria-pressed={on} onClick={() => toggleLabel(l.id)}
-                  className={`rounded-lg p-0.5 transition-[box-shadow,opacity] duration-200 ${on ? "shadow-[0_0_0_2px_var(--color-ink)]" : "opacity-60 hover:opacity-100"}`}>
-                  <LabelBadge label={l} size="md" />
-                </button>
-              );
-            })}
-            {labels.isSuccess && labels.data.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
-            <Link to={manageLabels} className="btn-ghost h-8 px-2 text-sm"
-              onClick={(e) => { e.preventDefault(); if (guard) setLeave(() => () => { onClose(); navigate(manageLabels); }); else { onClose(); navigate(manageLabels); } }}><Plus aria-hidden />Gérer</Link>
-          </div>
-          )}
-        </Group>
-
-        <Group title="Rappels" hint="visibles de vous seul">
-          {f.reminders.map((r, i) => (
-            <div key={i} className="space-y-2 rounded-lg border hairline bg-field/60 p-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Bell aria-hidden className="size-4 text-ink-3" strokeWidth={1.5} />
-                <select aria-label="Quand" className="input h-9 w-auto" value={r.anchor}
-                  onChange={(e) => {
-                    const anchor = e.target.value as ReminderInput["anchor"];
-                    editReminder(i, { anchor, ...(anchor === "date" ? { at: r.at ?? defaultAt(f.date) } : {}), ...(anchor === "debut" || anchor === "echeance" ? { repeat: null, until: null } : {}) });
-                  }}>
-                  <option value="maintenant">Maintenant</option>
-                  <option value="date">À une date précise</option>
-                  <option value="debut">Avant le début</option>
-                  <option value="echeance">Avant l'échéance</option>
-                </select>
-                {(r.anchor === "debut" || r.anchor === "echeance") && (
-                  <select aria-label="Délai" className="input h-9 w-auto" value={r.offsetMinutes ?? 0} onChange={(e) => editReminder(i, { offsetMinutes: Number(e.target.value) })}>
-                    {REMINDER_PRESETS.map((p) => <option key={p.minutes} value={p.minutes}>{p.label}</option>)}
-                    {!REMINDER_PRESETS.some((p) => p.minutes === r.offsetMinutes) && <option value={r.offsetMinutes}>{formatDuration(r.offsetMinutes ?? 0)} avant</option>}
-                  </select>
-                )}
-                {r.anchor === "date" && (
-                  <input type="datetime-local" aria-label="Date et heure du rappel" className="input h-9 w-auto" step={300} value={r.at ?? ""} onChange={(e) => editReminder(i, { at: e.target.value.slice(0, 16) || null })} />
-                )}
-                <select aria-label="Urgence" className={`input h-9 w-auto ${URGENCY[r.urgency].text}`} value={r.urgency} onChange={(e) => editReminder(i, { urgency: e.target.value as ReminderInput["urgency"] })}>
-                  <option value="info">Pour info</option>
-                  <option value="normal">Normal</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-                <button type="button" className="btn-icon ml-auto hover:text-danger" aria-label="Retirer ce rappel" onClick={() => set({ reminders: f.reminders.filter((_, j) => j !== i) })}><Trash2 aria-hidden /></button>
-              </div>
-              {(r.anchor === "date" || r.anchor === "maintenant") && (
-                <div className="flex flex-wrap items-center gap-2 pl-6 text-sm text-ink-2">
-                  <select aria-label="Répétition" className="input h-8 w-auto py-0 text-sm" value={r.repeat ?? ""}
-                    onChange={(e) => editReminder(i, { repeat: (e.target.value || null) as ReminderInput["repeat"], until: e.target.value ? (r.until ?? f.deadlineDate ?? null) : null })}>
-                    <option value="">Une seule fois</option>
-                    {REPEATS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                  </select>
-                  {r.repeat && (
-                    <label className="flex items-center gap-1.5">jusqu'au
-                      <input type="date" className="input h-8 w-auto py-0 text-sm" value={r.until ?? ""} onChange={(e) => editReminder(i, { until: e.target.value || null })} />
-                    </label>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-          {f.reminders.length < 10 && (
-            <div className="flex flex-wrap gap-1">
-              <button type="button" className="btn-ghost h-8 px-2 text-sm"
-                onClick={() => set({ reminders: [...f.reminders, f.date || f.deadlineDate ? { anchor: f.deadlineDate ? "echeance" : "debut", offsetMinutes: f.deadlineDate ? 10080 : 60, urgency: "normal" } : { anchor: "date", at: defaultAt(null), urgency: "normal" }] })}>
-                <Plus aria-hidden />Ajouter un rappel
-              </button>
-              <button type="button" className="btn-ghost h-8 px-2 text-sm" onClick={() => set({ reminders: [...f.reminders, { anchor: "maintenant", urgency: "normal" }] })}>
-                <Bell aria-hidden />Me le rappeler maintenant
-              </button>
-            </div>
-          )}
-          <p className="text-sm text-ink-3">Plusieurs dates précises (ce jour-là et ce jour-là) : un rappel par date, 10 au plus. Un rappel répété revient à chaque « Vu » jusqu'à sa date de fin.</p>
-          <p className="text-sm text-ink-3">Sans heure, le rappel se cale sur 9 h le jour concerné. Il apparaît dans la cloche en haut du menu.</p>
-        </Group>
+        <div className="-mt-2">
+          <label className="label" htmlFor="desc">Notes <span className="font-normal text-ink-3">(facultatif)</span></label>
+          <textarea id="desc" className="input h-20 py-2" maxLength={10000} value={f.description} disabled={readOnly} onChange={(e) => set({ description: e.target.value })} />
+        </div>
 
         {mine && addable.length > 0 && !(draft?.lockTeam && !task) && (
           <div>
@@ -261,36 +430,25 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
             </select>
           </div>
         )}
-        {canAssign && (
-          <fieldset>
-            <legend className="label">Attribuer à <span className="font-normal text-ink-3">(facultatif, {MAX_ASSIGNEES} personnes au plus)</span></legend>
-            <input type="search" className="input h-9" placeholder="Rechercher un membre" aria-label="Rechercher un membre de l'équipe" value={who} disabled={!members.data} onChange={(e) => setWho(e.target.value)} />
-            <ul className="mt-1.5 max-h-44 space-y-0.5 overflow-y-auto rounded-md border hairline p-1.5">
-              {members.data?.list.filter((m) => hasPerm(m.perms, "voir") && (f.assigneeIds.includes(m.userId) || fold(m.displayName).includes(fold(who)))).map((m) => {
-                const on = f.assigneeIds.includes(m.userId);
-                const full = !on && f.assigneeIds.length >= MAX_ASSIGNEES;
-                return (
-                  <li key={m.userId}>
-                    <label className={`flex items-center gap-2 rounded px-1.5 py-1 text-sm ${full ? "text-ink-3" : "hover:bg-surface-2/60"}`} title={full ? `${MAX_ASSIGNEES} personnes au plus` : undefined}>
-                      <input type="checkbox" className="size-4" checked={on} disabled={full}
-                        onChange={() => set({ assigneeIds: on ? f.assigneeIds.filter((x) => x !== m.userId) : [...f.assigneeIds, m.userId] })} />
-                      {m.userId === meId ? `Moi (${m.displayName})` : m.displayName}
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="mt-1.5 text-sm text-ink-3">
-              {f.assigneeIds.length === 0 ? "Personne en particulier." : `${f.assigneeIds.length} personne${f.assigneeIds.length > 1 ? "s" : ""} choisie${f.assigneeIds.length > 1 ? "s" : ""}.`}
-              {f.assigneeIds.some((id) => id !== meId) && " Chacune accepte, met en attente ou propose une autre date ; le jour indiqué ci-dessus lui est proposé."}
-            </p>
-          </fieldset>
+
+        {chipList.length > 0 && (
+          <div role="group" aria-label="Ajouter un paramètre" className="flex flex-wrap gap-1.5">
+            {chipList.map((c) => (
+              <button key={c.key} type="button" ref={(el) => { if (el) chips.current.set(c.key, el); else chips.current.delete(c.key); }}
+                className="btn h-8 gap-1 rounded-full border border-control px-3 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink" onClick={() => add(c.key)}>
+                <Plus aria-hidden /><span className="sr-only">Ajouter : </span>{c.label}
+              </button>
+            ))}
+          </div>
         )}
-        <div>
-          <label className="label" htmlFor="desc">Notes <span className="font-normal text-ink-3">(facultatif)</span></label>
-          <textarea id="desc" className="input h-20 py-2" maxLength={10000} value={f.description} disabled={readOnly} onChange={(e) => set({ description: e.target.value })} />
-        </div>
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
+
+        {groups.length > 0 && (
+          <div className="space-y-4">
+            {groups.map((g, i) => <div key={i} className={i ? "border-t hairline pt-4" : ""}>{g}</div>)}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-x-6 gap-y-2 border-t hairline pt-4">
           <label className="flex items-center gap-2">
             <input type="checkbox" className="size-4 accent-danger" checked={f.important} disabled={readOnly} onChange={(e) => set({ important: e.target.checked })} />
             <Flame aria-hidden className="size-4 text-danger" strokeWidth={1.5} />Importante
@@ -306,7 +464,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
         {problem && <ErrorText error={new Error(problem)} />}
         <ErrorText error={save.error ?? del.error} />
         {asking ? (
-          <div role="alertdialog" aria-label="Quitter sans enregistrer ?" className="pop sticky bottom-0 -mx-6 -mb-6 space-y-3 border-t-2 border-accent bg-accent-soft px-6 py-4">
+          <div role="alertdialog" aria-label="Quitter sans enregistrer ?" className="pop sticky bottom-0 -mx-4 -mb-4 space-y-3 border-t-2 border-accent bg-accent-soft px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
             <p className="flex items-center gap-2 font-medium text-ink"><TriangleAlert aria-hidden className="size-5 text-accent" strokeWidth={1.75} />
               {blocker.state === "blocked" ? "Changer de page ?" : "Quitter sans enregistrer ?"}</p>
             <p className="text-sm text-ink-2">Vos modifications ne seront pas enregistrées.</p>
@@ -316,7 +474,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
             </div>
           </div>
         ) : (
-        <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap items-center gap-2 border-t hairline bg-surface px-6 py-4">
+        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t hairline bg-surface px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6 sm:py-4">
           <button className="btn-primary" disabled={save.isPending || !f.title.trim() || !!problem}><Save aria-hidden />{task ? "Enregistrer" : "Ajouter"}</button>
           <button type="button" className="btn-ghost" onClick={requestClose}><X aria-hidden />Annuler</button>
           {task?.canDelete && (

@@ -52,6 +52,8 @@ export const api = {
   tasks: (range: { from?: string; to?: string; team?: number; owner?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
   patchTask: (id: number, b: TaskPatch) => req<Task>("PATCH", `/api/tasks/${id}`, b),
+  /** Cocher / décocher un élément de la liste de contrôle (droit « cocher » revérifié par le serveur). */
+  checkItem: (id: number, itemId: number, done: boolean) => req<unknown>("PATCH", `/api/tasks/${id}/checklist/${itemId}`, { done }),
   assign: (id: number, b: AssignInput) => req<Task>("POST", `/api/tasks/${id}/attribution`, b),
   toDecide: () => req<Task[]>("GET", "/api/tasks/a-decider"),
   weekSummary: () => req<WeekSummary>("GET", "/api/tasks/semaine"),
