@@ -154,7 +154,8 @@ function planChecklist(current: CheckRow[], wanted: CheckInput[]) {
     seen.add(w.id);
   }
   const content = wanted.length !== current.length || wanted.some((w, i) => w.id !== current[i]!.id || w.text !== current[i]!.text);
-  const done = wanted.some((w) => (w.id === undefined ? w.done : !!byId.get(w.id)!.done !== w.done));
+  // done absent sur un élément existant = coche inchangée (jamais lue comme « décoché ») ; nouvel élément : absent = non coché.
+  const done = wanted.some((w) => (w.id === undefined ? !!w.done : w.done !== undefined && !!byId.get(w.id)!.done !== w.done));
   return { content, done };
 }
 const addMin = (t: string, m: number) => {
@@ -298,16 +299,18 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   /**
    * Remplace la liste (même transaction que la tâche, vérifiée avant par planChecklist) : l'ordre du tableau fait foi ;
    * un élément conservé garde son identifiant ; une coche qui change est horodatée par le serveur, avec son auteur.
+   * Élément existant envoyé sans done : sa coche en base est laissée telle quelle (NULL → coalesce), même si elle a
+   * changé depuis que le client a chargé la liste.
    */
   const writeChecklist = (taskId: number, wanted: CheckInput[], uid: number, ts: string) => {
     const kept = wanted.flatMap((w) => (w.id === undefined ? [] : [w.id]));
     db.prepare("DELETE FROM task_checklist_items WHERE task_id=? AND id NOT IN (SELECT value FROM json_each(?))").run(taskId, JSON.stringify(kept));
-    const upd = db.prepare(`UPDATE task_checklist_items SET position=?1, text=?2, done=?3,
-      done_at = CASE WHEN done = ?3 THEN done_at WHEN ?3 = 1 THEN ?4 ELSE NULL END,
-      done_by = CASE WHEN done = ?3 THEN done_by WHEN ?3 = 1 THEN ?5 ELSE NULL END WHERE id=?6 AND task_id=?7`);
+    const upd = db.prepare(`UPDATE task_checklist_items SET position=?1, text=?2, done=coalesce(?3, done),
+      done_at = CASE WHEN ?3 IS NULL OR done = ?3 THEN done_at WHEN ?3 = 1 THEN ?4 ELSE NULL END,
+      done_by = CASE WHEN ?3 IS NULL OR done = ?3 THEN done_by WHEN ?3 = 1 THEN ?5 ELSE NULL END WHERE id=?6 AND task_id=?7`);
     const ins = db.prepare("INSERT INTO task_checklist_items(task_id,position,text,done,done_at,done_by) VALUES(?,?,?,?,?,?)");
     wanted.forEach((w, i) => {
-      if (w.id !== undefined) upd.run(i, w.text, w.done ? 1 : 0, ts, uid, w.id, taskId);
+      if (w.id !== undefined) upd.run(i, w.text, w.done === undefined ? null : w.done ? 1 : 0, ts, uid, w.id, taskId);
       else ins.run(taskId, i, w.text, w.done ? 1 : 0, w.done ? ts : null, w.done ? uid : null);
     });
   };
@@ -711,10 +714,18 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!r) throw new HttpError(404, "Introuvable");
     need(r, uid, "modifier");
     const ts = now();
-    if (!Number(db.prepare("UPDATE tasks SET archived_at=?, updated_at=? WHERE id=? AND archived_at IS NULL").run(ts, ts, id).changes)) {
-      throw new HttpError(409, "Cette tâche est déjà archivée");
-    }
-    audit(db, req, "tache.archivee", `tâche #${id}`);
+    const open = r.status !== "fait" && !r.cancelled_at;
+    tx(db, () => {
+      if (!Number(db.prepare("UPDATE tasks SET archived_at=?, updated_at=? WHERE id=? AND archived_at IS NULL").run(ts, ts, id).changes)) {
+        throw new HttpError(409, "Cette tâche est déjà archivée");
+      }
+      // Tâche encore ouverte : chaque personne attribuée est prévenue (sauf l'auteur de l'action ; notify l'ignore).
+      if (open) {
+        const users = db.prepare("SELECT user_id FROM task_assignees WHERE task_id=? ORDER BY user_id").all(id) as { user_id: number }[];
+        for (const u of users) notify(db, u.user_id, "archivee", { actor: uid, taskId: id });
+      }
+    });
+    audit(db, req, "tache.archivee", `tâche #${id}`); // sans le titre
     signalTasks(db, [id]);
     return present([load(id, uid)!], uid, timezone(db))[0];
   });

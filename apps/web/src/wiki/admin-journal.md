@@ -8,7 +8,7 @@
 |---|---|
 | Connexions | Connexion, Déconnexion, Échec de connexion, Compte verrouillé |
 | Comptes | Inscription, Compte créé par un admin, Mot de passe changé |
-| Équipes | Équipe créée, Membre ajouté à une équipe, Droits d'équipe modifiés, Équipe supprimée |
+| Équipes | Équipe créée, Membre ajouté à une équipe, Droits d'équipe modifiés, Équipe supprimée, « Gérer les étiquettes » ajouté par la mise à jour (v0.17.0, un par membre concerné) |
 | Tâches | Liste de contrôle modifiée, élément coché ou décoché, tâche archivée à la main (`tache.liste_modifiee`, `tache.liste_cochee`, `tache.liste_decochee`, `tache.archivee`) : numéro de la tâche et de l'élément seulement, jamais le titre ni le texte |
 | Journal | Export du journal (CSV), avec les filtres et le nombre de lignes |
 | Paramètres | Paramètres modifiés, Jours fériés modifiés, Fuseau horaire modifié |
@@ -32,7 +32,7 @@ Réservé à l'**administrateur** (le sous-administrateur ne voit pas le bouton,
 - **Requêtes** : **Exporter en CSV**, sous les filtres, exporte ce que les filtres sélectionnent (pas seulement la page affichée).
 - **Événements** : **Exporter les événements en CSV** (encadré à déplier) a ses propres filtres : période, compte, adresse IP, **type d'événement** (une famille : « Connexions (toutes) », « Équipes (toutes) »…, ou un type précis). L'export lit le journal complet (`journal.db`, sur sa durée de conservation de 90 jours par défaut), au-delà des 200 derniers événements affichés.
 
-Le fichier (`vaeom-journal-requetes-…csv` ou `vaeom-journal-evenements-…csv`) s'ouvre dans Excel : UTF-8, séparateur `;`, dates en UTC. Une cellule qui commencerait par `=`, `+`, `-` ou `@` est précédée d'une apostrophe, pour qu'un tableur ne l'exécute jamais comme une formule.
+Le fichier (`vaeom-journal-requetes-…csv` ou `vaeom-journal-evenements-…csv`) s'ouvre dans Excel : UTF-8, séparateur `;`, dates en UTC. Chaque texte est entre guillemets. Une cellule qui commencerait par `=`, `+`, `-` ou `@` (ou qui en contiendrait un juste après une virgule ou un point-virgule) est précédée d'une apostrophe, pour qu'un tableur ne l'exécute jamais comme une formule.
 
 Limites :
 - **100 000 lignes** au plus : au-delà, rien n'est envoyé et un message demande de resserrer les filtres (période, compte, route…) ;

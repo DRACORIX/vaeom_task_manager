@@ -73,7 +73,7 @@ Une notification (« Tâche déplacée… », « Tâche marquée faite ») ne s'
 ## Archives
 **Archivage automatique** : une tâche **faite** ou **annulée** quitte les listes, l'agenda et le tableau de bord après un délai : **1 semaine** par défaut, réglable dans **Compte → Affichage** (immédiatement, 1 heure, 1 jour, 1 semaine, 1 mois). Le délai compte à partir du moment où elle est terminée ; pour une tâche d'équipe, c'est le réglage de **son auteur** qui s'applique. Le serveur fait ce rangement (environ une fois par minute).
 
-**Archiver à la main** : le bouton **Archiver** (boîte) en bas de la carte range tout de suite la tâche, terminée ou non. Une notification le confirme, avec **Annuler l'action** pour la remettre aussitôt. Il faut le droit « Modifier » ; le bouton n'apparaît pas sinon.
+**Archiver à la main** : le bouton **Archiver** (boîte) en bas de la carte range tout de suite la tâche, terminée ou non. Une notification le confirme, avec **Annuler l'action** pour la remettre aussitôt. Il faut le droit « Modifier » ; le bouton n'apparaît pas sinon. Si la tâche n'était pas terminée, les personnes qui y sont attribuées reçoivent une notification « Tâche archivée par … ».
 
 Le bouton **Archives**, sur la ligne au-dessus des colonnes, les affiche, la plus récente d'abord. **Restaurer** remet la tâche dans les listes **sans changer son état**. Une tâche faite ou annulée repartira aux archives après un nouveau délai (au moins une heure) ; une tâche encore ouverte (archivée à la main) n'y retourne jamais d'elle-même. Il faut le droit « Modifier » sur le calendrier. Pour reprendre une tâche terminée, déplacez-la ensuite dans **À faire** : une tâche rouverte n'est plus archivée.
 

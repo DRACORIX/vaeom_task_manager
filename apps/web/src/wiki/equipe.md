@@ -28,7 +28,7 @@ La première visite affiche un encadré : ce qui est partagé avec l'équipe, ce
 
 Vous gardez toujours **tous les droits** sur les tâches que **vous** avez créées.
 
-Quand un responsable change vos droits, vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte) qui dit ce qui a été ajouté ou retiré.
+Quand un responsable change vos droits, vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte) qui dit ce qui a été ajouté ou retiré. Plusieurs changements successifs donnent plusieurs notifications (les 20 plus récentes non lues sont gardées).
 
 ## Ajouter une tâche à l'équipe
 Dans l'espace de l'équipe, onglet **Tâches** ou **Agenda**, bouton **Nouvelle tâche** : la tâche va directement dans le calendrier de l'équipe. Il faut le droit « Ajouter des tâches », donné par défaut à chaque membre invité.

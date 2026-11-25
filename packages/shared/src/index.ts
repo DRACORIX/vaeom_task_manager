@@ -313,8 +313,12 @@ export const MAX_ASSIGNEES = 20;
 /** Liste de contrôle d'une tâche : éléments au plus, longueur d'un élément. */
 export const MAX_CHECKLIST = 50;
 export const MAX_CHECKLIST_TEXT = 200;
-/** Élément envoyé par le client : id = élément existant conservé (sinon nouveau) ; l'ordre du tableau fait foi. */
-export const ChecklistItemInput = z.object({ id: z.number().int().positive().optional(), text: z.string().trim().min(1).max(MAX_CHECKLIST_TEXT), done: z.boolean().default(false) }).strict();
+/**
+ * Élément envoyé par le client : id = élément existant conservé (sinon nouveau) ; l'ordre du tableau fait foi.
+ * done facultatif : absent sur un élément existant = coche inchangée en base (une coche posée entre-temps par une autre
+ * personne n'est pas annulée par une liste périmée) ; absent sur un nouvel élément = non coché.
+ */
+export const ChecklistItemInput = z.object({ id: z.number().int().positive().optional(), text: z.string().trim().min(1).max(MAX_CHECKLIST_TEXT), done: z.boolean().optional() }).strict();
 export type ChecklistItemInput = z.input<typeof ChecklistItemInput>;
 export type ChecklistItem = { id: number; text: string; done: boolean };
 /** Cocher / décocher un élément (PATCH /api/tasks/:id/checklist/:itemId). */
@@ -696,7 +700,7 @@ export const initialsOf = (first: string, last: string, username: string) =>
   (first.trim() || last.trim() ? `${[...first.trim()][0] ?? ""}${[...last.trim()][0] ?? ""}` : [...username].slice(0, 2).join("")).toUpperCase();
 
 // ── Notifications ───────────────────────────────────────────────────
-export const NOTIF_KINDS = ["invitation", "partage", "attribution", "acceptee", "date_acceptee", "attente", "refusee", "proposition", "replanifiee", "droits"] as const;
+export const NOTIF_KINDS = ["invitation", "partage", "attribution", "acceptee", "date_acceptee", "attente", "refusee", "proposition", "replanifiee", "droits", "archivee"] as const;
 export type NotifKind = (typeof NOTIF_KINDS)[number];
 /** Notification rédigée par le serveur (texte, lien) ; « lue » enregistrée par le serveur. */
 export type AppNotification = { id: number; kind: NotifKind; text: string; link: string; taskId: number | null; createdAt: string; read: boolean };

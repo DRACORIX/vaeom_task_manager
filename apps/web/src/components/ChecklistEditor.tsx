@@ -1,10 +1,25 @@
-import type { ChecklistItemInput } from "@vaeom/shared";
+import type { ChecklistItem, ChecklistItemInput } from "@vaeom/shared";
 import { MAX_CHECKLIST, MAX_CHECKLIST_TEXT } from "@vaeom/shared";
 import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 /** Compteur « cochés / total » d'une liste (affiché « 3/5 »). */
 export const checklistCount = (items: { done?: boolean }[]) => ({ done: items.filter((i) => i.done).length, total: items.length });
+
+/**
+ * Liste envoyée au serveur (création ou modification) : id conservé pour les éléments existants, texte nettoyé ; l'ordre
+ * du tableau fait foi. `done` n'est envoyé pour un élément existant que si sa coche a changé par rapport à `loaded` (la
+ * liste chargée à l'ouverture) : sinon le serveur garde la coche en base, qu'une autre personne a pu poser entre-temps.
+ * Nouvel élément : `done` toujours envoyé.
+ */
+export function checklistPayload(l: ChecklistItemInput[], loaded: ChecklistItem[]): ChecklistItemInput[] {
+  const was = new Map(loaded.map((c) => [c.id, c.done]));
+  return l.map(({ id, text, done }) => {
+    const t = text.trim();
+    if (!id) return { text: t, done: !!done };
+    return was.get(id) === !!done ? { id, text: t } : { id, text: t, done: !!done };
+  });
+}
 
 /** Pastille « 3/5 », lue « 3 éléments cochés sur 5 ». */
 export function ChecklistCounter({ items, className = "" }: { items: { done?: boolean }[]; className?: string }) {

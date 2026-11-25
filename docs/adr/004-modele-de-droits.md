@@ -56,7 +56,7 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
   | 64 | `etiquettes` | Créer, modifier, supprimer les étiquettes de l'équipe (depuis la v0.12.0, migration 15 ; poser une étiquette existante sur une tâche relève de `modifier`) |
 
   - Tout droit implique `voir`. Un **responsable** a les 7 (127). Un membre invité reçoit par défaut `voir | ajouter` (3), modifiable dans l'invitation.
-  - Les membres présents avant la migration 15 avec tous les droits d'alors (63) ont reçu `etiquettes` par la migration 20 (127).
+  - Les membres présents avant la migration 15 avec tous les droits d'alors (63) ont reçu `etiquettes` par la migration 20 (127), sauf si leurs droits avaient été changés depuis la migration 15 (audit `equipe.droits` de l'équipe : 63 choisi) ; chaque promotion est auditée (`equipe.droits_reprise`).
   - Seul un **admin** nomme ou retire un responsable.
 - **L'auteur d'une tâche** a toujours tous les droits sur elle, et lui seul la déplace d'un calendrier à l'autre.
 - **Tâche sans équipe** : privée, visible de son seul auteur.

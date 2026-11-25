@@ -471,9 +471,11 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
     // Listes de contrôle : éléments ordonnés d'une tâche (position = rang dans la liste envoyée, 0 à 49), cochés par qui
     // peut modifier la tâche ou par une personne attribuée ; done_at et done_by posés par le serveur.
     // Notifications « droits » (rôle ou droits d'équipe, droits d'un partage de calendrier changés) : la contrainte CHECK
-    // de notifications est élargie, donc la table est reconstruite (clés étrangères suspendues puis vérifiées).
+    // de notifications est élargie, donc la table est reconstruite (clés étrangères suspendues puis vérifiées) ; le type
+    // « archivee » (tâche ouverte archivée à la main, personnes attribuées prévenues) arrive avec.
     // Membres présents avant la migration 15 avec tous les droits d'alors (63) : ils reçoivent aussi « Gérer les
-    // étiquettes » (bit 64), arrivé avec les étiquettes d'équipe ; avant, chacun posait ses propres étiquettes.
+    // étiquettes » (bit 64), arrivé avec les étiquettes d'équipe ; avant, chacun posait ses propres étiquettes. Sauf si
+    // leurs droits ont été changés depuis (63 choisi exprès) ; chaque promotion est inscrite au journal.
     id: 20,
     name: "listes-de-controle-droits",
     fkOff: true,
@@ -495,7 +497,7 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
       CREATE TABLE notifications_new(
         id INTEGER PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        kind TEXT NOT NULL CHECK(kind IN ('invitation','partage','attribution','acceptee','date_acceptee','attente','refusee','proposition','replanifiee','droits')),
+        kind TEXT NOT NULL CHECK(kind IN ('invitation','partage','attribution','acceptee','date_acceptee','attente','refusee','proposition','replanifiee','droits','archivee')),
         actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
         task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
         team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
@@ -509,8 +511,29 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
       ALTER TABLE notifications_new RENAME TO notifications;
       CREATE INDEX notifications_user ON notifications(user_id, id);
 
+      -- Reprise 63 → 127. Un 63 posé exprès APRÈS la migration 15 (droits changés : audit « equipe.droits », détail
+      -- « équipe : identifiant (rôle, droits) ») n'est pas un 63 hérité : ce membre n'est pas promu. Équipe reconnue par
+      -- son nom actuel ; nom absent de toutes les équipes actuelles (équipe renommée depuis) : exclu aussi, par prudence.
+      CREATE TEMP TABLE mig20_promus AS
+        SELECT m.team_id, m.user_id, t.name team, u.username
+        FROM team_members m JOIN teams t ON t.id = m.team_id JOIN users u ON u.id = m.user_id
+        WHERE m.role = 'membre' AND m.perms = 63
+          AND m.added_at < (SELECT applied_at FROM schema_migrations WHERE id = 15)
+          AND NOT EXISTS (
+            SELECT 1 FROM audit a
+            WHERE a.action = 'equipe.droits' AND a.at > (SELECT applied_at FROM schema_migrations WHERE id = 15)
+              AND instr(a.detail, ' : ' || u.username || ' (') > 0
+              AND (substr(a.detail, 1, instr(a.detail, ' : ' || u.username || ' (') - 1) = t.name
+                OR substr(a.detail, 1, instr(a.detail, ' : ' || u.username || ' (') - 1) NOT IN (SELECT name FROM teams))
+          );
+      -- Une ligne d'audit par membre promu : action système (sans auteur), équipe et identifiant seulement.
+      INSERT INTO audit(at, actor, action, ip, detail)
+        SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'equipe.droits_reprise', NULL,
+               substr(team || ' : ' || username || ' (membre, 127) : « Gérer les étiquettes » ajouté par la mise à jour', 1, 500)
+        FROM mig20_promus ORDER BY team_id, user_id;
       UPDATE team_members SET perms = 127
-        WHERE role = 'membre' AND perms = 63 AND added_at < (SELECT applied_at FROM schema_migrations WHERE id = 15);`,
+        WHERE role = 'membre' AND perms = 63 AND EXISTS (SELECT 1 FROM mig20_promus p WHERE p.team_id = team_members.team_id AND p.user_id = team_members.user_id);
+      DROP TABLE mig20_promus;`,
   },
 ];
 

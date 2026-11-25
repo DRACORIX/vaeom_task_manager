@@ -9,7 +9,7 @@ import { useToast } from "../components/Toast";
 import { downloadBlob, fileNameOf } from "../lib/download";
 
 // Libellés lisibles ; le code technique reste visible en second.
-const LABELS: Record<string, string> = {
+export const LABELS: Record<string, string> = {
   "auth.connexion": "Connexion",
   "auth.deconnexion": "Déconnexion",
   "auth.echec": "Échec de connexion",
@@ -32,6 +32,11 @@ const LABELS: Record<string, string> = {
   "equipe.invitation_retiree": "Invitation retirée",
   "equipe.invitation_acceptee": "Invitation acceptée",
   "equipe.invitation_refusee": "Invitation refusée",
+  "equipe.droits_reprise": "« Gérer les étiquettes » ajouté par la mise à jour",
+  "tache.liste_modifiee": "Liste de contrôle modifiée",
+  "tache.liste_cochee": "Élément de liste coché",
+  "tache.liste_decochee": "Élément de liste décoché",
+  "tache.archivee": "Tâche archivée à la main",
   "admin.compte_desactive": "Compte désactivé",
   "admin.compte_reactive": "Compte réactivé",
   "admin.compte_deverrouille": "Compte déverrouillé",
@@ -244,7 +249,7 @@ function ExportAction({ exp, onClick }: { exp: ReturnType<typeof useExport>; onC
 
 // Types d'événements proposés : familles (début du code), puis chaque code connu.
 const FAMILIES = [
-  ["auth.", "Connexions (toutes)"], ["compte.", "Comptes (toutes)"], ["admin.", "Administration (toutes)"], ["equipe.", "Équipes (toutes)"],
+  ["auth.", "Connexions (toutes)"], ["compte.", "Comptes (toutes)"], ["admin.", "Administration (toutes)"], ["equipe.", "Équipes (toutes)"], ["tache.", "Tâches (toutes)"],
   ["installation.", "Installation (toutes)"], ["support.", "Support (toutes)"], ["journal.", "Journal (toutes)"],
 ] as const;
 

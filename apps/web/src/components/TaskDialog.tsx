@@ -6,7 +6,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
 import { Assignments } from "./AssignBox";
-import { ChecklistCounter, ChecklistEditor } from "./ChecklistEditor";
+import { ChecklistCounter, ChecklistEditor, checklistPayload } from "./ChecklistEditor";
 import { ErrorText, Field } from "./Form";
 import { InfoTip } from "./InfoTip";
 import { LabelBadge } from "./LabelBadge";
@@ -34,8 +34,6 @@ const CHIPS: { key: Key; label: string }[] = [
   { key: "liste", label: "Liste" },
 ];
 
-/** Liste envoyée au serveur : id conservé pour les éléments existants, texte nettoyé ; l'ordre du tableau fait foi. */
-const cleanChecklist = (l: ChecklistItemInput[]) => l.map(({ id, text, done }) => ({ ...(id ? { id } : {}), text: text.trim(), done: !!done }));
 
 /**
  * Section d'un paramètre : titre, aide repliée (i), croix de retrait. À l'ouverture par son bouton « + … », le focus
@@ -72,7 +70,8 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const ref = useRef<HTMLDialogElement>(null);
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const initialChecklist: ChecklistItem[] = task?.checklist ?? [];
+  // Liste telle que chargée à l'ouverture, figée : une coche reçue en temps réel ensuite ne compte pas comme un changement fait ici.
+  const [initialChecklist] = useState<ChecklistItem[]>(() => task?.checklist ?? []);
   const [f, setF] = useState(() => ({
     title: task?.title ?? "",
     description: task?.description ?? "",
@@ -140,14 +139,15 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     mutationFn: () => {
       const content = { title: f.title, description: f.description, important: f.important, ...(canLabel ? { labelIds: f.labelIds } : {}) };
       const when = { ...timing, estimateMinutes: f.estimate };
-      const checklist = cleanChecklist(f.checklist);
+      const checklist = checklistPayload(f.checklist, initialChecklist);
       if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders, checklist });
       const p: Record<string, unknown> = { reminders: f.reminders };
       const status = f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status;
       if (task.canEdit) Object.assign(p, content, { status });
       else if (assignedToMe && status !== task.status) p.status = status; // la personne attribuée fait avancer sa tâche
-      // Liste complète envoyée seulement si elle a changé : une coche faite entre-temps par une autre personne est préservée.
-      if (task.canEdit && JSON.stringify(checklist) !== JSON.stringify(cleanChecklist(initialChecklist))) p.checklist = checklist;
+      // Liste complète envoyée seulement si elle a changé ; même alors, une coche non touchée ici part sans `done` : le
+      // serveur garde celle en base (posée entre-temps par une autre personne, par exemple).
+      if (task.canEdit && JSON.stringify(checklist) !== JSON.stringify(checklistPayload(initialChecklist, initialChecklist))) p.checklist = checklist;
       const before = task.assignees.map((a) => a.assigneeId);
       if (task.canEdit && f.teamId && (f.assigneeIds.length !== before.length || f.assigneeIds.some((id) => !before.includes(id)))) p.assigneeIds = f.assigneeIds;
       if (task.canReschedule) Object.assign(p, when);

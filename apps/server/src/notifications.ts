@@ -7,6 +7,8 @@ import { displayName } from "./users.js";
 
 const KEEP_DAYS = 60;
 const KEEP_MAX = 200;
+/** Notifications « droits » non lues gardées par personne et par équipe ou partage (les changements ne se remplacent pas). */
+export const RIGHTS_MAX = 20;
 
 /** « lun. 23 nov. · 10:00–11:00 » (date civile et heures murales déjà dans le fuseau de l'instance). */
 export const whenText = (date: string | null, start: string | null, end: string | null) =>
@@ -19,10 +21,19 @@ export const whenText = (date: string | null, start: string | null, end: string 
 export function notify(db: Db, userId: number | null, kind: NotifKind, o: { actor: number; taskId?: number | null; teamId?: number | null; detail?: string }) {
   if (!userId || userId === o.actor) return;
   // Répétée (replanifier en boucle, réinviter…) : la notification non lue précédente est remplacée, rien ne s'accumule.
-  db.prepare("DELETE FROM notifications WHERE user_id=? AND kind=? AND read_at IS NULL AND task_id IS ? AND team_id IS ? AND (task_id IS NOT NULL OR team_id IS NOT NULL OR actor_id IS ?)")
-    .run(userId, kind, o.taskId ?? null, o.teamId ?? null, o.actor);
+  // Sauf « droits » : chaque changement dit ce qui a été ajouté ou retiré, le remplacer en perdrait une partie.
+  if (kind !== "droits") {
+    db.prepare("DELETE FROM notifications WHERE user_id=? AND kind=? AND read_at IS NULL AND task_id IS ? AND team_id IS ? AND (task_id IS NOT NULL OR team_id IS NOT NULL OR actor_id IS ?)")
+      .run(userId, kind, o.taskId ?? null, o.teamId ?? null, o.actor);
+  }
   db.prepare("INSERT INTO notifications(user_id,kind,actor_id,task_id,team_id,detail,created_at) VALUES(?,?,?,?,?,?,?)")
     .run(userId, kind, o.actor, o.taskId ?? null, o.teamId ?? null, o.detail ?? "", now());
+  if (kind === "droits") {
+    // Borne : RIGHTS_MAX « droits » non lues par personne et par équipe (ou par partage : celui qui partage), les plus anciennes supprimées.
+    const same = "user_id=?1 AND kind='droits' AND read_at IS NULL AND team_id IS ?2 AND (?2 IS NOT NULL OR actor_id IS ?3)";
+    db.prepare(`DELETE FROM notifications WHERE ${same} AND id NOT IN (SELECT id FROM notifications WHERE ${same} ORDER BY id DESC LIMIT ?4)`)
+      .run(userId, o.teamId ?? null, o.actor, RIGHTS_MAX);
+  }
   // Rétention : 60 jours, 200 au plus par personne.
   db.prepare("DELETE FROM notifications WHERE user_id=? AND (created_at < ? OR id NOT IN (SELECT id FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ?))")
     .run(userId, new Date(Date.now() - KEEP_DAYS * 864e5).toISOString(), userId, KEEP_MAX);
@@ -95,6 +106,7 @@ function text(r: Row) {
     case "refusee": return `${who} a refusé ${t} : elle n'est plus attribuée`;
     case "proposition": return `${who} propose une autre date pour ${t}${d}`;
     case "replanifiee": return `${who} a changé la date de ${t}${d} : à accepter`;
+    case "archivee": return `Tâche archivée par ${who} : ${t}`;
     case "droits": {
       // Équipe : « changements|nom de l'équipe » (nom figé au moment du changement) ; partage : les changements seuls.
       const cut = r.detail.indexOf("|");
@@ -104,8 +116,10 @@ function text(r: Row) {
   }
 }
 
+// Tâche archivée : elle n'est plus dans l'agenda, le lien mène à la page Tâches (bouton « Archives »).
 const link = (r: Row) =>
-  r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : r.kind === "droits" ? (r.team_id !== null ? `/equipes/${r.team_id}` : "/partages") : `/agenda?tache=${r.task_id}`;
+  r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : r.kind === "droits" ? (r.team_id !== null ? `/equipes/${r.team_id}` : "/partages")
+    : r.kind === "archivee" ? "/taches" : `/agenda?tache=${r.task_id}`;
 
 /** Notifications de l'utilisateur courant : seulement celles dont la tâche lui est encore visible. */
 export async function notificationRoutes(app: FastifyInstance, db: Db) {

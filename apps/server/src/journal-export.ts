@@ -16,8 +16,10 @@ import { displayName } from "./users.js";
  * - Volume borné : au-delà de EXPORT_MAX_ROWS lignes, refus 413 AVANT tout envoi (compte borné, servi par les index).
  *   Durée bornée : au-delà de EXPORT_MAX_MS, le fichier s'arrête sur une ligne qui le signale. Un seul export à la fois.
  * - Flux : pages de PAGE lignes lues par curseur (at, id), écrites au fil de l'eau ; jamais tout le résultat en mémoire.
- * - CSV RFC 4180, UTF-8 avec BOM, séparateur « ; » (Excel en français), fins de ligne CRLF ; cellules commençant par
- *   = + - @ tabulation ou retour chariot préfixées d'une apostrophe (injection de formules).
+ * - CSV RFC 4180, UTF-8 avec BOM, séparateur « ; » (Excel en français), fins de ligne CRLF ; texte toujours entre
+ *   guillemets ; cellules commençant par = + - @ tabulation ou retour chariot, ou dont un segment après « , » ou « ; »
+ *   commence par = + - @, préfixées d'une apostrophe (injection de formules, voir csvCell).
+ * - Pas de route HEAD (exposeHeadRoute: false) : HEAD = 404, sans travail, sans audit, sans verrou.
  * - L'export est lui-même journalisé (audit « journal.export », recopié dans journal.db).
  */
 
@@ -45,11 +47,19 @@ export const ExportFilters = z.object({
 });
 export type ExportFilters = z.infer<typeof ExportFilters>;
 
-/** Cellule CSV : neutralise les formules (apostrophe en tête), puis guillemets RFC 4180 si nécessaire. */
+/**
+ * Cellule CSV. Nombre : écrit tel quel. Texte : TOUJOURS entre guillemets (RFC 4180, guillemets doublés), même sans
+ * séparateur, pour qu'un tableur qui découpe sur la virgule (au lieu du « ; ») ne crée pas de nouvelle cellule.
+ * Formules neutralisées par une apostrophe en tête de la cellule entière : texte qui commence par = + - @ tabulation ou
+ * retour chariot, ou dont un segment, après une virgule ou un point-virgule (espaces ignorés), commence par = + - @
+ * (« a,=HYPERLINK(…) » : Excel découpant sur la virgule verrait « =HYPERLINK(…) » seul dans une cellule).
+ */
 export function csvCell(v: string | number | null | undefined): string {
-  let s = v === null || v === undefined ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  if (typeof v === "number") return String(v);
+  if (v === null || v === undefined) return ""; // cellule vide
+  let s = v;
+  if (/^[=+\-@\t\r]/.test(s) || /[,;][\s]*[=+\-@]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
 }
 export const csvLine = (cells: (string | number | null | undefined)[]) => `${cells.map(csvCell).join(";")}\r\n`;
 
@@ -102,7 +112,8 @@ export async function journalExportRoutes(app: FastifyInstance, db: Db, journal:
   const maxMs = opts.maxMs ?? EXPORT_MAX_MS;
   let running = false; // un seul export à la fois sur l'instance
 
-  app.get("/api/admin/journal/export", { config: { role: "admin" } }, async (req, reply) => {
+  // Pas de HEAD automatique (Fastify en crée un pour chaque GET) : il ferait tout le travail, l'audit et prendrait le verrou.
+  app.get("/api/admin/journal/export", { config: { role: "admin" }, exposeHeadRoute: false }, async (req, reply) => {
     const f = parse(ExportFilters, req.query);
     // Bornes de dates : pas avant 2000, pas au-delà de demain ; sans fin donnée, l'instant de la demande (instantané stable).
     const nowIso = new Date().toISOString();

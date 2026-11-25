@@ -4,7 +4,7 @@
 
 | Chapitre | Exigence clé | Statut | Preuve / note |
 |---|---|---|---|
-| V1 Encodage et injection | Requêtes paramétrées, encodage de sortie (React) ; export CSV : formules neutralisées (`=`, `+`, `-`, `@`, tabulation, retour chariot), guillemets RFC 4180 | ✅ | `csrf-injection.test.ts`, `xss.test.tsx`, `journal-export.test.ts` |
+| V1 Encodage et injection | Requêtes paramétrées, encodage de sortie (React) ; export CSV : formules neutralisées (`=`, `+`, `-`, `@`, tabulation, retour chariot en tête ; `=`, `+`, `-`, `@` après « , » ou « ; »), texte toujours entre guillemets RFC 4180 | ✅ | `csrf-injection.test.ts`, `xss.test.tsx`, `journal-export.test.ts` |
 | V2 Validation | Validation positive côté serveur (Zod strict) | ✅ | `packages/shared`, tests 400 |
 | V3 Sécurité web frontale | CSP, HSTS, cookies, anti-clickjacking | ✅ | `headers.test.ts` |
 | V4 API | Contrôle d'accès par route, méthodes explicites | ✅ | `access.test.ts` |
