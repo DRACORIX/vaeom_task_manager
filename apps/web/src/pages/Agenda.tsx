@@ -50,13 +50,23 @@ type Src = 0 | 1;
 /** Une entrée d'un jour : la tâche prévue ce jour, ou son échéance (marqueur distinct). */
 type Entry = { task: Task; kind: "prevue" | "echeance"; src: Src };
 type Abs = Absence & { src: Src };
-type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; dual: boolean; isOff: (x: string) => boolean };
+/** `cals` : noms des deux calendriers affichés (vide en vue seule) ; chaque tâche porte alors le repère de son calendrier. */
+type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; cals: [string, string] | null; isOff: (x: string) => boolean };
 /** `split` : côte à côte (chaque jour coupé en deux, A | B) ; sinon tout est superposé dans le même jour. */
 type Days = { byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; absOf: Map<string, Abs[]>; split: boolean };
 /** Un calendrier affichable : le mien, celui d'une équipe, ou celui qu'une personne m'a partagé. */
 type Cal = { key: string; label: string; team?: number; owner?: number };
 
-const DOT = ["bg-cal-a", "bg-cal-b"] as const;
+/**
+ * Repère d'un calendrier : 1 = rond bleu, 2 = losange orange. La forme double la couleur (jamais la couleur seule) ;
+ * le liseré de la couleur de surface le détache de n'importe quel fond d'étiquette.
+ */
+const MARK = ["rounded-full bg-cal-a", "rotate-45 rounded-[1px] bg-cal-b"] as const;
+const calName = (src: Src, label: string) => `calendrier ${src + 1} : ${label}`;
+function Mark({ src, label, className = "size-2" }: { src: Src; label?: string; className?: string }) {
+  const name = label === undefined ? undefined : calName(src, label);
+  return <span role={name ? "img" : undefined} aria-label={name} aria-hidden={name ? undefined : true} title={name} className={`inline-block shrink-0 ring-1 ring-surface ${MARK[src]} ${className}`} />;
+}
 
 /**
  * Agenda. `base` : calendrier « maison » (le mien par défaut, celui d'une équipe dans l'espace d'équipe).
@@ -174,7 +184,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
     return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])), split: sideBySide };
   })();
   const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name;
-  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, dual: dual && !sideBySide, isOff: (x) => isOffDay(x, prefs) };
+  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, cals: calB ? [calA.label, calB.label] : null, isOff: (x) => isOffDay(x, prefs) };
 
   // Raccourcis : touches simples hors champ de saisie, jamais de conflit avec le navigateur.
   useEffect(() => {
@@ -211,8 +221,9 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
   return (
     <>
       {!base && <IntroBanner kind="perso" />}
-      {/* Ligne 1 : navigation (position fixe, à gauche : on peut cliquer plusieurs fois au même endroit), la période, les actions.
-          Ligne 2 : la vue, les jours affichés, le ou les calendriers, les réglages d'affichage. */}
+      {/* Ligne 1 : navigation (position fixe, à gauche : on peut cliquer plusieurs fois au même endroit) et la période.
+          Ligne 2, juste au-dessus de la grille : la vue, les jours affichés, le groupe « calendriers », les réglages d'affichage,
+          puis les actions alignées à droite (elles passent à la ligne sur écran étroit). */}
       <header className="mb-5 space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="flex shrink-0 items-center gap-1">
@@ -221,13 +232,9 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
             <button className="btn-icon" aria-label="Période suivante" title="Suivant (→)" onClick={() => setCursor(shift(view, day, 1))}><ChevronRight aria-hidden /></button>
           </div>
           <h1 className="min-w-0">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day, prefs.firstDayOfWeek)}</h1>
-          <div className="ml-auto flex gap-2">
-            <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
-            <button className="btn-primary" onClick={() => create({ date: day })} title={`Nouvelle tâche dans ${calA.key === "moi" ? "votre calendrier" : calA.label} (n)`}><Plus aria-hidden />Nouvelle tâche</button>
-          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div role="radiogroup" aria-label="Vue" className="flex rounded-lg border hairline bg-surface p-0.5">
+          <div role="radiogroup" aria-label="Vue" className="flex max-w-full flex-wrap rounded-lg border hairline bg-surface p-0.5">
             {VIEWS.map((v) => (
               <button key={v.id} role="radio" aria-checked={view === v.id} title={`${v.label} (${v.key})`} onClick={() => setView(v.id)} className={seg(view === v.id)}>{v.label}</button>
             ))}
@@ -238,40 +245,37 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
               <button role="radio" aria-checked={!allDays} className={seg(!allDays)} title="Les jours vides consécutifs sont regroupés sur une ligne" onClick={() => setAllDays(false)}>Jours avec tâches</button>
             </div>
           )}
-          <div role="radiogroup" aria-label="Nombre de calendriers" className="flex rounded-lg border hairline bg-surface p-0.5">
-            <button role="radio" aria-checked={!double} className={seg(!double)} title={`Seulement ${base ? "le calendrier de l'équipe" : "votre calendrier"}`} onClick={() => setDouble(false)}>{base ? "L'équipe" : "Le mien"}</button>
-            <button role="radio" aria-checked={double} className={seg(double)} title="Afficher deux calendriers ensemble (le vôtre, une équipe, un calendrier partagé)" onClick={() => setDouble(true)}><Columns2 aria-hidden />Deux calendriers</button>
+          {/* Tout ce qui concerne les calendriers affichés tient dans une seule boîte : nombre, choix (1 bleu, 2 orange), disposition. */}
+          <div role="group" aria-label="Calendriers affichés" className="flex max-w-full min-w-0 flex-wrap items-center gap-1 rounded-lg border hairline bg-surface p-0.5">
+            <div role="radiogroup" aria-label="Nombre de calendriers" className="flex">
+              <button role="radio" aria-checked={!double} className={seg(!double)} title={`Seulement ${base ? "le calendrier de l'équipe" : "votre calendrier"}`} onClick={() => setDouble(false)}>{base ? "L'équipe" : "Le mien"}</button>
+              <button role="radio" aria-checked={double} className={seg(double)} title="Afficher deux calendriers ensemble (le vôtre, une équipe, un calendrier partagé)" onClick={() => setDouble(true)}><Columns2 aria-hidden />Deux calendriers</button>
+            </div>
+            {double && (
+              <>
+                <Divider />
+                <CalSelect src={0} value={calA.key} onChange={setA}>
+                  <option value={calA.key}>{calA.label}</option>
+                  {options(calA.key).filter((o) => o.key !== calB?.key)}
+                </CalSelect>
+                {calB ? (
+                  <CalSelect src={1} value={calB.key} onChange={setB}>{options(calA.key)}</CalSelect>
+                ) : <span className="px-2 text-sm text-ink-3">Aucun autre calendrier accessible</span>}
+                <Divider />
+                <div role="radiogroup" aria-label="Disposition des deux calendriers" className="flex">
+                  <button role="radio" aria-checked={!split} className={seg(!split)} title="Les deux calendriers dans les mêmes jours ; chaque tâche porte le repère de son calendrier (rond bleu 1, losange orange 2)" onClick={() => setSplit(false)}><Layers aria-hidden />Superposés</button>
+                  <button role="radio" aria-checked={split} className={seg(split)} title="Chaque jour coupé en deux : calendrier 1 (bleu) à gauche, calendrier 2 (orange) à droite" onClick={() => setSplit(true)}><SquareSplitHorizontal aria-hidden />Côte à côte</button>
+                </div>
+                <button className="btn-icon size-7" aria-label="Retirer le deuxième calendrier" title="Retirer le deuxième calendrier" onClick={() => setDouble(false)}><X aria-hidden /></button>
+              </>
+            )}
           </div>
-          {double && (
-            <>
-              <select aria-label="Calendrier A" title="Calendrier A" className="input h-8 w-auto py-0 text-sm" value={calA.key} onChange={(e) => setA(e.target.value)}>
-                <option value={calA.key}>{calA.label}</option>
-                {options(calA.key).filter((o) => o.key !== calB?.key)}
-              </select>
-              {calB ? (
-                <select aria-label="Calendrier B" title="Calendrier B" className="input h-8 w-auto py-0 text-sm" value={calB.key} onChange={(e) => setB(e.target.value)}>
-                  {options(calA.key)}
-                </select>
-              ) : <span className="text-sm text-ink-3">Aucun autre calendrier accessible</span>}
-              <div role="radiogroup" aria-label="Disposition des deux calendriers" className="flex rounded-lg border hairline bg-surface p-0.5">
-                <button role="radio" aria-checked={!split} className={seg(!split)} title="Les deux calendriers dans les mêmes jours, une pastille de couleur par calendrier" onClick={() => setSplit(false)}><Layers aria-hidden />Superposés</button>
-                <button role="radio" aria-checked={split} className={seg(split)} title="Chaque jour coupé en deux : A à gauche, B à droite" onClick={() => setSplit(true)}><SquareSplitHorizontal aria-hidden />Côte à côte</button>
-              </div>
-              <button className="btn-icon" aria-label="Retirer le deuxième calendrier" title="Retirer le deuxième calendrier" onClick={() => setDouble(false)}><X aria-hidden /></button>
-            </>
-          )}
           <DisplayMenu timed={timed} />
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
+            <button className="btn-primary" onClick={() => create({ date: day })} title={`Nouvelle tâche dans ${calA.key === "moi" ? "votre calendrier" : calA.label} (n)`}><Plus aria-hidden />Nouvelle tâche</button>
+          </div>
         </div>
-        {dual && (
-          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-2" aria-label="Légende des calendriers">
-            {[calA, calB!].map((x, i) => (
-              <span key={x.key} className="flex items-center gap-1.5">
-                <span aria-hidden className={`size-3 rounded-sm ${DOT[i]}`} />{sideBySide ? (i ? "À droite : " : "À gauche : ") : ""}{x.label}
-              </span>
-            ))}
-            <span className="text-ink-3">{sideBySide ? "chaque jour est coupé en deux" : "pastille de couleur sur chaque tâche"}</span>
-          </p>
-        )}
       </header>
       <ErrorText error={ctx.error ?? tasksA.error ?? tasksB.error ?? holidays.error ?? absA.error ?? absB.error} />
 
@@ -296,6 +300,22 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
 
 const Kbd = ({ children }: { children: string }) => <kbd className="rounded border hairline bg-surface px-1.5 py-0.5 font-sans text-xs text-ink-2">{children}</kbd>;
 
+const Divider = () => <span aria-hidden className="mx-0.5 hidden h-5 w-px bg-[var(--line)] sm:block" />;
+
+/** Choix d'un calendrier, marqué de sa couleur (bord gauche) et de son repère (rond 1 / losange 2), comme les tâches de la grille. */
+function CalSelect({ src, value, onChange, children }: { src: Src; value: string; onChange: (v: string) => void; children: ReactNode }) {
+  const name = `Calendrier ${src + 1} (${src ? "orange, losange" : "bleu, rond"})`;
+  return (
+    <span className="relative flex min-w-0 max-w-full items-center">
+      <Mark src={src} className="pointer-events-none absolute left-3 size-2.5" />
+      <select aria-label={name} title={name} className="input h-7 w-auto max-w-full min-w-0 truncate border-l-4 py-0 pl-7 text-sm" style={{ borderLeftColor: `var(--color-cal-${src ? "b" : "a"})` }}
+        value={value} onChange={(e) => onChange(e.target.value)}>
+        {children}
+      </select>
+    </span>
+  );
+}
+
 /** Bloc de tâche : apparence de la 1re étiquette (sinon neutre), détail et actions au survol. */
 function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }) {
   const t = e.task;
@@ -306,12 +326,12 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
   return (
     <>
         <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }}
-          aria-label={`${dl ? "Échéance : " : ""}${t.title}`}
+          aria-label={`${dl ? "Échéance : " : ""}${t.title}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
           style={dl ? undefined : taskSurface(t.labels)}
           className={`legible flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
             ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
             ${t.important && !dl ? "important" : ""} ${off ? "line-through opacity-55" : ""}`}>
-          {c.dual && <span aria-label={e.src ? "Calendrier B" : "Calendrier A"} className={`size-2 shrink-0 rounded-full ${DOT[e.src]}`} />}
+          {c.cals && <Mark src={e.src} label={c.cals[e.src]} />}
           {dl && <Flag aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
           {t.status === "fait" && <Check aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />}
           {!dl && t.startTime && <span className="shrink-0 tabular-nums opacity-80">{t.startTime}</span>}
@@ -626,10 +646,10 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
   // Position dans le jour (ou dans sa moitié, côte à côte) : couloirs pour les créneaux qui se chevauchent.
   const span = split ? 50 : 100;
   const base = split ? e.src * 50 : 0;
-  const dot: ReactNode = c.dual && <span aria-label={e.src ? "Calendrier B" : "Calendrier A"} className={`inline-block size-2 shrink-0 rounded-full ${DOT[e.src]}`} />;
+  const dot: ReactNode = c.cals && <Mark src={e.src} label={c.cals[e.src]} />;
   return (
     <>
-      <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}`}
+      <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
         style={{ top, height: h, left: `calc(${base + (lane / k) * span}% + 2px)`, width: `calc(${span / k}% - 4px)`, ...taskSurface(t.labels) }}
         className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
