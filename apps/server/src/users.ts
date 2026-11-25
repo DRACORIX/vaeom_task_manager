@@ -3,14 +3,14 @@ import type { FastifyInstance } from "fastify";
 import { type AdminUser, CreateUserBody, RoleInput, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
-import { generatePassword } from "./bootstrap.js";
+import { adminFirstAccessPending, generatePassword } from "./bootstrap.js";
 import type { Config } from "./config.js";
 import { type Db, now, tx } from "./db.js";
 import { seedLabels } from "./labels.js";
 import { HttpError, IdParam, parse } from "./http.js";
 import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
-import { createSession, roleOf } from "./security.js";
+import { COOKIE, createSession, roleOf, sha256 } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
 
 // Inscription : limitée par IP (anti-création de masse), en plus de la limite globale.
@@ -27,8 +27,18 @@ export function makeUsername(db: Db, firstName: string, lastName: string): strin
   for (let i = 2; ; i++) if (!taken(`${base}${i}`)) return `${base}${i}`;
 }
 
+// Admin local : créé à l'installation sans prénom ni nom, avec un identifiant technique (20 lettres) qui n'est pas un nom.
+export const LOCAL_ADMIN_NAME = "Administrateur";
+let localAdmin: string | null = null;
+/** Retient l'identifiant de l'admin local (immuable, même après reset-admin). Appelé à la construction de l'application. */
+export function rememberLocalAdmin(db: Db) {
+  const r = db.prepare("SELECT username FROM users WHERE id = (SELECT CAST(value AS INTEGER) FROM settings WHERE key='admin_local_id')").get() as { username: string } | undefined;
+  localAdmin = r?.username ?? null;
+}
+
+/** Nom affiché d'une personne, calculé par le serveur : prénom nom ; sinon « Administrateur » pour l'admin local ; sinon l'identifiant. */
 export const displayName = (u: { first_name: string; last_name: string; username: string }) =>
-  `${u.first_name} ${u.last_name}`.trim() || u.username;
+  `${u.first_name} ${u.last_name}`.trim() || (u.username === localAdmin ? LOCAL_ADMIN_NAME : u.username);
 
 export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") !== "0";
 
@@ -66,6 +76,7 @@ async function insertUser(db: Db, b: { firstName: string; lastName: string; emai
 }
 
 export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
+  rememberLocalAdmin(db);
   // Profil : chacun modifie son prénom, son nom et son e-mail (l'identifiant de connexion ne change pas).
   app.get("/api/auth/profile", async (req): Promise<Profile> => {
     const u = db.prepare("SELECT username, first_name, last_name, email FROM users WHERE id=?").get(req.user!.id) as { username: string; first_name: string; last_name: string; email: string | null };
@@ -80,13 +91,16 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return { username: req.user!.username, firstName: b.firstName, lastName: b.lastName, email: b.email };
   });
 
-  app.get("/api/auth/registration", { config: { public: true } }, async () => ({ open: registrationOpen(db) }));
+  app.get("/api/auth/registration", { config: { public: true } }, async () => ({ open: registrationOpen(db), firstAccess: adminFirstAccessPending(db) }));
 
   app.post("/api/auth/register", { config: { public: true, rateLimit: registerLimit } }, async (req, reply) => {
     if (!registrationOpen(db)) throw new HttpError(403, "Inscription fermée : demandez un compte à un administrateur");
     const b = parse(RegisterBody, req.body);
     const u = await insertUser(db, b, b.password, false);
     audit(db, req, "compte.inscription", "", u.username);
+    // Comme à la connexion : une session déjà présente dans ce navigateur (autre compte) est supprimée, jamais réutilisée.
+    const old = req.cookies[COOKIE];
+    if (old && old.length < 100) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
     const csrfToken = createSession(db, cfg, req, reply, u.id);
     return { id: u.id, username: u.username, displayName: displayName(u), role: roleOf(u), csrfToken, mustChangePassword: false };
   });

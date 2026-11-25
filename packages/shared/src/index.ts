@@ -570,6 +570,8 @@ export const AuditEntry = z.object({
   id: z.number().int(),
   at: z.string(),
   actor: z.string().nullable(),
+  /** Nom affiché de l'auteur (calculé par le serveur), null si l'identifiant ne correspond à aucun compte. */
+  actorName: z.string().nullable(),
   action: z.string(),
   ip: z.string().nullable(),
   detail: z.string(),

@@ -9,14 +9,14 @@
    - « Mot de passe sécurisé » s'affiche quand elles le sont toutes ;
    - la confirmation est dite « Identique » ou « Différente ».
 4. **Créer mon compte** : votre **identifiant** s'affiche, par exemple `julie.martin`. Notez-le.
-5. **Personnaliser l'affichage** (facultatif) : vos horaires habituels, les week-ends, l'agenda limité à vos heures. **Passer** si vous préférez plus tard (Compte → Affichage).
+5. **Personnaliser l'affichage** (facultatif) : vos horaires habituels, les week-ends, l'agenda limité à vos heures. **Enregistrer et commencer** enregistre vos choix et ouvre le tableau de bord ; **Passer** si vous préférez plus tard (Compte → Affichage).
 
 Règles du mot de passe : **12 caractères** au minimum, avec une **minuscule**, une **majuscule**, un **chiffre** et un **symbole**. Une courte phrase marche très bien : `Café-du-matin-7h`.
 
 Si « Créer un compte » n'apparaît pas, demandez un compte à un administrateur : il vous donnera un identifiant et un mot de passe temporaire.
 
 ## Se connecter
-Saisir votre **identifiant** (ou votre **e-mail** si vous l'avez renseigné) et votre mot de passe.
+Sur la page d'accueil de Vaeom (la seule page de connexion), saisir votre **identifiant** (ou votre **e-mail** si vous l'avez renseigné) et votre mot de passe. Vous arrivez sur le **tableau de bord**.
 
 > Après 10 erreurs de suite, le compte est bloqué 15 minutes. C'est une protection : attendez, ou demandez à un administrateur.
 

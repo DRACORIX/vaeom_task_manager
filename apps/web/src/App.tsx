@@ -2,7 +2,7 @@ import { isStaff } from "@vaeom/shared";
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, Suspense, lazy, useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useNavigate } from "react-router";
 import { api, onUnauthorized, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
 import { Skeleton } from "./components/Skeleton";
@@ -30,6 +30,7 @@ const Shares = page(() => import("./pages/Shares"), "Shares");
 
 export function App() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const me = useQuery({
     queryKey: ["me"],
     queryFn: async () => {
@@ -39,8 +40,7 @@ export function App() {
     },
   });
 
-  // Session expirée (le serveur répond 401) : on vide les données en cache et on revient à la connexion,
-  // sur la même adresse : une fois reconnecté, on retrouve la page où l'on était.
+  // Session expirée (le serveur répond 401) : on vide les données en cache et on revient à la page de connexion (/).
   const [expired, setExpired] = useState(false);
   useEffect(() => onUnauthorized(() => {
     if (!qc.getQueryData(["me"])) return;
@@ -49,10 +49,12 @@ export function App() {
     setExpired(true);
   }), [qc]);
 
+  // Après connexion ou inscription : toujours le tableau de bord, jamais une adresse mémorisée (ex. une page d'administration).
   const onAuth = (m: Me) => {
     setCsrf(m.csrfToken);
     setExpired(false);
     qc.setQueryData(["me"], m);
+    navigate("/", { replace: true });
   };
 
   if (me.isLoading) return <div className="p-8"><Skeleton variant="page" /></div>;
@@ -60,8 +62,10 @@ export function App() {
     return (
       <Suspense fallback={null}>
         <Routes>
+          {/* Une seule page de connexion, à « / » : toute autre adresse (ex. /admin/utilisateurs) y redirige. */}
+          <Route path="/" element={<Login onDone={onAuth} expired={expired} />} />
           <Route path="/inscription" element={<Register onDone={onAuth} />} />
-          <Route path="*" element={<Login onDone={onAuth} expired={expired} />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
     );

@@ -35,6 +35,30 @@ describe("inscription libre", () => {
     expect((db.prepare("SELECT action FROM audit ORDER BY id DESC").get() as { action: string }).action).toBe("compte.inscription");
   });
 
+  it("la session et le jeton CSRF rendus par l'inscription servent immédiatement (questionnaire « Compte créé »)", async () => {
+    const { app } = await makeApp();
+    const r = await register(app, { firstName: "Zoé", lastName: "Petit", password: STRONG });
+    const s = { cookie: cookieOf(r), csrf: r.json().csrfToken as string };
+    // Requêtes envoyées par le navigateur juste après la réponse : aucune attente nécessaire côté serveur.
+    expect((await app.inject({ url: "/api/auth/preferences", headers: { cookie: s.cookie } })).json().onboarded).toBe(false);
+    const p1 = await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth(s, { "sec-fetch-site": "same-origin" }), payload: { weekends: false, onboarded: true } });
+    expect(p1.statusCode).toBe(200);
+    expect(p1.json()).toMatchObject({ weekends: false, onboarded: true });
+    // Double clic : le second envoi est idempotent.
+    expect((await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth(s), payload: { weekends: false, onboarded: true } })).statusCode).toBe(200);
+    // Sans le jeton rendu par l'inscription : refus (le client doit bien l'utiliser).
+    expect((await app.inject({ method: "PATCH", url: "/api/auth/preferences", headers: auth({ ...s, csrf: "x" }), payload: { onboarded: true } })).statusCode).toBe(403);
+  });
+
+  it("une inscription depuis un navigateur déjà connecté supprime l'ancienne session", async () => {
+    const { app, db } = await makeApp();
+    const old = await createUser(app, db, "ancien");
+    const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: { origin: ORIGIN, cookie: old.cookie }, payload: { firstName: "N", lastName: "V", password: STRONG } });
+    expect(r.statusCode).toBe(200);
+    expect((await app.inject({ url: "/api/auth/me", headers: { cookie: old.cookie } })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/api/auth/me", headers: { cookie: cookieOf(r) } })).json().username).toBe("n.v");
+  });
+
   it("homonymes : identifiant suffixé ; e-mail déjà pris : 409", async () => {
     const { app } = await makeApp();
     await register(app, { firstName: "Jean", lastName: "Martin", password: STRONG });
@@ -63,7 +87,7 @@ describe("inscription libre", () => {
     const s = await setupAdmin(app);
     const put = await app.inject({ method: "PUT", url: "/api/admin/settings", headers: auth(s), payload: { registrationOpen: false } });
     expect(put.json()).toEqual({ registrationOpen: false, timezone: "Europe/Paris" });
-    expect((await app.inject({ url: "/api/auth/registration" })).json()).toEqual({ open: false });
+    expect((await app.inject({ url: "/api/auth/registration" })).json()).toEqual({ open: false, firstAccess: false });
     expect((await register(app, { firstName: "A", lastName: "B", password: STRONG })).statusCode).toBe(403);
   });
 

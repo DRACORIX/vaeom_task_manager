@@ -2,7 +2,7 @@
 # Journal et mises à jour
 
 ## Journal
-**Administration → Journal** : les 200 derniers événements de sécurité, conservés 365 jours.
+**Administration → Journal** : les 200 derniers événements de sécurité, conservés 365 jours. L'auteur est affiché par son **nom** (calculé par le serveur), avec son identifiant en dessous ; l'administrateur créé à l'installation, qui n'a pas de nom, s'affiche « Administrateur ».
 
 | Événement | Exemple |
 |---|---|

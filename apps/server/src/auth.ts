@@ -5,6 +5,7 @@ import { audit } from "./audit.js";
 import type { Config } from "./config.js";
 import { type Db, tx } from "./db.js";
 import { HttpError, noContent, parse } from "./http.js";
+import { initFirstAccessFlag, noteLogin } from "./bootstrap.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./passwords.js";
 import { COOKIE, createSession, destroySession, sha256, roleOf } from "./security.js";
 import { displayName } from "./users.js";
@@ -16,6 +17,7 @@ const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip:
 type UserRow = { id: number; username: string; first_name: string; last_name: string; password_hash: string; role: "admin" | "user"; sub_admin: number; failed_logins: number; locked_until: string | null; disabled_at: string | null; must_change_password: number };
 
 export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
+  initFirstAccessFlag(db);
   app.post("/api/auth/login", { config: { public: true, rateLimit: loginLimit } }, async (req, reply) => {
     const body = parse(LoginBody, req.body);
     const u = db.prepare("SELECT * FROM users WHERE username=? OR email=? COLLATE NOCASE").get(body.username, body.username) as UserRow | undefined;
@@ -40,6 +42,7 @@ export async function authRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       throw new HttpError(403, "Compte désactivé : contactez un administrateur");
     }
     db.prepare("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?").run(u.id);
+    noteLogin(db, u.id);
     const old = req.cookies[COOKIE];
     if (old) db.prepare("DELETE FROM sessions WHERE id_hash=?").run(sha256(old));
     const csrfToken = createSession(db, cfg, req, reply, u.id);
