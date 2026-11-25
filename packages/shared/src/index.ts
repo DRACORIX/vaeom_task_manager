@@ -308,6 +308,8 @@ export const REMINDER_PRESETS = [
 ] as const;
 
 // ── Tâches ──────────────────────────────────────────────────────────
+/** Personnes attribuées à une même tâche, au plus (sans doublon). */
+export const MAX_ASSIGNEES = 20;
 const taskFields = {
   title: z.string().trim().min(1).max(200),
   description: z.string().max(10000),
@@ -323,7 +325,10 @@ const taskFields = {
   labelIds: z.array(z.number().int().positive()).max(10),
   reminders: z.array(ReminderInput).max(10),
   cancelled: z.boolean(), // tâche annulée : conservée, barrée, hors statistiques
-  assigneeId: z.number().int().positive().nullable(), // tâche d'équipe attribuée à un membre (il accepte, met en attente ou propose une autre date)
+  /** Ancienne forme (une seule personne), acceptée pour compatibilité : équivaut à assigneeIds = [id] ou []. */
+  assigneeId: z.number().int().positive().nullable(),
+  /** Tâche d'équipe attribuée à 1..MAX_ASSIGNEES membres : chacun accepte, met en attente ou propose une autre date. */
+  assigneeIds: z.array(z.number().int().positive()).max(MAX_ASSIGNEES).refine((a) => new Set(a).size === a.length, "Une même personne est indiquée deux fois"),
 };
 type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };
 /**
@@ -343,6 +348,9 @@ const refineTiming = (t: Timing, ctx: z.RefinementCtx) => {
   const p = timingProblem(t);
   if (p) ctx.addIssue({ code: "custom", message: p, path: ["endTime"] });
 };
+function oneAssigneeForm(t: { assigneeId?: unknown; assigneeIds?: unknown }, ctx: z.RefinementCtx) {
+  if (t.assigneeId !== undefined && t.assigneeIds !== undefined) ctx.addIssue({ code: "custom", message: "Indiquez assigneeIds seulement", path: ["assigneeId"] });
+}
 export const TaskInput = z
   .object({
     ...taskFields,
@@ -359,11 +367,13 @@ export const TaskInput = z
     labelIds: taskFields.labelIds.default([]),
     reminders: taskFields.reminders.default([]),
     cancelled: taskFields.cancelled.default(false),
-    assigneeId: taskFields.assigneeId.default(null),
+    assigneeId: taskFields.assigneeId.optional(),
+    assigneeIds: taskFields.assigneeIds.optional(),
   })
   .strict()
-  .superRefine(refineTiming);
-export const TaskPatch = z.object(taskFields).partial().strict();
+  .superRefine(refineTiming)
+  .superRefine(oneAssigneeForm);
+export const TaskPatch = z.object(taskFields).partial().strict().superRefine(oneAssigneeForm);
 /** Attribution d'une tâche d'équipe : état, contre-proposition en cours, actions permises à moi (décidées par le serveur). */
 export const ASSIGN_STATES = [
   { id: "proposee", label: "proposée" },
@@ -372,6 +382,11 @@ export const ASSIGN_STATES = [
 ] as const;
 export type AssignState = (typeof ASSIGN_STATES)[number]["id"];
 export type AssignAction = "accepter" | "attente" | "proposer" | "refuser";
+/**
+ * Attribution d'une tâche à UNE personne (une tâche en a 0..MAX_ASSIGNEES). L'état et la contre-proposition ne sont montrés
+ * qu'aux parties (la personne attribuée, qui l'a attribuée), à l'auteur et à qui a « Modifier » : sinon state = null,
+ * proposal = null (une personne attribuée ne voit pas la réponse d'une autre).
+ */
 export type Assignment = {
   assigneeId: number;
   assigneeName: string;
@@ -379,16 +394,19 @@ export type Assignment = {
   byName: string;
   assignedAt: string | null; // instant ISO de l'attribution (décidé par le serveur)
   stateAt: string | null; // instant ISO du dernier changement d'état (acceptée, en attente…), posé par la base
-  state: AssignState;
+  state: AssignState | null;
   proposal: { date: string; startTime: string | null; endTime: string | null; byId: number | null; byName: string } | null;
   myTurn: boolean; // c'est à moi de répondre
   actions: AssignAction[];
 };
+const AssigneeRef = z.number().int().positive().optional();
 export const AssignInput = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("accepter") }).strict(),
-  z.object({ action: z.literal("attente") }).strict(),
-  z.object({ action: z.literal("refuser") }).strict(),
-  z.object({ action: z.literal("proposer"), date: CivilDate, startTime: WallTime.nullable().default(null), endTime: WallTime.nullable().default(null) }).strict(),
+  // assigneeId : l'attribution visée (celle de cette personne). Facultatif pour la personne attribuée (la sienne)
+  // et quand la tâche n'a qu'une attribution ; obligatoire sinon.
+  z.object({ action: z.literal("accepter"), assigneeId: AssigneeRef }).strict(),
+  z.object({ action: z.literal("attente"), assigneeId: AssigneeRef }).strict(),
+  z.object({ action: z.literal("refuser"), assigneeId: AssigneeRef }).strict(),
+  z.object({ action: z.literal("proposer"), assigneeId: AssigneeRef, date: CivilDate, startTime: WallTime.nullable().default(null), endTime: WallTime.nullable().default(null) }).strict(),
 ]);
 export type AssignInput = z.input<typeof AssignInput>;
 /** Bilan de la semaine en cours (7 jours depuis le premier jour de la semaine choisi), calculé par le serveur : repart de zéro chaque semaine. */
@@ -426,8 +444,11 @@ export type Task = {
   cancelled: boolean;
   doneAt: string | null; // instant du passage à « fait » (horodaté par le serveur)
   archivedAt: string | null; // instant d'archivage (posé par le serveur), null = tâche active
+  /** Personnes attribuées (ordre d'attribution), chacune avec son état. */
+  assignees: Assignment[];
+  /** Compatibilité (anciens onglets) : mon attribution si j'en ai une, sinon la première ; null sans attribution. */
   assignment: Assignment | null;
-  /** Autres personnes concernées (auteur, personne attribuée, qui l'a attribuée), hors moi : pastilles. */
+  /** Autres personnes concernées (auteur, personnes attribuées, qui les a attribuées), hors moi : pastilles. */
   people: Person[];
   mine: boolean; // dans ma charge : attribuée à moi, ou à moi sans attribution
   createdAt: string;

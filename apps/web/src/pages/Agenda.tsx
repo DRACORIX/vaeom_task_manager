@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { AbsenceDialog, absenceText } from "../components/AbsenceDialog";
+import { namesOf } from "../components/AssignBox";
 import { AvatarStack } from "../components/Avatar";
 import { DisplayMenu } from "../components/DisplayMenu";
 import { IntroBanner } from "../components/IntroBanner";
@@ -327,14 +328,18 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
   );
 }
 
-/** Personne à qui la tâche d'équipe est attribuée : icône + nom (« vous » si c'est moi), état si pas encore acceptée. */
+/**
+ * Personnes à qui la tâche d'équipe est attribuée : icône + nom (« vous » si c'est moi, puis « +2 » s'il y en a d'autres),
+ * état de mon attribution (ou de la première) si pas encore acceptée et si le serveur me le montre.
+ */
 function Assignee({ t, meId, short = false }: { t: Task; meId: number; short?: boolean }) {
   const a = t.assignment!;
-  const name = a.assigneeId === meId ? "Vous" : a.assigneeName;
-  const pending = a.state !== "acceptee";
-  const label = `Attribuée à ${a.assigneeId === meId ? "vous" : a.assigneeName}${pending ? (a.state === "en_attente" ? " (en attente)" : " (à accepter)") : ""}`;
+  const more = t.assignees.length > 1 ? ` +${t.assignees.length - 1}` : "";
+  const name = `${a.assigneeId === meId ? "Vous" : a.assigneeName}${more}`;
+  const pending = a.state !== null && a.state !== "acceptee";
+  const label = `Attribuée à ${namesOf(t.assignees, meId)}${pending ? (a.state === "en_attente" ? " (en attente)" : " (à accepter)") : ""}`;
   return short ? (
-    <span title={label} className="ml-auto flex min-w-0 items-center gap-0.5 text-xs opacity-80"><UserRound aria-label={label} className="size-3.5 shrink-0" strokeWidth={1.75} /><span className="max-w-16 truncate">{name.split(" ")[0]}</span></span>
+    <span title={label} className="ml-auto flex min-w-0 items-center gap-0.5 text-xs opacity-80"><UserRound aria-label={label} className="size-3.5 shrink-0" strokeWidth={1.75} /><span className="max-w-16 truncate">{name.split(" ")[0]}{more}</span></span>
   ) : (
     <span title={label} className="flex min-w-0 items-center gap-1 text-xs"><UserRound aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} /><span className="truncate">{name}{pending && <span className="opacity-80">{a.state === "en_attente" ? " · en attente" : " · à accepter"}</span>}</span></span>
   );

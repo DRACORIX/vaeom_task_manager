@@ -35,17 +35,19 @@ Dans l'espace de l'équipe, onglet **Tâches** (champ « Nouvelle tâche de l'é
 Une équipe a **ses propres étiquettes**, distinctes de vos étiquettes personnelles. Une tâche d'équipe ne porte que des étiquettes de son équipe ; une tâche personnelle, que les vôtres. Une nouvelle équipe reçoit les étiquettes proposées (Urgent, Important, Réunion…). Les créer, les modifier ou les supprimer demande le droit **Gérer les étiquettes** (les responsables l'ont d'office) ; les poser sur une tâche demande le droit « Modifier ».
 
 ## Attribuer une tâche à quelqu'un
-Dans une tâche d'équipe, **Attribuer à** : choisissez un membre de l'équipe (ou vous-même). Le jour et l'heure indiqués lui sont **proposés**. Un membre peut attribuer une tâche au responsable, et inversement.
+Dans une tâche d'équipe, **Attribuer à** : cochez **un ou plusieurs membres** de l'équipe (ou vous-même), **20 au plus** ; le champ de recherche filtre la liste par nom. Le jour et l'heure indiqués sont **proposés** à chacun. Un membre peut attribuer une tâche au responsable, et inversement.
 
-La personne reçoit une **notification** (« Julien vous a attribué « … » », avec la date prévue) et voit la tâche dans **À décider** sur son tableau de bord. Elle choisit :
+Chaque personne reçoit une **notification** (« Julien vous a attribué « … » », avec la date prévue) et voit la tâche dans **À décider** sur son tableau de bord. Chacune répond **pour elle-même** :
 - **Accepter** : la tâche entre dans sa charge de travail ;
 - **En attente** : ni oui ni non pour l'instant ;
-- **Proposer une autre date** : jour, et heures si besoin. Rien ne change tant que l'autre personne n'a pas **accepté cette date** ; elle peut aussi en proposer une autre à son tour ;
-- **Refuser** : la tâche reste dans l'équipe, sans personne attribuée.
+- **Proposer une autre date** : jour, et heures si besoin. Rien ne change tant que la personne qui a attribué n'a pas **accepté cette date** ; elle peut aussi en proposer une autre à son tour. Une date acceptée devient celle de la tâche : les autres personnes attribuées doivent alors la revoir ;
+- **Refuser** : la tâche ne lui est plus attribuée ; elle reste dans l'équipe, et les autres personnes gardent leur attribution.
 
-La personne attribuée peut marquer la tâche **faite** même sans le droit « Modifier ». Si quelqu'un d'autre replanifie une tâche déjà acceptée, la nouvelle date lui est reproposée. Changer la personne attribuée demande le droit « Modifier ».
+Chaque personne attribuée peut marquer la tâche **faite** même sans le droit « Modifier ». Si quelqu'un replanifie la tâche, la nouvelle date est reproposée à chaque personne attribuée (sauf à celle qui a replanifié). Changer la liste des personnes demande le droit « Modifier » : celles qui restent gardent leur réponse.
 
-Chaque réponse (acceptée, en attente, autre date proposée, refusée, date acceptée, date changée) est **notifiée à l'autre personne**. Dans l'agenda, une tâche attribuée montre une **icône de personne avec le nom** (« Vous » si c'est vous) et « à accepter » tant que ce n'est pas fait ; au survol et dans la fenêtre de la tâche : **attribuée à qui, par qui, et quand**.
+**Qui voit quoi** : tout membre qui voit la tâche voit **à qui** elle est attribuée. La **réponse** de chacun (acceptée, en attente, date proposée) n'est visible que de la personne elle-même, de celle qui a attribué, de l'auteur de la tâche et des membres qui ont le droit « Modifier » : deux collègues attribués à la même tâche ne voient pas la réponse l'un de l'autre.
+
+Chaque réponse (acceptée, en attente, autre date proposée, refusée, date acceptée, date changée) est **notifiée à l'autre partie**. Dans l'agenda, une tâche attribuée montre une **icône de personne avec le nom** (« Vous » si c'est vous, puis « +2 » s'il y a d'autres personnes) et « à accepter » tant que ce n'est pas fait ; au survol et dans la fenêtre de la tâche : **attribuée à qui, par qui, et quand**, une ligne par personne.
 
 ## Si vous êtes responsable
 Dans **Mes équipes**, vous pouvez :

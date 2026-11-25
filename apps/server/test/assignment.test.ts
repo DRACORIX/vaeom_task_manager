@@ -86,7 +86,7 @@ describe("tâches d'équipe attribuées", () => {
     await call(app, julien, "DELETE", `/api/teams/${team.id}/members/${je}`);
     const back = (await call(app, julien, "GET", "/api/tasks")).json().find((x: { id: number }) => x.id === t.id);
     expect(back).toMatchObject({ assignment: null, mine: true });
-    expect(db.prepare("SELECT assignee_id, assign_state FROM tasks WHERE id=?").get(t.id)).toEqual({ assignee_id: null, assign_state: null });
+    expect(db.prepare("SELECT count(*) n FROM task_assignees WHERE task_id=?").get(t.id)).toEqual({ n: 0 });
     // Tâche personnelle : jamais d'attribution.
     const t2 = (await call(app, julie, "POST", "/api/tasks", { title: "Perso", assigneeId: null })).json();
     expect((await call(app, julie, "POST", `/api/tasks/${t2.id}/attribution`, { action: "accepter" })).statusCode).toBe(400);
