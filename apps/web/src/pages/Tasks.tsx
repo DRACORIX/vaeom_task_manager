@@ -124,7 +124,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   const createButton = canAdd && (
     <button className="btn-primary" onClick={() => setDialog({ draft: { date: null, teamId: teamId ?? null, lockTeam: true } })}
       title={teamId ? "Créer une tâche dans le calendrier de l'équipe" : "Créer une tâche personnelle"}>
-      <Plus aria-hidden />Créer une tâche
+      <Plus aria-hidden />Nouvelle tâche
     </button>
   );
   if (archives) {

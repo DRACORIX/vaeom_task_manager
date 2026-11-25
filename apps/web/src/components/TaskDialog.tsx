@@ -194,6 +194,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const lockedTime = !!task && !task.canReschedule;
   const editLabels = canLabel && !readOnly;
   const editList = !readOnly;
+  const manageLabelsOk = !f.teamId || teams.some((t) => t.id === f.teamId && hasPerm(t.perms, "etiquettes"));
   const addable = teams.filter((t) => hasPerm(t.perms, "ajouter"));
   const mine = !task || task.ownerId === meId;
   const toggleLabel = (id: number) => set({ labelIds: f.labelIds.includes(id) ? f.labelIds.filter((x) => x !== id) : [...f.labelIds, id] });
@@ -279,8 +280,9 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
             );
           })}
           {labels.isSuccess && labels.data.length === 0 && <p className="text-sm text-ink-3">Aucune étiquette.</p>}
-          <Link to={manageLabels} className="btn-ghost h-8 px-2 text-sm"
+          {manageLabelsOk ? <Link to={manageLabels} className="btn-ghost h-8 px-2 text-sm"
             onClick={(e) => { e.preventDefault(); if (guard) setLeave(() => () => { onClose(); navigate(manageLabels); }); else { onClose(); navigate(manageLabels); } }}><Plus aria-hidden />Gérer</Link>
+            : <p className="text-sm text-ink-3">Créer ou modifier les étiquettes : droit « Gérer les étiquettes » (à demander à un responsable).</p>}
         </div>
       )}
     </Section>
