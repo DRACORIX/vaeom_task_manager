@@ -19,9 +19,10 @@ developpement ─CI─▶ production ─▶ tag vX.Y.Z ─▶ release.yml : veri
 
 1. **`developpement`** : branche de travail. Chaque envoi lance `ci.yml` (tests, lint, types, audit npm, gitleaks, CodeQL, Semgrep, shellcheck, application native démarrée sur 127.0.0.1, ZAP).
 2. **`production`** (branche par défaut) : avance **uniquement en avance rapide** depuis `developpement`, à une version finale **auditée** dont la CI est verte.
-3. **Tag `vX.Y.Z`** sur le commit de `production` (validation humaine). `release.yml` relance la CI complète, vérifie tag = `package.json`, génère la SBOM (job en lecture seule), publie la release GitHub (notes, `install.sh`, SBOM).
-4. **Job `miroir`** : vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur, voir section 3), puis pousse `production` et le tag vers `DRACORIX/vaeom_task_manager` en une seule opération (`--atomic`, jamais `--force`), avec la clé du secret `MIROIR_CLE` et les clés d'hôte de GitHub épinglées. Sans npm, sans cache ; clé effacée en fin de job.
-5. **Serveurs** : `install.sh` et l'updater récupèrent `https://github.com/DRACORIX/vaeom_task_manager.git` (environnement git fermé, aucun identifiant), compilent, basculent, contrôlent la santé, reviennent en arrière si besoin. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
+3. **Recette locale** : le responsable teste la version sur son poste (`npm run dev`, ou le serveur compilé) comme un utilisateur indépendant. **Aucun tag tant qu'elle n'est pas validée** : `production` peut avancer sans rien publier, seul le tag déclenche la publication sur le dépôt public.
+4. **Tag `vX.Y.Z`** sur le commit de `production`, après validation de la recette (validation humaine). `release.yml` relance la CI complète, vérifie tag = `package.json`, génère la SBOM (job en lecture seule), publie la release GitHub (notes, `install.sh`, SBOM).
+5. **Job `miroir`** : vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur, voir section 3), puis pousse `production` et le tag vers `DRACORIX/vaeom_task_manager` en une seule opération (`--atomic`, jamais `--force`), avec la clé du secret `MIROIR_CLE` et les clés d'hôte de GitHub épinglées. Sans npm, sans cache ; clé effacée en fin de job.
+6. **Serveurs** : `install.sh` et l'updater récupèrent `https://github.com/DRACORIX/vaeom_task_manager.git` (environnement git fermé, aucun identifiant), compilent, basculent, contrôlent la santé, reviennent en arrière si besoin. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
 
 Commandes du développeur, dans Git Bash (après `npm run verify` vert et CHANGELOG à jour) :
 ```bash
