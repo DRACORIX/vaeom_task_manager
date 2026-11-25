@@ -62,6 +62,8 @@ const SCHEMA: string[] = [
    CREATE INDEX events_ip ON events(ip, at);
    CREATE INDEX requests_ip ON requests(ip, at);
    CREATE INDEX requests_route ON requests(route, at);`,
+  // v0.17.0 : filtre « type d'événement » (début du code) servi par index, pour l'affichage comme pour l'export CSV.
+  `CREATE INDEX events_action ON events(action, at);`,
 ];
 export const JOURNAL_SCHEMA = SCHEMA.length;
 
@@ -353,14 +355,18 @@ export const RequestFilters = z.object({
   ...Common,
   methode: z.enum(JOURNAL_METHODS).optional(),
   statut: z.string().regex(/^(?:[1-5]xx|[1-5]\d\d)$/).optional(), // 404 ou classe 4xx
-  route: z.string().trim().min(1).max(200).regex(/^\/[\w\-/:.*]*$/).optional(), // début du motif de route
+  // Début du motif de route : texte simple comparé tel quel (intervalle indexé), JAMAIS une expression régulière ni un motif LIKE.
+  route: z.string().trim().min(1).max(200).refine(routeText, "Route : texte commençant par « / », sans caractère de contrôle").optional(),
 }).strict();
 export const EventFilters = z.object({
   ...Common,
-  action: z.string().trim().min(1).max(64).regex(/^[a-z_.]+$/).optional(), // début du code (auth. = toutes les connexions)
+  action: z.string().trim().min(1).max(64).regex(/^[a-z0-9_.]+$/).optional(), // début du code (auth. = toutes les connexions)
 }).strict();
 
-const likePrefix = (s: string) => `${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/** Texte de route accepté : commence par « / », sans caractère de contrôle ; tout le reste ( ( ) [ ] * + ? $ ^ \ % _ ) est littéral. */
+export function routeText(s: string) {
+  return s.startsWith("/") && !/\p{Cc}/u.test(s);
+}
 
 /** Filtres communs → SQL paramétré. `user` : null = aucun filtre ; 0 = anonyme ; -1 = identifiant inconnu (aucun résultat). */
 function where(f: { du?: string; au?: string; ip?: string }, user: number | null, table: string) {
@@ -433,7 +439,7 @@ export function requestsWhere(f: z.infer<typeof RequestFilters>, user: number | 
  */
 export function eventsWhere(f: z.infer<typeof EventFilters>, user: number | null, username: string | null): { w: Where; arms?: Arm[] } {
   const w = where(f, null, "events");
-  if (f.action) { w.cond.push("action LIKE ? ESCAPE '\\'"); w.args.push(likePrefix(f.action)); }
+  if (f.action) { w.cond.push("action >= ? AND action < ?"); w.args.push(f.action, f.action + ROUTE_END); } // début du code (index events_action)
   if (user === 0) w.cond.push("user_id IS NULL");
   else if (user !== null) return { w, arms: [{ cond: "user_id = ?", args: [user] }, { cond: "actor = ? COLLATE NOCASE", args: [username ?? ""] }] };
   return { w };

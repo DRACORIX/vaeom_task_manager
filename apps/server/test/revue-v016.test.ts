@@ -196,9 +196,9 @@ describe("M2 : le journal ne remplit jamais le disque", () => {
       const file = join(dir, "journal.db");
       const max = 2 * 1024 * 1024;
       openJournal(file, { days: 90, maxRows: 10_000_000, maxBytes: 64 * 1024 * 1024 }).close();
-      // Retour au schéma 1 (sans les index de la v2), rempli jusqu'à ~95 % du futur plafond.
+      // Retour au schéma 1 (sans les index des v2 et v3), rempli jusqu'à ~95 % du futur plafond.
       const raw = new DatabaseSync(file);
-      raw.exec("DROP INDEX events_actor; DROP INDEX events_ip; DROP INDEX requests_ip; DROP INDEX requests_route; PRAGMA user_version=1;");
+      raw.exec("DROP INDEX events_action; DROP INDEX events_actor; DROP INDEX events_ip; DROP INDEX requests_ip; DROP INDEX requests_route; PRAGMA user_version=1;");
       const ins = raw.prepare("INSERT INTO requests(at,method,route,status,ms,user_id,ip,size) VALUES(?,'GET',?,200,1,1,'10.0.0.1',10)");
       const size = () => (raw.prepare("PRAGMA page_count").get() as { page_count: number }).page_count * (raw.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
       for (let n = 0; size() < 0.95 * max; n++) {
