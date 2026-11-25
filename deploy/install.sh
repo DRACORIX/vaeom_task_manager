@@ -716,7 +716,12 @@ build_release() {
   mirror_git archive --format=tar "$SHA" | as_maj_pipe tar -x --no-same-owner -f - -C "$b"
   [[ "$(as_maj_in "$b" /usr/bin/node -p 'require("./package.json").version')" == "$VERSION" ]] || die "package.json incohérent dans l'archive"
   echo "Dépendances (npm ci)…"
-  as_maj_in "$b" npm ci --ignore-scripts --no-audit --no-fund --include=dev --loglevel=error
+  # Coupure réseau passagère (ETIMEDOUT, ECONNRESET) : une seconde tentative après 30 s, comme l'updater.
+  if ! as_maj_in "$b" npm ci --ignore-scripts --no-audit --no-fund --include=dev --loglevel=error; then
+    echo "npm ci a échoué (souvent une coupure réseau vers registry.npmjs.org) : nouvelle tentative dans 30 s…"
+    sleep 30 & wait $!
+    as_maj_in "$b" npm ci --ignore-scripts --no-audit --no-fund --include=dev --loglevel=error
+  fi
   echo "Compilation (npm run build : web, serveur, updater)…"
   as_maj_in "$b" npm run build --silent
   for f in apps/server/dist/server.mjs apps/server/dist/healthcheck.mjs apps/updater/dist/updater.mjs apps/web/dist/index.html; do

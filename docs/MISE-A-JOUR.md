@@ -21,7 +21,7 @@ updater (vaeom-maj, 127.0.0.1:8081 ; prêt dès l'écoute, la première vérific
           └─► tags vX.Y.Z ─► cible = plus haute version > version en service (releases/courante/VERSION)
   appliquer
    1. pulling     ─► sha = rev-parse vX.Y.Z^{commit} ─► git archive <sha> dans build/ (aucun fichier local du clone)
-                  ─► package.json == X.Y.Z ? ─► npm ci --ignore-scripts ─► npm run build
+                  ─► package.json == X.Y.Z ? ─► npm ci --ignore-scripts (2e tentative après 30 s si coupure réseau) ─► npm run build
                   ─► releases/X.Y.Z-<sha7>/ assemblé à part puis renommé, lecture seule (réutilisé s'il est déjà complet)
    2. verifying   ─► VERSION et REVISION du dossier == cible
    3. applying    ─► précédent = cible de releases/courante ─► demande de restauration restée ? supprimée
@@ -80,4 +80,4 @@ Unités systemd, `Caddyfile`, règle polkit, commande `/usr/local/bin/vaeom` et 
 
 ## Limites connues (backlog)
 - Tags non signés : l'intégrité repose sur TLS vers `github.com` et sur les rulesets du miroir public (seule la CI y écrit, tags `v*` ni déplaçables ni supprimables) ([ADR-007](adr/007-miroir-public-https.md)). **Tags signés vérifiés par l'updater toujours prévus.** Tags jamais récupérés de force.
-- La compilation télécharge les dépendances depuis `registry.npmjs.org` à chaque version (intégrité contrôlée par `package-lock.json`).
+- La compilation télécharge les dépendances depuis `registry.npmjs.org` à chaque version (intégrité contrôlée par `package-lock.json`). Coupures réseau : npm réessaie chaque téléchargement (`.npmrc` : `fetch-retries=5`, attente de 20 s à 2 min), puis l'updater et `install.sh` refont `npm ci` une fois après 30 s ; au-delà, la mise à jour échoue **avant** toute bascule (version en service intacte) ; la version est alors mise de côté et n'est plus appliquée automatiquement : relance manuelle (bouton **Mettre à jour**, ou `sudo vaeom maj-verifier`). Pas de seconde tentative si le délai de 20 min est déjà épuisé.

@@ -23,13 +23,17 @@ developpement ─CI─▶ production ─▶ tag vX.Y.Z ─▶ release.yml : veri
 4. **Job `miroir`** : vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur, voir section 3), puis pousse `production` et le tag vers `DRACORIX/vaeom_task_manager` en une seule opération (`--atomic`, jamais `--force`), avec la clé du secret `MIROIR_CLE` et les clés d'hôte de GitHub épinglées. Sans npm, sans cache ; clé effacée en fin de job.
 5. **Serveurs** : `install.sh` et l'updater récupèrent `https://github.com/DRACORIX/vaeom_task_manager.git` (environnement git fermé, aucun identifiant), compilent, basculent, contrôlent la santé, reviennent en arrière si besoin. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
 
-Commandes du développeur (après `npm run verify` vert et CHANGELOG à jour) :
+Commandes du développeur, dans Git Bash (après `npm run verify` vert et CHANGELOG à jour) :
 ```bash
 git push origin developpement              # attendre la CI verte
 git push origin developpement:production   # avance rapide uniquement (refusée sinon)
-git tag -a vX.Y.Z -m "vX.Y.Z" production
+git fetch origin                           # puis vérifier : origin/production = le commit voulu
+git tag -a vX.Y.Z -m "vX.Y.Z" origin/production
 git push origin vX.Y.Z                     # déclenche la release, puis le miroir
 ```
+- **Ordre impératif** : le tag se pose **après** l'avance de `production`. Posé avant, il viserait l'ancien commit : ne pas le pousser, le supprimer en local (`git tag -d vX.Y.Z`) et recommencer. Contrôle : `git rev-parse --short vX.Y.Z^{commit}` = `git rev-parse --short origin/production`.
+- Durée de la release : 8 à 10 min (la CI complète est rejouée sur le commit tagué ; le job `miroir` passe en dernier). Le dépôt public reste vide ou à la version précédente jusque-là : c'est normal, rien ne peut y être poussé à la main (rulesets).
+- Dépôt public neuf et vide : **ignorer** le bloc « …or create a new repository » proposé par GitHub (`git init`, branche `main`) ; le premier passage du job `miroir` y crée `production` (branche par défaut) et le tag.
 
 Téléchargement de l'installateur, sans jeton :
 ```bash

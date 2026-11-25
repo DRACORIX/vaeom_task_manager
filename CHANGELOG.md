@@ -2,6 +2,11 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.15.2b — 2026-11-24
+**Compilation robuste aux coupures réseau, documentation du premier déploiement**
+- `npm ci` (installation et mises à jour) : npm réessaie chaque téléchargement (`.npmrc` : `fetch-retries=5`, 20 s à 2 min), puis `install.sh` et l'updater refont `npm ci` une fois après 30 s (pas après un délai de 20 min déjà épuisé). Constaté au premier déploiement : `ETIMEDOUT` vers `registry.npmjs.org` à l'étape Compilation. Un échec persistant arrête la mise à jour avant toute bascule.
+- Documentation : identifiants administrateur affichés une seule fois (les noter ; perdus sur une installation vide : repartir de zéro) ; commandes à coller une ligne à la fois ; `VAEOM_NTP` en variable ; dépannage `npm … ETIMEDOUT` ; publication : tag posé **après** l'avance de `production` (contrôle du commit), durée de la release, dépôt public vide (ignorer la suggestion `git init` de GitHub).
+
 ## v0.15.1s — 2026-11-24
 **Sources récupérées en HTTPS anonyme depuis un miroir public : plus de clé de déploiement** ([ADR-007](docs/adr/007-miroir-public-https.md))
 - Motif : sur certains réseaux, le pare-feu inspecte le 443 et coupe SSH vers `ssh.github.com:443` (`kex_exchange_identification`) ; installation et mises à jour impossibles.

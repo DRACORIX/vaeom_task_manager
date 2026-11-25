@@ -68,6 +68,8 @@ Le dépôt `DRACORIX/vaeom_task_manager` est public : **aucun jeton** pour tél�
 ssh <utilisateur>@<ip-du-serveur>
 tmux        # conseillé : si la connexion SSH tombe pendant l'installation, elle continue (reprendre avec « tmux attach »)
 ```
+Collez les commandes **une ligne à la fois** : certains terminaux coupent les lignes longues ou insèrent des espaces insécables (erreurs du type `inconsistent indentation` dans un fichier YAML, commande incomplète).
+
 Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant : elle figure dans l'adresse de l'application. Avec un nom (`vaeom.entreprise.fr`), créez d'abord l'**enregistrement DNS A** de ce nom vers l'IP du serveur.
 
 ## 5. Installer
@@ -89,7 +91,7 @@ Questions posées (première installation seulement) :
 | Certificat | `internal` (Entrée) pour une IP ou un nom interne ; `fichiers` pour un certificat fourni (section 6 bis) ; une adresse e-mail Let's Encrypt **seulement** pour un nom public joignable depuis Internet en 443/TCP |
 | Autres adresses | Vide, ou par exemple `192.168.1.20 vaeom` (section 7) |
 | Mise à jour automatique | `false` par défaut ; jamais proposée avec `VAEOM_REF` (version imposée) |
-| Serveurs de temps internes | Seulement si l'heure n'est pas synchronisée : IP des contrôleurs de domaine, ou vide |
+| Serveurs de temps internes | Seulement si l'heure n'est pas synchronisée : IP des contrôleurs de domaine, ou vide. Pour ne pas attendre la question : `sudo VAEOM_NTP="<ip-dc1> <ip-dc2>" bash install.sh` |
 
 ### 5.2 Accès au dépôt
 
@@ -110,7 +112,7 @@ Chaque étape est affichée et numérotée :
 10. **Démarrage et contrôle de santé** : bascule du lien `releases/courante` (par `vaeom-maj`), `reset-failed` puis démarrage de `vaeom.service`, attente de `/healthz` avec la bonne version (2 min). En cas d'échec sur une installation existante : même retour arrière que l'updater (arrêt, **demande de restauration** déposée pour l'application, bascule vers la version précédente, redémarrage ; l'application restaure elle-même la base si la version en échec l'avait migrée). Puis redémarrage de l'updater ; nettoyage : les 3 versions les plus récentes sont gardées, plus la courante et la précédente.
 11. **HTTPS** : configuration Caddy validée, démarrage (ou rechargement sans coupure), test de `https://<adresse>/healthz`, alerte si quelque chose écoute sur 80/tcp ou 443/udp.
 
-Puis affichage des **identifiants administrateur**, une seule fois (section 6), et invitation à redémarrer si le noyau a changé (`sudo reboot` : tout redémarre seul).
+Puis affichage des **identifiants administrateur** (identifiant, mot de passe, clé de récupération), **une seule fois** : notez-les aussitôt dans un gestionnaire de mots de passe (section 6), et invitation à redémarrer si le noyau a changé (`sudo reboot` : tout redémarre seul).
 
 ### 5.4 Sans questions (parc de serveurs)
 
@@ -129,7 +131,7 @@ Affichage manqué (fonctionne une seule fois) :
 ```bash
 sudo vaeom premier-acces
 ```
-Déjà consommé : `sudo vaeom reset-admin` avec la clé de récupération.
+Déjà consommé : `sudo vaeom reset-admin` avec la clé de récupération. Identifiants **et** clé perdus sur une installation encore vide : repartir de zéro ([administration système, 3.3](tutoriels/administration-systeme.md)), ou désinstaller avec `VAEOM_PURGE=oui` (section 11) et réinstaller. Aucune porte dérobée, par conception.
 
 ## 6 bis. Certificat fourni (wildcard d'entreprise)
 
@@ -276,6 +278,8 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 |---|---|---|
 | `curl: (22) … 404` au téléchargement | Adresse mal recopiée | Reprendre la commande de la section 5.1 |
 | `Le dépôt … est inaccessible`, `accès au dépôt … impossible` | Pare-feu qui bloque (proxy HTTP non pris en charge) `github.com` en 443/TCP ; inspection TLS (`SSL certificate problem`) ; `VAEOM_REPO` erroné ou privé (`could not read Username`) | Tester depuis le serveur : `git ls-remote https://github.com/DRACORIX/vaeom_task_manager.git` ; s'il échoue, faire autoriser `github.com` en 443/TCP (HTTPS) sans inspection TLS. Aucune clé ni aucun jeton n'est en cause |
+| `npm error … ETIMEDOUT`, `ECONNRESET`, `network read` à l'étape Compilation | Coupure réseau vers `registry.npmjs.org` (pare-feu, lien instable) | npm réessaie chaque téléchargement (5 fois), puis le script refait `npm ci` une fois après 30 s. Si l'erreur persiste : relancer la même commande (reprise à l'étape 8, cache conservé) ; si elle revient toujours, faire autoriser `registry.npmjs.org` en 443/TCP sans inspection TLS. Détail : `sudo sh -c 'tail -n 30 "$(ls -t /var/lib/vaeom-maj/npm-cache/_logs/*-debug-0.log | head -n 1)"'` |
+| Identifiants administrateur non notés | Affichage unique en fin d'installation | Section 6 |
 | `version … antérieure à 0.15.1` | Cible 0.15.0 ou plus ancienne | Installer une version ≥ 0.15.1 |
 | `aucune version publiée (tag vX.Y.Z)`, `joignable mais vide` | Miroir encore vide | Attendre la première publication par la CI |
 | `Un tag déjà récupéré a été DÉPLACÉ`, `would clobber existing tag` | Un tag publié a été recréé sur un autre commit dans GitHub | Ne jamais déplacer un tag : publier une nouvelle version. Si c'est voulu et vérifié : [MISE-A-JOUR.md](MISE-A-JOUR.md), « Tag déplacé » |

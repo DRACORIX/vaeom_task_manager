@@ -167,6 +167,23 @@ describe("compilation et systemd", () => {
     await b.build("/b");
     expect(calls).toEqual([["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--include=dev"], ["npm", "run", "build"]]);
   });
+  it("npm ci : une seconde tentative après une coupure réseau, pas de troisième", async () => {
+    const pauses: number[] = [];
+    const sleep = async (ms: number) => { pauses.push(ms); };
+    let n = 0;
+    const flaky: Run = async () => { n++; if (n === 1) throw new Error("npm ci : ETIMEDOUT"); return ""; };
+    await npmBuilder(flaky, sleep).install("/b");
+    expect(n).toBe(2);
+    expect(pauses).toEqual([30_000]);
+    let m = 0;
+    const down: Run = async () => { m++; throw new Error("npm ci : ETIMEDOUT"); };
+    await expect(npmBuilder(down, sleep).install("/b")).rejects.toThrow("ETIMEDOUT");
+    expect(m).toBe(2);
+    let k = 0;
+    const slow: Run = async () => { k++; throw new Error("npm ci : délai dépassé"); };
+    await expect(npmBuilder(slow, sleep).install("/b")).rejects.toThrow("délai dépassé");
+    expect(k).toBe(1);
+  });
   it("commandes systemctl exactes (règle polkit) et unités validées", async () => {
     const { calls, fake } = recorder();
     const s = systemctl(fake);
