@@ -310,6 +310,15 @@ export const REMINDER_PRESETS = [
 // ── Tâches ──────────────────────────────────────────────────────────
 /** Personnes attribuées à une même tâche, au plus (sans doublon). */
 export const MAX_ASSIGNEES = 20;
+/** Liste de contrôle d'une tâche : éléments au plus, longueur d'un élément. */
+export const MAX_CHECKLIST = 50;
+export const MAX_CHECKLIST_TEXT = 200;
+/** Élément envoyé par le client : id = élément existant conservé (sinon nouveau) ; l'ordre du tableau fait foi. */
+export const ChecklistItemInput = z.object({ id: z.number().int().positive().optional(), text: z.string().trim().min(1).max(MAX_CHECKLIST_TEXT), done: z.boolean().default(false) }).strict();
+export type ChecklistItemInput = z.input<typeof ChecklistItemInput>;
+export type ChecklistItem = { id: number; text: string; done: boolean };
+/** Cocher / décocher un élément (PATCH /api/tasks/:id/checklist/:itemId). */
+export const ChecklistToggle = z.object({ done: z.boolean() }).strict();
 const taskFields = {
   title: z.string().trim().min(1).max(200),
   description: z.string().max(10000),
@@ -329,6 +338,8 @@ const taskFields = {
   assigneeId: z.number().int().positive().nullable(),
   /** Tâche d'équipe attribuée à 1..MAX_ASSIGNEES membres : chacun accepte, met en attente ou propose une autre date. */
   assigneeIds: z.array(z.number().int().positive()).max(MAX_ASSIGNEES).refine((a) => new Set(a).size === a.length, "Une même personne est indiquée deux fois"),
+  /** Liste de contrôle complète (remplace l'existante). Une tâche peut n'être qu'une liste (sans date). */
+  checklist: z.array(ChecklistItemInput).max(MAX_CHECKLIST),
 };
 type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };
 /**
@@ -369,6 +380,7 @@ export const TaskInput = z
     cancelled: taskFields.cancelled.default(false),
     assigneeId: taskFields.assigneeId.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
+    checklist: taskFields.checklist.default([]),
   })
   .strict()
   .superRefine(refineTiming)
@@ -444,6 +456,12 @@ export type Task = {
   cancelled: boolean;
   doneAt: string | null; // instant du passage à « fait » (horodaté par le serveur)
   archivedAt: string | null; // instant d'archivage (posé par le serveur), null = tâche active
+  /** Liste de contrôle, dans l'ordre. */
+  checklist: ChecklistItem[];
+  /** Peut cocher les éléments de la liste (décidé par le serveur). */
+  canCheck: boolean;
+  /** Peut archiver la tâche maintenant (POST /api/tasks/:id/archiver, décidé par le serveur). */
+  canArchive: boolean;
   /** Personnes attribuées (ordre d'attribution), chacune avec son état. */
   assignees: Assignment[];
   /**

@@ -339,7 +339,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         })),
         canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
         canLabel: r.team_id ? hasPerm(p, "modifier") : r.owner_id === uid,
-        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, createdAt: r.created_at, updatedAt: r.updated_at,
+        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, checklist: [], canCheck: false, canArchive: false /* lot-srv : à calculer */, createdAt: r.created_at, updatedAt: r.updated_at,
         assignees,
         // Compatibilité (onglets d'avant v0.16.0, qui supposent un état toujours connu) : mon attribution, sinon la
         // première dont l'état m'est montré ; null si je n'en vois aucun (l'ancien onglet n'affiche alors pas d'attribution).
