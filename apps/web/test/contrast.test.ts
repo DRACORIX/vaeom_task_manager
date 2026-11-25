@@ -45,6 +45,10 @@ describe.each(THEMES)("thème %s : contrastes WCAG AA", (_name, tok) => {
     }
   });
 
+  it("pastilles des deux calendriers (agenda) ≥ 3:1 (WCAG 1.4.11)", () => {
+    for (const k of ["cal-a", "cal-b"]) for (const b of BACKGROUNDS) expect(ratio(tok[k]!, tok[b]!), `${k}/${b}`).toBeGreaterThanOrEqual(3);
+  });
+
   it("texte sur les fonds teintés ≥ 4.5", () => {
     for (const [a, b] of [["ink", "accent-soft"], ["ink", "danger-soft"], ["danger", "danger-soft"], ["ok", "ok-soft"], ["alert", "surface"], ["alert", "paper"]]) expect(ratio(tok[a!]!, tok[b!]!), `${a}/${b}`).toBeGreaterThanOrEqual(4.5);
   });

@@ -17,7 +17,17 @@ const dayLabel = (n: number) => ISO_DAYS[(((n - 1) % 7) + 7) % 7]!.label.toLower
 export function DisplayMenu({ timed }: { timed: boolean }) {
   const { prefs, save } = usePrefs();
   const [open, setOpen] = useState(false);
+  // Décalage horizontal du panneau : il reste dans l'écran (marge de 16 px), où que le bouton se trouve après retour à la ligne.
+  const [left, setLeft] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const toggle = () => {
+    const r = box.current?.getBoundingClientRect();
+    if (r && !open) {
+      const w = Math.min(320, window.innerWidth - 32);
+      setLeft(Math.max(16 - r.left, Math.min(0, window.innerWidth - 16 - w - r.left)));
+    }
+    setOpen((o) => !o);
+  };
   useEffect(() => {
     if (!open) return;
     const out = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
@@ -40,12 +50,12 @@ export function DisplayMenu({ timed }: { timed: boolean }) {
   ].join(" · ");
   return (
     <div ref={box} className="relative">
-      <button className="btn-secondary h-8 px-3 text-sm" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)} title="Réglages d'affichage (mémorisés dans votre compte)">
+      <button className="btn-secondary h-8 px-3 text-sm" aria-expanded={open} aria-haspopup="dialog" onClick={toggle} title="Réglages d'affichage (mémorisés dans votre compte)">
         <SlidersHorizontal aria-hidden />Affichage<span className="hidden text-ink-3 sm:inline">· {summary}</span>
         <ChevronDown aria-hidden className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div role="dialog" aria-label="Réglages d'affichage" className="pop absolute right-0 z-40 mt-2 w-[min(320px,calc(100vw-2rem))] space-y-4 rounded-xl border hairline bg-surface p-4 shadow-xl sm:left-0 sm:right-auto">
+        <div role="dialog" aria-label="Réglages d'affichage" style={{ left }} className="pop absolute z-40 mt-2 w-[min(320px,calc(100vw-2rem))] space-y-4 rounded-xl border hairline bg-surface p-4 shadow-xl">
           <fieldset className="space-y-1.5">
             <legend className="mb-1 text-sm font-medium text-ink-2">Vue semaine</legend>
             <Radio checked={prefs.weekStart === "lundi"} onChange={() => save({ weekStart: "lundi" })} label={`Semaine par semaine (${dayLabel(shownIso[0] ?? 1)} → ${dayLabel(shownIso.at(-1) ?? 7)})`} />

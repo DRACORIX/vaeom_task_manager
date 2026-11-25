@@ -32,9 +32,10 @@
   --color-ok-soft: #dcebdc;
   --color-alert: #7a1f2e; /* texte « journée surchargée » */
   --color-shadow: #402c18; /* ombres et décor */
-  /* Deux calendriers affichés ensemble (agenda) : A et B, distincts des couleurs d'accent des thèmes. */
-  --color-cal-a: #2f7d6d;
-  --color-cal-b: #b7791f;
+  /* Deux calendriers affichés ensemble (agenda) : 1 = bleu, 2 = orange (couple lisible par les daltoniens).
+     Pastilles ≥ 3:1 sur surface, surface-2, papier et champ de chaque thème (WCAG 1.4.11), vérifié par contrast.test.ts. */
+  --color-cal-a: #1d5fc4;
+  --color-cal-b: #b45309;
 
   --ease-paper: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
@@ -117,8 +118,8 @@
   --color-ok-soft: #1d3b27;
   --color-alert: #ff9eac;
   --color-shadow: #000000;
-  --color-cal-a: #5fb3a1;
-  --color-cal-b: #e0a84a;
+  --color-cal-a: #7cb0ff;
+  --color-cal-b: #f0a04b;
 }
 
 body {
