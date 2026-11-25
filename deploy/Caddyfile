@@ -1,7 +1,9 @@
 # Vaeom Task Manager : Caddy natif (paquet officiel), copié dans /etc/caddy/Caddyfile par deploy/install.sh.
 # Variables lues dans /etc/vaeom/caddy.env (drop-in systemd caddy.service.d/vaeom.conf) :
 #   VAEOM_DOMAIN  adresse officielle ; VAEOM_ALIASES  autres adresses (facultatif) ;
-#   VAEOM_TLS     internal | /etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem | e-mail Let's Encrypt.
+#   VAEOM_TLS     internal | /etc/caddy/certs/fullchain.pem | e-mail Let's Encrypt ;
+#   VAEOM_TLS_KEY /etc/caddy/certs/key.pem en mode fichiers, vide sinon (Caddy lit chaque {$VAR} comme un seul argument).
+# Vérifié avec « caddy adapt » (Caddy 2.11.9) dans les trois modes.
 # Un seul port ouvert : 443/TCP. Ni port 80, ni HTTP/3 (UDP).
 {
 	# API d'administration sur un socket Unix (droits 0200, propriétaire caddy) et non sur localhost:2019 :
@@ -34,7 +36,7 @@
 
 # Adresse officielle, puis autres adresses facultatives (VAEOM_ALIASES, ex. IP et nom court).
 {$VAEOM_DOMAIN} {$VAEOM_ALIASES} {
-	tls {$VAEOM_TLS}
+	tls {$VAEOM_TLS} {$VAEOM_TLS_KEY}
 	# Temps réel (GET /api/events, Server-Sent Events) : jamais compressé, sinon les signaux resteraient dans le tampon du compresseur.
 	@compressible not path /api/events
 	encode @compressible zstd gzip

@@ -63,7 +63,12 @@ CADDY_ENV=$ETC/caddy.env
 INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
 CERT_DIR=/etc/caddy/certs
-CERT_FILES="$CERT_DIR/fullchain.pem $CERT_DIR/key.pem"
+# Mode « fichiers » : certificat et clé dans deux variables du Caddyfile (VAEOM_TLS, VAEOM_TLS_KEY). Caddy 2.11 lit
+# {$VAR} comme UN SEUL argument : « tls {$VAEOM_TLS} » avec les deux chemins dans une variable est refusé.
+CERT_FILE="$CERT_DIR/fullchain.pem"
+KEY_FILE="$CERT_DIR/key.pem"
+# Ancien format de caddy.env (v0.15.x : les deux chemins dans VAEOM_TLS), reconnu à la relance.
+CERT_FILES="$CERT_FILE $KEY_FILE"
 APP_URL=http://127.0.0.1:8080
 UPDATER_URL=http://127.0.0.1:8081
 NODE_MAJOR=26
@@ -285,7 +290,7 @@ collect_config() {
     [[ -n "${VAEOM_ALIASES+x}" ]] || VAEOM_ALIASES=$(env_get "$CADDY_ENV" VAEOM_ALIASES)
     if [[ -z "${VAEOM_TLS+x}" ]]; then
       saved_tls=$(env_get "$CADDY_ENV" VAEOM_TLS)
-      if [[ "$saved_tls" == "$CERT_FILES" ]]; then VAEOM_TLS=fichiers; else VAEOM_TLS=$saved_tls; fi
+      if [[ "$saved_tls" == "$CERT_FILES" || "$saved_tls" == "$CERT_FILE" ]]; then VAEOM_TLS=fichiers; else VAEOM_TLS=$saved_tls; fi
     fi
     [[ -n "${AUTO_UPDATE+x}" ]] || AUTO_UPDATE=$(env_get "$MAJ_ENV" AUTO_UPDATE)
     (( CLI_REF_SET )) || VAEOM_REF=$(env_get "$INSTALL_ENV" VAEOM_REF)
@@ -790,8 +795,8 @@ write_config() {
     echo "Jeton de l'updater créé."
   fi
   chown root:root "$TOKEN_FILE"; chmod 0600 "$TOKEN_FILE"
-  local tls_value=$VAEOM_TLS
-  [[ "$VAEOM_TLS" != fichiers ]] || tls_value=$CERT_FILES
+  local tls_value=$VAEOM_TLS tls_key=""
+  [[ "$VAEOM_TLS" != fichiers ]] || { tls_value=$CERT_FILE; tls_key=$KEY_FILE; }
   put_file root vaeom 0640 "$VAEOM_ENV" <<EOF
 # Vaeom : application (vaeom.service). Jeton : LoadCredential (unité), jamais ici.
 NODE_ENV=production
@@ -832,6 +837,7 @@ EOF
 VAEOM_DOMAIN=${VAEOM_DOMAIN}
 VAEOM_ALIASES="${VAEOM_ALIASES}"
 VAEOM_TLS="${tls_value}"
+VAEOM_TLS_KEY="${tls_key}"
 EOF
   put_file root root 0600 "$INSTALL_ENV" <<EOF
 # Vaeom : choix d'installation, relus quand on relance deploy/install.sh.
@@ -944,14 +950,14 @@ start_app() {
 
 # --- 11. HTTPS : Caddy, 443/TCP uniquement ---------------------------------------------------------------------------
 start_caddy() {
-  local tls_value=$VAEOM_TLS
-  [[ "$VAEOM_TLS" != fichiers ]] || tls_value=$CERT_FILES
+  local tls_value=$VAEOM_TLS tls_key=""
+  [[ "$VAEOM_TLS" != fichiers ]] || { tls_value=$CERT_FILE; tls_key=$KEY_FILE; }
   # Validation sous le compte caddy (même stockage que le service), avant toute bascule.
   runuser -u caddy -- env -i HOME=/var/lib/caddy PATH="$SYS_PATH" \
-    VAEOM_DOMAIN="$VAEOM_DOMAIN" VAEOM_ALIASES="$VAEOM_ALIASES" VAEOM_TLS="$tls_value" \
+    VAEOM_DOMAIN="$VAEOM_DOMAIN" VAEOM_ALIASES="$VAEOM_ALIASES" VAEOM_TLS="$tls_value" VAEOM_TLS_KEY="$tls_key" \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1 \
     || { runuser -u caddy -- env -i HOME=/var/lib/caddy PATH="$SYS_PATH" VAEOM_DOMAIN="$VAEOM_DOMAIN" \
-           VAEOM_ALIASES="$VAEOM_ALIASES" VAEOM_TLS="$tls_value" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null 2>&1 | tail -n 5 >&2
+           VAEOM_ALIASES="$VAEOM_ALIASES" VAEOM_TLS="$tls_value" VAEOM_TLS_KEY="$tls_key" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null 2>&1 | tail -n 5 >&2
          die "configuration Caddy invalide (/etc/caddy/Caddyfile, $CADDY_ENV)"; }
   systemctl enable caddy.service >/dev/null 2>&1
   # Rechargement sans coupure si Caddy tourne déjà avec notre configuration (socket d'administration présent).

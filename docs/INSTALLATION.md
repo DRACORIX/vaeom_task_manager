@@ -149,7 +149,7 @@ sudo VAEOM_DOMAIN=vaeom.entreprise.fr VAEOM_TLS=fichiers \
 ```
 Sinon, répondre `fichiers` à la question du certificat : le script demande les trois chemins.
 
-Le script vérifie que la clé correspond au certificat, que le certificat couvre le nom (et signale les autres adresses non couvertes) et qu'il n'est pas expiré. Il copie ensuite certificat et chaîne dans `/etc/caddy/certs/fullchain.pem` et la clé dans `/etc/caddy/certs/key.pem` (dossier `root:caddy` 0750, fichiers `root:caddy` 0640). `/etc/vaeom/caddy.env` contient alors `VAEOM_TLS="/etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem"`, et `PUBLIC_ORIGIN` de `/etc/vaeom/vaeom.env` suit le nouveau nom.
+Le script vérifie que la clé correspond au certificat, que le certificat couvre le nom (et signale les autres adresses non couvertes) et qu'il n'est pas expiré. Il copie ensuite certificat et chaîne dans `/etc/caddy/certs/fullchain.pem` et la clé dans `/etc/caddy/certs/key.pem` (dossier `root:caddy` 0750, fichiers `root:caddy` 0640). `/etc/vaeom/caddy.env` contient alors `VAEOM_TLS="/etc/caddy/certs/fullchain.pem"` et `VAEOM_TLS_KEY="/etc/caddy/certs/key.pem"` (deux variables : Caddy lit chaque `{$VAR}` comme un seul argument), et `PUBLIC_ORIGIN` de `/etc/vaeom/vaeom.env` suit le nouveau nom.
 
 Vérification, sans attendre le DNS :
 ```bash
@@ -238,7 +238,7 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
 /etc/vaeom/                       root:root 0755
   vaeom.env                       application (root:vaeom 0640), dont RESTORE_REQUEST_FILE=/opt/vaeom/releases/restauration.json
   maj.env                         updater (root:vaeom-maj 0640) : AUTO_UPDATE, CHECK_INTERVAL_HOURS, KEEP_RELEASES, REPO_URL…
-  caddy.env                       Caddy (root:caddy 0640) : VAEOM_DOMAIN, VAEOM_ALIASES, VAEOM_TLS
+  caddy.env                       Caddy (root:caddy 0640) : VAEOM_DOMAIN, VAEOM_ALIASES, VAEOM_TLS, VAEOM_TLS_KEY
   installation.env                choix d'installation relus par le script (root 0600) : VAEOM_REPO, VAEOM_REF
   updater-token                   jeton partagé (root 0600), transmis aux services par systemd LoadCredential
 /etc/caddy/Caddyfile              copie de deploy/Caddyfile

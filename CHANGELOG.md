@@ -8,6 +8,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - **Premier passage de l'archivage, juste après la mise à jour** : les tâches faites ou annulées depuis plus d'une semaine (délai par défaut) sont archivées d'un coup ; elles restent consultables et restaurables dans « Archives » (Mes tâches, tâches d'équipe).
 
 **Corrigé**
+- Certificat fourni (mode `fichiers` : wildcard, autorité de l'AD) : Caddy 2.11 refusait la configuration (`tls {$VAEOM_TLS}` avec les deux chemins dans une seule variable est lu comme UN argument) ; défaut présent depuis l'installation native (v0.15.x), l'installation s'arrêtait à la validation sans toucher au site. Certificat et clé passent désormais par `VAEOM_TLS` et `VAEOM_TLS_KEY` ; ancien `caddy.env` reconnu à la relance d'`install.sh`. Vérifié avec `caddy adapt` (2.11.9) dans les trois modes (internal, fichiers, e-mail).
 - « Enregistrer et commencer » (écran « Compte créé ») fonctionne dès le premier clic : le formulaire, recréé par la mise à jour optimiste, perdait la confirmation du serveur ; les erreurs serveur s'affichent désormais. Même correctif pour Compte → Affichage.
 - Une seule page de connexion, à l'adresse d'accueil `/` : toute adresse ouverte sans session y ramène ; après connexion, inscription ou expiration : tableau de bord.
 - L'administrateur créé à l'installation s'affiche « Administrateur » et non par son identifiant technique (invitations, notifications, attributions, journal) ; le journal affiche le nom de l'auteur (calculé par le serveur), l'identifiant dessous.

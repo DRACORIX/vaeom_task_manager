@@ -52,10 +52,10 @@ Options **4 + 6**, avec un seul composant root partagé.
 ### Installation et retour arrière automatique
 1. Copie de la configuration en place dans `/etc/caddy/certs/precedent/` (`root:caddy` 0750).
 2. Écriture de `fullchain.pem.nouveau` et `key.pem.nouveau` (`root:caddy` 0640), `fsync`, puis renommage atomique sur `fullchain.pem` et `key.pem`.
-3. Si l'instance n'était pas en `VAEOM_TLS=fichiers`, la ligne `VAEOM_TLS` de `/etc/vaeom/caddy.env` prend la valeur **fixe** `/etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem` (aucune valeur venue de la demande ; ancienne ligne gardée pour le retour arrière).
+3. Si l'instance n'était pas en `VAEOM_TLS=fichiers`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy.env` prend la valeur **fixe** `/etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem` (aucune valeur venue de la demande ; ancienne ligne gardée pour le retour arrière).
 4. `caddy validate` sur la configuration, puis `systemctl reload caddy`.
 5. Contrôles (30 s au plus) : `caddy.service` actif, et poignée de main TLS sur `127.0.0.1:443` avec SNI `VAEOM_DOMAIN` qui présente **l'empreinte du nouveau certificat**, puis `GET /healthz` en 200.
-6. Échec à n'importe quelle étape : remise des fichiers de `precedent/` (et de l'ancienne ligne `VAEOM_TLS`), rechargement, nouveau contrôle ; état `retour_arriere` avec la raison. Si même l'ancienne configuration ne repart pas : état `echec_critique`, journal en erreur, intervention console (`sudo vaeom certificat` ou `install.sh`).
+6. Échec à n'importe quelle étape : remise des fichiers de `precedent/` (et des anciennes lignes `VAEOM_TLS` / `VAEOM_TLS_KEY`), rechargement, nouveau contrôle ; état `retour_arriere` avec la raison. Si même l'ancienne configuration ne repart pas : état `echec_critique`, journal en erreur, intervention console (`sudo vaeom certificat` ou `install.sh`).
 7. Fin : fichiers de la zone d'attente et de la zone privée **effacés** (la clé ne reste pas dans `/var/lib/vaeom`), `etat.json` écrit par renommage atomique.
 
 ### Journalisation
@@ -66,7 +66,7 @@ Options **4 + 6**, avec un seul composant root partagé.
 - Suivre un lien symbolique, ou ouvrir un fichier de la zone d'attente autrement que par un nom fixe relatif au dossier ouvert.
 - Lire hors de la zone d'attente ce que la demande désignerait : la demande ne contient **aucun** chemin, nom de domaine, commande ni option.
 - Exécuter, interpréter ou passer à un shell un contenu déposé (pas d'`eval`, pas de `source`, pas de nom de fichier venu de l'extérieur dans une commande).
-- Écrire ailleurs que dans `/etc/caddy/certs`, `/var/lib/vaeom-certs`, la ligne `VAEOM_TLS` de `/etc/vaeom/caddy.env`, et effacer les fichiers fixes de la zone d'attente.
+- Écrire ailleurs que dans `/etc/caddy/certs`, `/var/lib/vaeom-certs`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy.env`, et effacer les fichiers fixes de la zone d'attente.
 - Exécuter du code de `/opt/vaeom` (écrit par l'updater).
 - Écrire la clé privée dans un journal, ou la laisser dans la zone d'attente après traitement.
 - Redémarrer autre chose que recharger `caddy.service`.

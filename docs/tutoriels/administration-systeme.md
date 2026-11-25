@@ -193,7 +193,8 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 | Fichier | Variable | Rôle | Défaut |
 |---|---|---|---|
 | `caddy.env` | `VAEOM_DOMAIN` | Domaine ou IP servi en HTTPS ; seule origine acceptée par l'application | — (obligatoire) |
-| `caddy.env` | `VAEOM_TLS` | `internal`, e-mail Let's Encrypt, ou chemins du certificat fourni | `internal` |
+| `caddy.env` | `VAEOM_TLS` | `internal`, e-mail Let's Encrypt, ou chemin du certificat fourni (`/etc/caddy/certs/fullchain.pem`) | `internal` |
+| `caddy.env` | `VAEOM_TLS_KEY` | chemin de la clé du certificat fourni (`/etc/caddy/certs/key.pem`), vide sinon | vide |
 | `caddy.env` | `VAEOM_ALIASES` | Autres adresses redirigées vers `VAEOM_DOMAIN` | vide |
 | `vaeom.env` | `PUBLIC_ORIGIN` | `https://<VAEOM_DOMAIN>` (suit le domaine) | — |
 | `vaeom.env` | `LOG_LEVEL` | `error`, `warn`, `info`, `debug` | `info` |
