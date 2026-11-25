@@ -26,8 +26,8 @@ export function DocLink() {
       <p className="text-sm text-ink-2">Collez ce lien dans votre assistant IA avec votre question.</p>
       <label className="sr-only" htmlFor="doclink-url">Lien de la documentation</label>
       <input id="doclink-url" ref={field} readOnly value={DOC_REPO} className="input h-9 w-full text-sm" onFocus={(e) => e.currentTarget.select()} />
-      <button type="button" className="btn-secondary w-full" onClick={copy}>
-        {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}{state === "copied" ? "Lien copié" : "Copier le lien de la documentation"}
+      <button type="button" className="btn-secondary w-full min-w-0 justify-center" onClick={copy} aria-label="Copier le lien de la documentation">
+        {state === "copied" ? <Check aria-hidden className="shrink-0" /> : <Copy aria-hidden className="shrink-0" />}<span className="truncate">{state === "copied" ? "Lien copié" : "Copier le lien"}</span>
       </button>
       <p role="status" className="text-sm text-ink-3">
         {state === "manual" ? "Copie refusée par le navigateur : le lien est sélectionné, faites Ctrl+C. " : ""}
