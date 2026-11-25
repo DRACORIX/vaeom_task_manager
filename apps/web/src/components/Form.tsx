@@ -38,7 +38,7 @@ export function ErrorText({ error }: { error: unknown }) {
 }
 
 /** Écrans hors session : panneau tramé à gauche (≥ md), formulaire à droite. */
-/** wide : contenu plus large (questionnaire « Compte créé ») ; sinon colonne étroite des formulaires de connexion. */
+/** wide : contenu plus large (assistant « Compte créé », aperçu de l'agenda à côté des réglages) ; sinon colonne étroite des formulaires de connexion. */
 export function AuthShell({ title, intro, children, footer, wide = false }: { title: string; intro?: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   return (
     <div className={`grid min-h-screen ${wide ? "md:grid-cols-[minmax(240px,28%)_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]" : "md:grid-cols-[minmax(320px,38%)_minmax(0,1fr)] xl:grid-cols-[560px_minmax(0,1fr)]"}`}>
@@ -52,7 +52,7 @@ export function AuthShell({ title, intro, children, footer, wide = false }: { ti
         </div>
       </aside>
       <main className="flex items-center justify-center px-4 py-12 sm:px-6">
-        <div className={`enter w-full space-y-6 ${wide ? "max-w-[44rem]" : "max-w-[380px]"}`}>
+        <div className={`enter w-full space-y-6 ${wide ? "max-w-[56rem]" : "max-w-[380px]"}`}>
           <Brand className="md:hidden" />
           <div className="space-y-1.5">
             <h1>{title}</h1>
