@@ -5,7 +5,7 @@ import { timezone } from "./settings.js";
 
 /**
  * Export complet des données d'une personne (RGPD, droit à la portabilité) : profil, préférences, étiquettes,
- * tâches dont elle est l'auteur (avec étiquettes et rappels), attributions reçues (sa réponse), absences, demandes de support.
+ * tâches dont elle est l'auteur (avec étiquettes, rappels et liste de contrôle), attributions reçues (sa réponse), absences, demandes de support.
  * Jamais de haché de mot de passe, de session ni de donnée d'une autre personne (messages du support : les siens
  * et les réponses reçues, sans l'identité de qui a répondu).
  */
@@ -20,6 +20,7 @@ export function exportUser(db: Db, userId: number) {
   const remindersOf = db.prepare(
     "SELECT anchor, offset_minutes offsetMinutes, at_local at, repeat_every repeat, repeat_until until, urgency, fire_at fireAt, dismissed_at dismissedAt FROM reminders WHERE task_id=? AND user_id=?",
   );
+  const checklistOf = db.prepare("SELECT text, done, done_at doneAt FROM task_checklist_items WHERE task_id=? ORDER BY position");
   const tasks = all<Record<string, unknown> & { id: number }>(
     `SELECT t.id, t.title, t.description, t.status, t.important, t.due_date date, t.start_at startAt, t.end_at endAt,
             t.deadline_date deadlineDate, t.deadline_at deadlineAt, t.estimate_minutes estimateMinutes,
@@ -30,6 +31,7 @@ export function exportUser(db: Db, userId: number) {
     important: important === 1,
     labels: (labelsOf.all(id) as { name: string }[]).map((l) => l.name),
     reminders: remindersOf.all(id, userId),
+    checklist: (checklistOf.all(id) as { text: string; done: number; doneAt: string | null }[]).map((c) => ({ ...c, done: c.done === 1 })),
   }));
   const msgOf = db.prepare("SELECT body, created_at createdAt, (author_id = ?) mine FROM ticket_messages WHERE ticket_id=? ORDER BY id");
   const tickets = all<{ id: number; subject: string; category: string; status: string; createdAt: string }>(

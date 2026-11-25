@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { AppNotification, NotifKind, NotificationList } from "@vaeom/shared";
+import { type AppNotification, type NotifKind, type NotificationList, TEAM_PERMS } from "@vaeom/shared";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent } from "./http.js";
 import { publish } from "./events.js";
@@ -30,6 +30,24 @@ export function notify(db: Db, userId: number | null, kind: NotifKind, o: { acto
   publish(db, [userId], { type: "notifications" });
   if (kind === "invitation") publish(db, [userId], { type: "invitations" });
   else if (kind !== "partage") publish(db, [userId], { type: "tasks" });
+}
+
+/** Nom d'un droit dans une phrase : « voir le calendrier », « gérer les étiquettes »… */
+const permName = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+
+/**
+ * Ce qui change entre deux états de droits (rôle facultatif : partage de calendrier), en clair ; null si rien ne change
+ * réellement. Exemple : « rôle : responsable ; ajoutés : modifier, supprimer ; retirés : gérer les étiquettes ».
+ */
+export function rightsChange(before: { role?: string; perms: number }, after: { role?: string; perms: number }, mask = 127): string | null {
+  const parts: string[] = [];
+  if (before.role !== after.role && after.role) parts.push(`rôle : ${after.role}`);
+  const list = (bits: number) => TEAM_PERMS.filter((p) => (bits & mask & p.bit) === p.bit).map((p) => permName(p.label)).join(", ");
+  const added = list(after.perms & ~before.perms);
+  const removed = list(before.perms & ~after.perms);
+  if (added) parts.push(`ajoutés : ${added}`);
+  if (removed) parts.push(`retirés : ${removed}`);
+  return parts.length ? parts.join(" ; ") : null;
 }
 
 /** Marque comme lues les notifications d'une tâche (ou d'une équipe, d'un type) : la personne y a répondu. */
@@ -77,16 +95,26 @@ function text(r: Row) {
     case "refusee": return `${who} a refusé ${t} : elle n'est plus attribuée`;
     case "proposition": return `${who} propose une autre date pour ${t}${d}`;
     case "replanifiee": return `${who} a changé la date de ${t}${d} : à accepter`;
+    case "droits": {
+      // Équipe : « changements|nom de l'équipe » (nom figé au moment du changement) ; partage : les changements seuls.
+      const cut = r.detail.indexOf("|");
+      if (r.team_id !== null) return `Vos droits dans l'équipe ${cut >= 0 ? r.detail.slice(cut + 1) : ""} ont changé : ${cut >= 0 ? r.detail.slice(0, cut) : r.detail} (par ${who})`;
+      return `Vos droits sur le calendrier de ${who} ont changé : ${r.detail}`;
+    }
   }
 }
 
-const link = (r: Row) => (r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : `/agenda?tache=${r.task_id}`);
+const link = (r: Row) =>
+  r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : r.kind === "droits" ? (r.team_id !== null ? `/equipes/${r.team_id}` : "/partages") : `/agenda?tache=${r.task_id}`;
 
 /** Notifications de l'utilisateur courant : seulement celles dont la tâche lui est encore visible. */
 export async function notificationRoutes(app: FastifyInstance, db: Db) {
   app.get("/api/notifications", async (req): Promise<NotificationList> => {
     const uid = req.user!.id;
-    const visible = `(n.kind <> 'partage' OR EXISTS (SELECT 1 FROM calendar_shares s WHERE s.owner_id = n.actor_id AND s.grantee_id = n.user_id)) AND (n.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks x LEFT JOIN team_members m ON m.team_id = x.team_id AND m.user_id = n.user_id
+    // Droits changés : montrés tant que la personne est membre de l'équipe, ou que le partage existe encore.
+    const visible = `(n.kind <> 'partage' OR EXISTS (SELECT 1 FROM calendar_shares s WHERE s.owner_id = n.actor_id AND s.grantee_id = n.user_id))
+      AND (n.kind <> 'droits' OR (n.team_id IS NOT NULL AND EXISTS (SELECT 1 FROM team_members m2 WHERE m2.team_id = n.team_id AND m2.user_id = n.user_id))
+        OR (n.team_id IS NULL AND EXISTS (SELECT 1 FROM calendar_shares s2 WHERE s2.owner_id = n.actor_id AND s2.grantee_id = n.user_id))) AND (n.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks x LEFT JOIN team_members m ON m.team_id = x.team_id AND m.user_id = n.user_id
       WHERE x.id = n.task_id AND (x.owner_id = n.user_id OR (m.perms & 1) = 1)))`;
     const since = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString();
     const rows = db.prepare(`SELECT n.id, n.kind, n.task_id, n.team_id, n.detail, n.created_at, n.read_at,

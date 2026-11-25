@@ -4,7 +4,7 @@ import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { displayName } from "./users.js";
-import { markRead, notify } from "./notifications.js";
+import { markRead, notify, rightsChange } from "./notifications.js";
 
 type Row = {
   id: number; owner_id: number; grantee_id: number; perms: number; created_at: string; accepted_at: string | null;
@@ -63,8 +63,14 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     const r = get(id);
     if (!r || r.owner_id !== req.user!.id) throw new HttpError(404, "Introuvable");
     const b = parse(SharePatch, req.body);
-    db.prepare("UPDATE calendar_shares SET perms=? WHERE id=?").run(sharePerms(b.perms), id);
-    audit(db, req, "partage.droits", `${r.g_username} : ${sharePerms(b.perms)}`);
+    const perms = sharePerms(b.perms);
+    // Partage accepté dont les droits changent réellement : la personne est prévenue (une invitation en attente montre déjà ses droits).
+    const change = r.accepted_at ? rightsChange({ perms: r.perms }, { perms }, SHARE_MASK) : null;
+    tx(db, () => {
+      db.prepare("UPDATE calendar_shares SET perms=? WHERE id=?").run(perms, id);
+      if (change) notify(db, r.grantee_id, "droits", { actor: r.owner_id, detail: change });
+    });
+    audit(db, req, "partage.droits", `${r.g_username} : ${perms}`);
     return present(get(id)!);
   });
 
@@ -87,7 +93,7 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     if (!r || (r.owner_id !== uid && r.grantee_id !== uid)) throw new HttpError(404, "Introuvable");
     tx(db, () => {
       db.prepare("DELETE FROM calendar_shares WHERE id=?").run(id);
-      db.prepare("DELETE FROM notifications WHERE user_id=? AND actor_id=? AND kind='partage'").run(r.grantee_id, r.owner_id);
+      db.prepare("DELETE FROM notifications WHERE user_id=? AND actor_id=? AND (kind='partage' OR (kind='droits' AND team_id IS NULL))").run(r.grantee_id, r.owner_id);
       db.prepare("DELETE FROM absence_reason_grants WHERE user_id=? AND absence_id IN (SELECT id FROM absences WHERE user_id=?)").run(r.grantee_id, r.owner_id);
       // Ce que l'invité avait posé sur les tâches personnelles partagées : ses rappels et ses étiquettes.
       const owned = "SELECT id FROM tasks WHERE owner_id=? AND team_id IS NULL";

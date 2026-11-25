@@ -71,7 +71,8 @@ export function sweepArchives(db: Db, at = new Date()): number {
 export function archiveTransition(db: Db, taskId: number, ownerId: number, wasClosed: boolean, isClosed: boolean, ts: string) {
   if (!wasClosed && isClosed) {
     const now = prefsOf(db, ownerId).archiveAfter === "immediat";
-    db.prepare("UPDATE tasks SET archive_from=?, archived_at=? WHERE id=?").run(ts, now ? ts : null, taskId);
+    // Déjà archivée à la main (encore ouverte) : elle le reste.
+    db.prepare("UPDATE tasks SET archive_from=?, archived_at=coalesce(archived_at, ?) WHERE id=?").run(ts, now ? ts : null, taskId);
     if (now) signalTasks(db, [taskId]);
   } else if (wasClosed && !isClosed) {
     // Rouverte depuis les archives : elle réapparaît dans les listes de chacun.
@@ -82,12 +83,14 @@ export function archiveTransition(db: Db, taskId: number, ownerId: number, wasCl
 }
 
 /**
- * Restaurer = sortir de l'archive sans changer l'état (fait/annulée) ; le délai repart de la restauration
+ * Restaurer = sortir de l'archive sans changer l'état (fait/annulée) ; pour une tâche terminée, le délai repart de la restauration
  * (au moins RESTORE_GRACE_MS si le propriétaire archive immédiatement). Renvoie false si la tâche n'était pas archivée.
  */
 export function restoreArchived(db: Db, taskId: number, ownerId: number, at = new Date()): boolean {
   const from = new Date(at.getTime() + Math.max(0, RESTORE_GRACE_MS - delayMs(prefsOf(db, ownerId).archiveAfter))).toISOString();
-  const ok = Number(db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=?, updated_at=? WHERE id=? AND archived_at IS NOT NULL").run(from, at.toISOString(), taskId).changes) === 1;
+  // Tâche ouverte (archivée à la main) : pas de délai, le balayage ne la reprend pas.
+  const ok = Number(db.prepare(`UPDATE tasks SET archived_at=NULL, archive_from = CASE WHEN status = 'fait' OR cancelled_at IS NOT NULL THEN ? END, updated_at=?
+    WHERE id=? AND archived_at IS NOT NULL`).run(from, at.toISOString(), taskId).changes) === 1;
   if (ok) signalTasks(db, [taskId]);
   return ok;
 }
