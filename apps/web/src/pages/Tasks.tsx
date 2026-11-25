@@ -1,7 +1,7 @@
-import { type Me, type MyTeam, type Task, formatDuration } from "@vaeom/shared";
+import { type Label, type Me, type MyTeam, type Task, formatDuration } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, Trash2, UserRound, Users, X } from "lucide-react";
-import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, SquareCheckBig, Trash2, UserRound, Users, X } from "lucide-react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { Archives } from "../components/Archives";
 import { ErrorText, PageHeader } from "../components/Form";
@@ -9,6 +9,7 @@ import { Halftone } from "../components/Halftone";
 import { LabelBadge, cardGradient } from "../components/LabelBadge";
 import { AvatarStack } from "../components/Avatar";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
+import { SORTERS, type Sort, TaskFilters, keepSort, matchesLabel, matchesSearch, storedSort } from "../components/TaskFilters";
 import { useToast } from "../components/Toast";
 import { usePrefs } from "../lib/prefs";
 
@@ -39,22 +40,52 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   const q = useQuery({ queryKey: ["tasks", "liste", teamId ?? "moi"], queryFn: () => api.tasks(teamId ? { team: teamId } : { owner: me.id }) });
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const invalidate = () => qc.invalidateQueries({ queryKey: ["tasks"] });
-  const create = useMutation({ mutationFn: api.createTask, onSuccess: invalidate });
   const patch = useMutation({ mutationFn: ({ id, to }: { id: number; to: Col }) => api.patchTask(id, patchFor(to)), onSuccess: invalidate });
   const del = useMutation({ mutationFn: api.deleteTask, onSuccess: invalidate });
-  const [title, setTitle] = useState("");
   const [over, setOver] = useState<Col | null>(null);
   const [pending, setPending] = useState<Move | null>(null);
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
   // Vue « Archives » : tâches terminées archivées (délai réglé dans Compte), avec « Restaurer ».
   const [archives, setArchives] = useState(false);
+  // Recherche et filtres (mêmes que le tableau de bord) : côté client, sur la liste déjà chargée.
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<Sort>(() => storedSort("taches.tri"));
+  const [picked, setLabel] = useState("toutes");
+  const all = useMemo(() => q.data ?? [], [q.data]);
+  // Catégories proposées : les étiquettes présentes sur les tâches de la liste.
+  const labelOptions = useMemo(() => {
+    const m = new Map<number, Label>();
+    for (const t of all) for (const l of t.labels) m.set(l.id, l);
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }, [all]);
+  // Étiquette choisie disparue de la liste (tâche archivée, supprimée…) : retour à « Toutes ».
+  const label = picked === "sans" || labelOptions.some((l) => String(l.id) === picked) ? picked : "toutes";
+  const shown = all.filter((t) => matchesLabel(t, label) && matchesSearch(t, search));
+  const filtering = search.trim() !== "" || label !== "toutes";
+  const resetFilters = () => { setSearch(""); setLabel("toutes"); };
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    create.mutate({ title, teamId: teamId ?? null }, { onSuccess: () => setTitle("") });
-  };
+  /**
+   * Archivage manuel : seulement si le serveur l'autorise (`canArchive`) ; il revérifie. La tâche quitte la liste
+   * tout de suite ; « Annuler l'action » la restaure (POST …/restaurer, droit « Modifier » revérifié).
+   */
+  const archive = useMutation({
+    mutationFn: (t: Task) => api.archiveTask(t.id),
+    onSuccess: (r, t) => {
+      if (r.archivedAt) qc.setQueryData<Task[]>(["tasks", "liste", teamId ?? "moi"], (l) => l?.filter((x) => x.id !== t.id));
+      void invalidate();
+      void qc.invalidateQueries({ queryKey: ["archives"] });
+      if (!r.archivedAt) return toast({ message: "Le serveur n'a pas archivé la tâche : rechargez la page" });
+      toast({
+        message: <>« {t.title} » est rangée dans les Archives</>,
+        undo: () => api.restoreTask(t.id).then((b) => {
+          void invalidate();
+          void qc.invalidateQueries({ queryKey: ["archives"] });
+          toast({ message: b.archivedAt ? "Retour arrière refusé par le serveur" : <>« {t.title} » est de retour dans les tâches</> });
+        }, (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
+      });
+    },
+  });
   /**
    * Déplacement validé : appel serveur (qui revérifie le droit). La notification ne s'affiche que si la tâche
    * renvoyée par le serveur est bien dans la colonne demandée ; sinon, message d'erreur.
@@ -85,15 +116,23 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   };
 
   const archiveToggle = (
-    <button className="btn-secondary h-9" aria-pressed={archives} onClick={() => setArchives((a) => !a)}>
+    <button className="btn-secondary h-9 shrink-0" aria-pressed={archives} onClick={() => setArchives((a) => !a)}>
       {archives ? <><ArrowLeft aria-hidden />Retour aux tâches</> : <><Archive aria-hidden />Archives</>}
+    </button>
+  );
+  // Création : même fenêtre que l'agenda et le tableau de bord, calendrier imposé (perso ou cette équipe), sans date.
+  const createButton = canAdd && (
+    <button className="btn-primary" onClick={() => setDialog({ draft: { date: null, teamId: teamId ?? null, lockTeam: true } })}
+      title={teamId ? "Créer une tâche dans le calendrier de l'équipe" : "Créer une tâche personnelle"}>
+      <Plus aria-hidden />Créer une tâche
     </button>
   );
   if (archives) {
     return (
       <>
-        <PageHeader title={teamId ? "Archives de l'équipe" : "Mes archives"} actions={archiveToggle}
-          intro="Tâches faites ou annulées, rangées après le délai choisi par leur auteur (Compte → Affichage). Restaurer les remet dans les listes sans changer leur état." />
+        <PageHeader title={teamId ? "Archives de l'équipe" : "Mes archives"}
+          intro="Tâches faites ou annulées, rangées à la main ou après le délai choisi par leur auteur (Compte → Affichage). Restaurer les remet dans les listes sans changer leur état." />
+        <div className="mb-4 flex justify-end">{archiveToggle}</div>
         <Archives teamId={teamId} teamName={(id) => teams.data?.find((x) => x.id === id)?.name} />
       </>
     );
@@ -101,16 +140,25 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
 
   return (
     <>
-      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"} actions={archiveToggle}
+      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"} actions={createButton}
         intro={`${teamId ? "Les tâches du calendrier de l'équipe, visibles de ses membres." : "Vos tâches personnelles, privées. Les tâches d'équipe sont dans le menu Équipe."} Glissez une carte d'une colonne à l'autre, ou utilisez les flèches. Les tâches terminées passent ensuite dans les Archives.`} />
-      <form onSubmit={submit} className="mb-6 flex max-w-3xl gap-2">
-        <input className="input" placeholder={teamId ? "Nouvelle tâche de l'équipe" : "Nouvelle tâche personnelle"} maxLength={200} value={title} disabled={!canAdd} onChange={(e) => setTitle(e.target.value)} aria-label="Titre de la nouvelle tâche" />
-        <button className="btn-primary shrink-0" disabled={!canAdd || create.isPending || !title.trim()} title={!canAdd ? "Droit « Ajouter des tâches » requis dans cette équipe" : title.trim() ? undefined : "Saisissez d'abord un titre"}><Plus aria-hidden />Ajouter</button>
-      </form>
-      <ErrorText error={q.error ?? create.error ?? patch.error ?? del.error} />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <TaskFilters className="min-w-0 flex-1" search={search} onSearch={setSearch} searchLabel={teamId ? "Rechercher dans les tâches de l'équipe" : "Rechercher dans mes tâches"}
+          sort={sort} onSort={(v) => { setSort(v); keepSort("taches.tri", v); }} label={label} onLabel={setLabel} labels={labelOptions} />
+        {archiveToggle}
+      </div>
+      <p role="status" className={filtering && q.isSuccess ? "-mt-1 mb-3 flex items-center gap-2 text-sm text-ink-3" : ""}>
+        {filtering && q.isSuccess && (
+          <>
+            {shown.length === 0 ? "Aucune tâche ne correspond" : `${shown.length} tâche${shown.length > 1 ? "s" : ""} sur ${all.length}`}
+            <button type="button" className="btn-ghost h-7 px-2 text-sm" onClick={resetFilters}><X aria-hidden />Effacer les filtres</button>
+          </>
+        )}
+      </p>
+      <ErrorText error={q.error ?? patch.error ?? del.error ?? archive.error} />
       <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLS.map((c, i) => {
-          const items = (q.data ?? []).filter((t) => colOf(t) === c.key).sort((a, b) => Number(b.important) - Number(a.important));
+          const items = shown.filter((t) => colOf(t) === c.key).sort(SORTERS[sort]);
           return (
             <section key={c.key} aria-labelledby={`col-${c.key}`}
               onDragOver={(e) => { e.preventDefault(); setOver(c.key); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }} onDrop={(e) => onDrop(e, c.key)}
@@ -121,13 +169,14 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
               {items.length === 0 && q.isSuccess && (
                 <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-ink-3">
                   <Halftone shape="disque" cols={11} rows={11} className="size-10 text-dot opacity-40" />
-                  {c.empty}
+                  {filtering ? "Aucune tâche ne correspond" : c.empty}
                 </div>
               )}
               <ul className="space-y-2.5">
                 {items.map((t) => (
                   <Card key={t.id} t={t} meId={me.id} team={teams.data?.find((x) => x.id === t.teamId)?.name}
                     prev={c.key === "annule" ? { key: t.status, label: `Rétablir dans « ${colLabel(t.status)} »` } : COLS[i - 1]} next={c.key === "annule" || c.key === "fait" ? undefined : COLS[i + 1]} onMove={(to) => request({ task: t, to })} onOpen={() => setDialog({ task: t })}
+                    onArchive={() => archive.mutate(t)} archiving={archive.isPending && archive.variables?.id === t.id}
                     confirmDel={confirmDel === t.id} onAskDelete={() => setConfirmDel(t.id)} onCancelDelete={() => setConfirmDel(null)}
                     onDelete={() => { del.mutate(t.id); setConfirmDel(null); }} />
                 ))}
@@ -145,12 +194,14 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   );
 }
 
-function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDelete, onCancelDelete, onDelete }: {
+function Card({ t, meId, team, prev, next, onMove, onOpen, onArchive, archiving, confirmDel, onAskDelete, onCancelDelete, onDelete }: {
   t: Task; meId: number; team?: string; prev?: { key: Col; label: string }; next?: { key: Col; label: string }; onMove: (to: Col) => void; onOpen: () => void;
+  onArchive: () => void; archiving: boolean;
   confirmDel: boolean; onAskDelete: () => void; onCancelDelete: () => void; onDelete: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const locked = !t.canEdit;
+  const checked = t.checklist.filter((x) => x.done).length;
   return (
     <li draggable={!locked} aria-roledescription="carte déplaçable"
       onDragStart={(e) => { e.dataTransfer.setData("text/x-vaeom-task", String(t.id)); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
@@ -176,6 +227,11 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDele
         {t.startTime && <span className="flex items-center gap-1 tabular-nums"><Clock aria-hidden className="size-3.5" strokeWidth={1.5} />{t.startTime}–{t.endTime}</span>}
         {t.deadlineDate && <span className="flex items-center gap-1"><Flag aria-hidden className="size-3.5" strokeWidth={1.5} />avant le {short(t.deadlineDate)}{t.deadlineTime && ` ${t.deadlineTime}`}</span>}
         {t.estimateMinutes && <span className="flex items-center gap-1"><Hourglass aria-hidden className="size-3.5" strokeWidth={1.5} />≈ {formatDuration(t.estimateMinutes)}</span>}
+        {t.checklist.length > 0 && (
+          <span className="flex items-center gap-1 tabular-nums" title="Liste de contrôle : éléments cochés">
+            <SquareCheckBig aria-hidden className="size-3.5" strokeWidth={1.5} /><span className="sr-only">Liste de contrôle : </span>{checked}/{t.checklist.length}<span className="sr-only"> cochés</span>
+          </span>
+        )}
         {t.reminders.length > 0 && <span className="flex items-center gap-1"><Bell aria-hidden className="size-3.5" strokeWidth={1.5} />{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""}</span>}
         {team && <span className="flex items-center gap-1"><Users aria-hidden className="size-3.5" strokeWidth={1.5} />{team}</span>}
       </div>
@@ -201,6 +257,10 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, confirmDel, onAskDele
             {!t.cancelled && (
               <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : "Ranger dans « Annulée » (gardée, hors du temps prévu)"} aria-label={`Annuler « ${t.title} »`}
                 onClick={() => onMove("annule")}><Ban aria-hidden /></button>
+            )}
+            {t.canArchive && (
+              <button className="btn-icon h-7 w-7" disabled={archiving} title="Archiver : la tâche quitte le tableau et reste restaurable depuis les Archives" aria-label={`Archiver « ${t.title} »`}
+                onClick={onArchive}><Archive aria-hidden /></button>
             )}
             <button className="btn-icon h-7 w-7 hover:text-danger" disabled={!t.canDelete} title={t.canDelete ? "Supprimer" : "Droit « Supprimer » requis"} aria-label={`Supprimer ${t.title}`} onClick={onAskDelete}>
               <Trash2 aria-hidden />

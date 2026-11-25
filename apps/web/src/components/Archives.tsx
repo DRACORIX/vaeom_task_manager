@@ -39,7 +39,7 @@ export function Archives({ teamId, teamName }: { teamId?: number; teamName?: (id
       {items.length === 0 && q.isSuccess && (
         <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-ink-3">
           <Halftone shape="disque" cols={11} rows={11} className="size-10 text-dot opacity-40" />
-          Aucune tâche archivée. Les tâches faites ou annulées arrivent ici après le délai réglé dans Compte → Affichage.
+          Aucune tâche archivée. Les tâches faites ou annulées arrivent ici après le délai réglé dans Compte → Affichage, ou dès que vous les archivez depuis leur carte.
         </div>
       )}
       <ul className="space-y-2">

@@ -59,6 +59,8 @@ export const api = {
   // Archives (tâches terminées archivées par le serveur) : calendrier personnel ou d'une équipe, page suivante par curseur.
   archives: (o: { team?: number; avant?: string } = {}) => req<ArchivePage>("GET", `/api/tasks/archives?${qs(o)}`),
   restoreTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/restaurer`),
+  // Archivage manuel (si `canArchive`, décidé par le serveur) : la tâche quitte les listes, « Restaurer » l'y remet.
+  archiveTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/archiver`),
   version: () => req<{ version: string }>("GET", "/api/version"),
   updateStatus: () => req<UpdateStatus>("GET", "/api/admin/update"),
   updateCheck: () => req<UpdateStatus>("POST", "/api/admin/update/check"),
