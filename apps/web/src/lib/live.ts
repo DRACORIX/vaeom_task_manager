@@ -24,23 +24,35 @@ export function keysFor(data: string): string[][] {
 /** Délai avant la n-ième reconnexion : 1 s, 2 s, 4 s… plafonné à 60 s, avec un peu d'aléa (pas de reconnexions synchronisées). */
 export const backoff = (attempt: number) => Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6)) * (0.8 + Math.random() * 0.4);
 
+
 // Battement serveur toutes les 25 s : sans nouvelles pendant 70 s, la connexion est considérée comme morte.
 const SILENCE_MS = 70_000;
 /** Une connexion n'est « stable » (compteur de tentatives remis à zéro) qu'après 30 s de vie : sinon le délai continue de croître. */
 export const STABLE_MS = 30_000;
 /** Relecture complète après une reconnexion : au plus une toutes les 30 s (les suivantes sont regroupées en fin d'intervalle). */
 export const REFRESH_GAP_MS = 30_000;
+/** Fin normale du flux (rechargement de Caddy, redémarrage) : première reconnexion étalée sur 0 à 10 s (pas d'afflux). */
+export const END_SPREAD_MS = 10_000;
+/** 403 (mot de passe temporaire à changer…) : nouvel essai, mais espacé. */
+export const FORBIDDEN_RETRY_MS = 60_000;
+/** Battement de l'onglet qui lit le flux, relayé aux autres : sans battement pendant SILENCE_MS, un autre onglet reprend le verrou. */
+export const LEADER_BEAT_MS = 25_000;
 // Un seul flux par navigateur : l'onglet qui tient le verrou (Web Locks) le lit et relaie les signaux aux autres onglets.
 const LOCK = "vaeom-temps-reel";
 const CHANNEL = "vaeom-temps-reel";
 
-type Relay = { data: string } | { all: true };
+/** Relais entre onglets : signal reçu, relecture complète, battement de l'onglet lecteur ([début de son tour, onglet]). */
+type Relay = { data: string } | { all: true } | { beat: [number, string] };
 
 /** Découpe un flux SSE en événements (lignes « event: » et « data: », commentaires « : » ignorés) ; appelle `on` pour chacun. */
 export function sseParser(on: (event: string, data: string) => void) {
   let buf = "";
+  let cr = false; // « \r » en fin de morceau : peut-être la moitié d'un « \r\n » coupé entre deux morceaux
   return (chunk: string) => {
-    buf += chunk.replace(/\r\n?/g, "\n");
+    let text = (cr ? "\r" : "") + chunk;
+    cr = text.endsWith("\r");
+    if (cr) text = text.slice(0, -1);
+    buf += text.replace(/\r\n?/g, "\n");
     for (let i = buf.indexOf("\n\n"); i >= 0; i = buf.indexOf("\n\n")) {
       const block = buf.slice(0, i);
       buf = buf.slice(i + 2);
@@ -59,28 +71,41 @@ export function sseParser(on: (event: string, data: string) => void) {
   };
 }
 
+/** Battement a plus récent que b : début de tour plus tardif, puis identifiant d'onglet (départage). */
+const newer = (a: [number, string], b: [number, string]) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+
 /**
  * Abonnement temps réel, monté dans la mise en page authentifiée. Lecture par fetch (et non EventSource) pour connaître
- * le statut : 401 = session expirée → même traitement que l'API (retour à /), sans nouvel essai ; 403 → arrêt ;
- * 429/503/réseau → nouvel essai à délai croissant. Les reconnexions ne prolongent pas la session (serveur).
+ * le statut : 401 = session expirée → même traitement que l'API (retour à /), sans nouvel essai ; 403 → nouvel essai
+ * espacé (60 s) ; 429/503/réseau → nouvel essai à délai croissant. Les reconnexions ne prolongent pas la session.
+ * Un seul flux par navigateur (verrou Web Locks + BroadcastChannel) : l'onglet lecteur relaie signaux et battement ; il
+ * rend le verrou quand il est gelé ou caché en cache (freeze, pagehide) et le redemande au retour (resume, pageshow) ;
+ * un onglet lecteur qui ne bat plus depuis 70 s se fait reprendre le verrou (steal) par un autre.
  */
 export function useLiveEvents() {
   const qc = useQueryClient();
   useEffect(() => {
     if (typeof fetch === "undefined" || typeof TextDecoderStream === "undefined") return;
-    let stopped = false;
+    let stopped = false; // démonté, ou session expirée
+    let hidden = false; // onglet gelé ou mis en cache : il ne lit pas le flux
+    let leading = false; // cet onglet lit le flux
+    let tour: [number, string] = [0, ""];
+    const tabId = Math.random().toString(36).slice(2);
     let current: AbortController | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let stable: ReturnType<typeof setTimeout> | undefined;
     let pendingAll: ReturnType<typeof setTimeout> | undefined;
+    let followWatch: ReturnType<typeof setTimeout> | undefined;
+    let beatTimer: ReturnType<typeof setInterval> | undefined;
     let attempt = 0;
     let everOpened = false;
     let lastAll = Date.now(); // les données viennent d'être lues au montage
     let release: (() => void) | undefined;
-    const lockWait = new AbortController();
+    let lockWait = new AbortController();
     const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL) : null;
-    const locks = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+    const locks = channel && typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+    const post = (m: Relay) => channel?.postMessage(m);
 
     const invalidate = (keys: string[][]) => {
       for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
@@ -96,38 +121,24 @@ export function useLiveEvents() {
       if (wait <= 0) run();
       else pendingAll ??= setTimeout(run, wait);
     };
-    // Onglets sans flux : ils appliquent les signaux relayés par l'onglet qui lit le flux.
-    if (channel) {
-      channel.onmessage = (m: MessageEvent<Relay>) => {
-        if (stopped || !m.data || typeof m.data !== "object") return;
-        if ("all" in m.data) refreshAll();
-        else if (typeof m.data.data === "string") invalidate(keysFor(m.data.data));
-      };
-    }
 
-    const stop = () => {
-      stopped = true;
+    // ── Lecture du flux (onglet lecteur, ou chaque onglet sans Web Locks) ──
+    const halt = () => {
       current?.abort();
       current = null;
-      for (const t of [retry, watchdog, stable, pendingAll]) clearTimeout(t);
-      release?.();
+      for (const t of [retry, watchdog, stable]) clearTimeout(t);
     };
-    const reconnect = () => {
-      current?.abort();
-      current = null;
-      clearTimeout(watchdog);
-      clearTimeout(stable);
-      if (stopped) return;
-      clearTimeout(retry);
-      retry = setTimeout(() => void connect(), backoff(attempt++));
+    const reconnect = (delay = backoff(attempt++)) => {
+      halt();
+      if (stopped || !leading) return;
+      retry = setTimeout(() => void connect(), delay);
     };
     const alive = () => {
       clearTimeout(watchdog);
       watchdog = setTimeout(reconnect, SILENCE_MS);
     };
-
     async function connect() {
-      if (stopped) return;
+      if (stopped || !leading) return;
       const ac = new AbortController();
       current = ac;
       let res: Response;
@@ -138,20 +149,18 @@ export function useLiveEvents() {
         return;
       }
       if (current !== ac) return; // arrêté entre-temps
-      if (res.status === 401 || res.status === 403) {
-        // Session expirée (ou mot de passe à changer) : pas de nouvel essai ; 401 → même traitement que l'API.
+      if (res.status === 401) {
+        // Session expirée : pas de nouvel essai ; même traitement que l'API (retour à la page de connexion).
         ac.abort();
         stop();
-        if (res.status === 401) signalUnauthorized();
+        signalUnauthorized();
         return;
       }
-      if (!res.ok || !res.body) {
-        ac.abort();
-        return reconnect(); // 429 (limite de flux du compte), 503 (instance pleine), erreur : délai croissant
-      }
+      if (res.status === 403) return reconnect(FORBIDDEN_RETRY_MS);
+      if (!res.ok || !res.body) return reconnect(); // 429 (limite du compte), 503 (instance pleine), erreur : délai croissant
       if (everOpened) {
         refreshAll();
-        channel?.postMessage({ all: true } satisfies Relay);
+        post({ all: true });
       }
       everOpened = true;
       alive();
@@ -159,8 +168,9 @@ export function useLiveEvents() {
       const parse = sseParser((event, data) => {
         if (event !== "message") return; // « ping » : battement seulement
         invalidate(keysFor(data));
-        channel?.postMessage({ data } satisfies Relay);
+        post({ data });
       });
+      let ended = false;
       try {
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         for (;;) {
@@ -169,33 +179,117 @@ export function useLiveEvents() {
           alive();
           parse(value);
         }
+        ended = true;
       } catch {
         // coupure réseau, ou abandon (silence prolongé, démontage)
       }
-      if (current === ac) reconnect();
+      if (current !== ac) return;
+      // Fin normale (Caddy rechargé, serveur redémarré) d'une connexion stable : tous les navigateurs se reconnectent en même
+      // temps ; la première reconnexion est étalée sur 0 à 10 s.
+      if (ended && attempt === 0) {
+        attempt = 1;
+        reconnect(Math.random() * END_SPREAD_MS);
+      } else reconnect();
     }
 
-    // Verrou : le premier onglet lit le flux ; les autres attendent leur tour (et prennent le relais à sa fermeture).
-    const hold = (afterWait: boolean) =>
+    // ── Un seul lecteur par navigateur ──
+    const watchLeader = () => {
+      clearTimeout(followWatch);
+      if (!stopped && !hidden && !leading && locks) followWatch = setTimeout(steal, SILENCE_MS);
+    };
+    const lead = (afterWait: boolean) =>
       new Promise<void>((resolve) => {
-        if (stopped) return resolve();
-        release = resolve;
-        everOpened = afterWait; // relais pris après un temps d'attente : des signaux ont pu se perdre entre deux onglets
+        if (stopped || hidden || leading) return resolve();
+        clearTimeout(followWatch);
+        release = () => {
+          release = undefined;
+          resolve();
+        };
+        leading = true;
+        tour = [Date.now(), tabId];
+        everOpened = afterWait; // relais pris après une attente : des signaux ont pu se perdre entre deux onglets
+        const beat = () => post({ beat: tour });
+        beat();
+        beatTimer = setInterval(beat, LEADER_BEAT_MS);
         void connect();
       });
-    if (locks && channel) {
-      locks
-        .request(LOCK, { ifAvailable: true }, (lock) => {
-          if (lock) return hold(false);
-          void locks.request(LOCK, { signal: lockWait.signal }, () => hold(true)).catch(() => {});
-          return undefined;
-        })
-        .catch(() => {});
-    } else void connect();
-
-    return () => {
-      stop();
+    const resign = () => {
+      leading = false;
+      clearInterval(beatTimer);
+      halt();
+      release?.();
+    };
+    const follow = () => {
+      if (stopped || hidden || !locks) return;
+      lockWait = new AbortController();
+      watchLeader();
+      locks.request(LOCK, { signal: lockWait.signal }, () => lead(true)).catch(() => {});
+    };
+    // Onglet lecteur muet depuis SILENCE_MS (gelé sans avoir rendu le verrou) : le verrou lui est repris.
+    const steal = () => {
+      if (stopped || hidden || leading || !locks) return;
       lockWait.abort();
+      locks.request(LOCK, { steal: true }, () => lead(true)).catch(() => {});
+    };
+    const start = () => {
+      if (!locks) {
+        leading = true; // sans Web Locks ni BroadcastChannel : un flux par onglet
+        void connect();
+        return;
+      }
+      locks.request(LOCK, { ifAvailable: true }, (lock) => (lock ? lead(false) : (follow(), undefined))).catch(() => {});
+    };
+
+    if (channel) {
+      channel.onmessage = (m: MessageEvent<Relay>) => {
+        const d = m.data;
+        if (stopped || hidden || !d || typeof d !== "object") return;
+        if ("beat" in d) {
+          // Deux lecteurs (l'ancien, dégelé après s'être fait reprendre le verrou) : le plus ancien tour cède sa place.
+          if (leading && Array.isArray(d.beat) && newer(d.beat, tour)) {
+            resign();
+            follow();
+          } else if (!leading) watchLeader();
+          return;
+        }
+        if (!leading) watchLeader();
+        if ("all" in d) refreshAll();
+        else if (typeof d.data === "string") invalidate(keysFor(d.data));
+      };
+    }
+
+    function stop() {
+      stopped = true;
+      resign();
+      lockWait.abort();
+      for (const t of [pendingAll, followWatch]) clearTimeout(t);
+    }
+    // Onglet gelé (freeze) ou mis en cache (pagehide) : il rend le verrou ; au retour, il le redemande et relit tout.
+    const hide = () => {
+      if (hidden || stopped || !locks) return;
+      hidden = true;
+      clearTimeout(followWatch);
+      lockWait.abort();
+      resign();
+    };
+    const show = () => {
+      if (!hidden || stopped) return;
+      hidden = false;
+      refreshAll();
+      start();
+    };
+    document.addEventListener("freeze", hide);
+    document.addEventListener("resume", show);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
+
+    start();
+    return () => {
+      document.removeEventListener("freeze", hide);
+      document.removeEventListener("resume", show);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+      stop();
       channel?.close();
     };
   }, [qc]);

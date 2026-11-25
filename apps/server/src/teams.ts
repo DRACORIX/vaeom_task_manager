@@ -18,15 +18,17 @@ export const memberOf = (db: Db, teamId: number, userId: number) =>
   db.prepare("SELECT user_id, role, perms FROM team_members WHERE team_id=? AND user_id=?").get(teamId, userId) as MemberRow | undefined;
 
 /**
- * Membre retiré de l'équipe, ou privé de « voir » : il ne voit plus les tâches de l'équipe dont il n'est pas l'auteur
+ * Membre retiré de l'équipe, privé de « voir », ou équipe supprimée (tous ses membres) : il ne voit plus les tâches de l'équipe dont il n'est pas l'auteur
  * (ses attributions y tombent, sweepAssignments). Ses notifications non lues sur ces tâches disparaissent et ses vues
- * (cloche, tâches, « à décider ») se relisent aussitôt. Parcours par ses notifications (index notifications_user, 200 au plus).
+ * (cloche, tâches, « à décider ») se relisent aussitôt. Une instruction pour toutes les personnes, parcours par leurs
+ * notifications (index notifications_user, 200 au plus par personne). À appeler AVANT la suppression d'une équipe.
  */
-function lostTeamAccess(db: Db, teamId: number, userId: number) {
-  db.prepare(`DELETE FROM notifications WHERE user_id = ?1 AND read_at IS NULL AND task_id IS NOT NULL
-    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = notifications.task_id AND t.team_id = ?2 AND t.owner_id <> ?1)`).run(userId, teamId);
-  publish(db, [userId], { type: "tasks" });
-  publish(db, [userId], { type: "notifications" });
+function lostTeamAccess(db: Db, teamId: number, userIds: number[]) {
+  if (!userIds.length) return;
+  db.prepare(`DELETE FROM notifications WHERE user_id IN (SELECT value FROM json_each(?1)) AND read_at IS NULL AND task_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = notifications.task_id AND t.team_id = ?2 AND t.owner_id <> notifications.user_id)`).run(JSON.stringify(userIds), teamId);
+  publish(db, userIds, { type: "tasks" });
+  publish(db, userIds, { type: "notifications" });
 }
 
 /** Gérer les membres : admin ou sous-admin d'instance, ou membre avec le droit « gérer » (les responsables l'ont). */
@@ -103,6 +105,9 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     tx(db, () => {
       // Tâches attribuées de l'équipe, relevées avant la suppression (team_id passe à NULL) : seules à revoir.
       const taskIds = (db.prepare("SELECT DISTINCT x.task_id id FROM tasks t JOIN task_assignees x ON x.task_id = t.id WHERE t.team_id=?").all(id) as { id: number }[]).map((r) => r.id);
+      // Les membres ne voient plus les tâches de l'équipe dont ils ne sont pas l'auteur : leurs notifications non lues partent.
+      const members = (db.prepare("SELECT user_id FROM team_members WHERE team_id=?").all(id) as { user_id: number }[]).map((r) => r.user_id);
+      lostTeamAccess(db, id, members);
       db.prepare("DELETE FROM teams WHERE id=?").run(id);
       sweepAssignments(db, { taskIds }); // tâches redevenues personnelles : plus d'attribution
     });
@@ -144,7 +149,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
       "INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,?,?,?) ON CONFLICT(team_id,user_id) DO UPDATE SET role=excluded.role, perms=excluded.perms",
     ).run(id, userId, b.role, perms, now());
     sweepAssignments(db, { taskIds: assignmentTasksOf(db, userId) }); // droit « voir » retiré : ses attributions dans l'équipe tombent
-    if (prev && hasPerm(prev.perms, "voir") && !hasPerm(perms, "voir")) lostTeamAccess(db, id, userId);
+    if (prev && hasPerm(prev.perms, "voir") && !hasPerm(perms, "voir")) lostTeamAccess(db, id, [userId]);
     audit(db, req, prev ? "equipe.droits" : "equipe.membre_ajoute", `${teamOr404(db, id).name} : ${u.username} (${b.role}, ${perms})`);
     return detail(db, id);
   });
@@ -161,7 +166,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     tx(db, () => {
       db.prepare("DELETE FROM team_members WHERE team_id=? AND user_id=?").run(id, userId);
       sweepAssignments(db, { taskIds: assignmentTasksOf(db, userId) }); // seulement les tâches où il est partie
-      lostTeamAccess(db, id, userId);
+      lostTeamAccess(db, id, [userId]);
     });
     audit(db, req, "equipe.membre_retire", `${t.name} : utilisateur ${userId}`);
     return detail(db, id);

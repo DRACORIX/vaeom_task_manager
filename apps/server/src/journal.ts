@@ -74,9 +74,6 @@ function openFile(file: string, maxBytes: number): DatabaseSync {
   const db = new DatabaseSync(file);
   try {
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000;");
-    // Taille plafonnée : au-delà, SQLite refuse d'écrire (SQLITE_FULL) au lieu de remplir le disque ; le journal purge alors.
-    const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
-    db.exec(`PRAGMA max_page_count=${Math.max(64, Math.floor(maxBytes / pageSize))}; PRAGMA journal_size_limit=${WAL_LIMIT};`);
     const v = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
     if (v > SCHEMA.length) throw new Error(`journal au schéma ${v}, application au schéma ${SCHEMA.length}`);
     for (let i = v; i < SCHEMA.length; i++) {
@@ -90,6 +87,11 @@ function openFile(file: string, maxBytes: number): DatabaseSync {
         throw e;
       }
     }
+    // Taille plafonnée : au-delà, SQLite refuse d'écrire (SQLITE_FULL) au lieu de remplir le disque ; le journal purge alors.
+    // Appliquée APRÈS les migrations du schéma : un journal ancien proche du plafond n'échoue pas en créant ses index (il
+    // le dépasse un moment : SQLite garde alors sa taille actuelle comme plafond, et la purge le ramène sous le seuil).
+    const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    db.exec(`PRAGMA max_page_count=${Math.max(64, Math.floor(maxBytes / pageSize))}; PRAGMA journal_size_limit=${WAL_LIMIT};`);
     return db;
   } catch (e) {
     db.close();
@@ -211,8 +213,10 @@ export class Journal {
         let err = e;
         // Taille maximale atteinte : les plus anciennes lignes partent (FULL_DROP de chaque table), puis nouvel essai ;
         // au plus trois fois (alors plus de la moitié du journal a été libérée), sinon les entrées sont perdues et comptées.
+        // SQLITE_FULL loin du plafond : c'est le DISQUE qui est plein ; rien n'est supprimé (vider le journal ne réglerait
+        // rien et effacerait la trace), les entrées sont seulement comptées comme perdues.
         let lost = true;
-        for (let attempt = 0; lost && attempt < 3 && isFull(err); attempt++) {
+        for (let attempt = 0; lost && attempt < 3 && isFull(err) && this.atCapacity(); attempt++) {
           try {
             this.prune(true);
             write(chunk);
@@ -239,8 +243,7 @@ export class Journal {
     const db = this.db;
     if (!db) return;
     const cutoff = new Date(Date.now() - this.opts.days * 864e5).toISOString();
-    const pages = (p: string) => (db.prepare(`PRAGMA ${p}`).get() as Record<string, number>)[p]!;
-    const tight = full || pages("page_count") - pages("freelist_count") > FULL_RATIO * pages("max_page_count");
+    const tight = full || this.atCapacity();
     for (const t of ["requests", "events"] as const) {
       const r = db.prepare(`SELECT min(id) lo, max(id) hi FROM ${t}`).get() as { lo: number | null; hi: number | null };
       if (r.lo === null || r.hi === null) continue;
@@ -252,6 +255,14 @@ export class Journal {
       const del = db.prepare(`DELETE FROM ${t} WHERE id >= ? AND id < ?`);
       for (let a = lo; a < keepFrom; a += PRUNE_CHUNK) yield Number(del.run(a, Math.min(a + PRUNE_CHUNK, keepFrom)).changes);
     }
+  }
+
+  /** Pages utilisées (hors pages libres) à FULL_RATIO ou plus de la taille maximale : le plafond du journal est atteint. */
+  private atCapacity() {
+    const db = this.db;
+    if (!db) return false;
+    const pages = (p: string) => (db.prepare(`PRAGMA ${p}`).get() as Record<string, number>)[p]!;
+    return pages("page_count") - pages("freelist_count") >= FULL_RATIO * pages("max_page_count");
   }
 
   /** Purge complète, d'un seul tenant (tests ; full = journal plein, les plus anciennes partent). Renvoie le nombre de lignes supprimées. */

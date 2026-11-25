@@ -1,7 +1,10 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { openJournal, eventsWhere, pageSql, requestsWhere, JOURNAL_COLS, RequestFilters, EventFilters } from "../src/journal.js";
+import { JOURNAL_SCHEMA, openJournal, eventsWhere, pageSql, requestsWhere, JOURNAL_COLS, RequestFilters, EventFilters } from "../src/journal.js";
 import { TASK_SQL, taskListSql, type TaskRange } from "../src/tasks.js";
 import { auth, createUser, makeApp, setupAdmin, type Session } from "./helpers.js";
 
@@ -148,22 +151,73 @@ describe("P2 : filtres du journal servis par index", () => {
 
 describe("M2 : le journal ne remplit jamais le disque", () => {
   it("taille plafonnée (max_page_count) : plein, il purge les plus anciennes lignes et continue d'écrire", () => {
-    const j = openJournal(null, { days: 90, maxRows: 10_000_000, maxBytes: 1024 * 1024 });
+    const j = openJournal(null, { days: 90, maxRows: 10_000_000, maxBytes: 4 * 1024 * 1024 });
     const jdb = j.read();
     const max = (jdb.prepare("PRAGMA max_page_count").get() as { max_page_count: number }).max_page_count;
     const size = (jdb.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
-    expect(max * size).toBeLessThanOrEqual(1024 * 1024);
+    expect(max * size).toBeLessThanOrEqual(4 * 1024 * 1024);
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    for (let round = 0; round < 40; round++) {
+    for (let round = 0; round < 80; round++) {
       for (let i = 0; i < 500; i++) j.request({ method: "GET", route: `/api/tasks/:id/r${round}`, status: 200, ms: 1, userId: 1, ip: "192.168.100.200", size: 1234 });
       j.flush();
     }
     spy.mockRestore();
     expect((jdb.prepare("PRAGMA page_count").get() as { page_count: number }).page_count).toBeLessThanOrEqual(max);
     // Les dernières entrées sont là ; les plus anciennes ont été purgées pour leur faire de la place.
-    expect((jdb.prepare("SELECT count(*) n FROM requests WHERE route = '/api/tasks/:id/r39'").get() as { n: number }).n).toBe(500);
+    expect((jdb.prepare("SELECT count(*) n FROM requests WHERE route = '/api/tasks/:id/r79'").get() as { n: number }).n).toBe(500);
     expect((jdb.prepare("SELECT count(*) n FROM requests WHERE route = '/api/tasks/:id/r0'").get() as { n: number }).n).toBe(0);
     j.close();
+  });
+
+  it("disque réellement plein (SQLITE_FULL loin du plafond) : rien n'est supprimé, les entrées sont comptées comme perdues", () => {
+    const j = openJournal(null, { days: 90, maxRows: 10_000_000 });
+    const jdb = j.read();
+    for (let i = 0; i < 100; i++) j.request({ method: "GET", route: "/avant", status: 200, ms: 1, userId: null, ip: null, size: null });
+    j.flush();
+    const prep = jdb.prepare.bind(jdb);
+    const full = Object.assign(new Error("database or disk is full"), { errcode: 13 });
+    const spyPrep = vi.spyOn(jdb, "prepare").mockImplementation((sql: string) =>
+      sql.startsWith("INSERT INTO requests") ? ({ run: () => { throw full; } } as unknown as ReturnType<typeof prep>) : prep(sql));
+    const spyErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (let i = 0; i < 10; i++) j.request({ method: "GET", route: "/pendant", status: 200, ms: 1, userId: null, ip: null, size: null });
+    j.flush();
+    spyPrep.mockRestore();
+    spyErr.mockRestore();
+    expect(j.lost).toBe(10);
+    expect((jdb.prepare("SELECT count(*) n FROM requests WHERE route = '/avant'").get() as { n: number }).n).toBe(100);
+    j.flush(); // disque libéré : la perte est journalisée
+    expect(jdb.prepare("SELECT detail FROM events WHERE action = 'journal.pertes'").all()).toHaveLength(1);
+    j.close();
+  });
+
+  it("journal au schéma 1 proche du plafond : migré (index créés), jamais mis de côté", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vaeom-jcap-"));
+    try {
+      const file = join(dir, "journal.db");
+      const max = 2 * 1024 * 1024;
+      openJournal(file, { days: 90, maxRows: 10_000_000, maxBytes: 64 * 1024 * 1024 }).close();
+      // Retour au schéma 1 (sans les index de la v2), rempli jusqu'à ~95 % du futur plafond.
+      const raw = new DatabaseSync(file);
+      raw.exec("DROP INDEX events_actor; DROP INDEX events_ip; DROP INDEX requests_ip; DROP INDEX requests_route; PRAGMA user_version=1;");
+      const ins = raw.prepare("INSERT INTO requests(at,method,route,status,ms,user_id,ip,size) VALUES(?,'GET',?,200,1,1,'10.0.0.1',10)");
+      const size = () => (raw.prepare("PRAGMA page_count").get() as { page_count: number }).page_count * (raw.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+      for (let n = 0; size() < 0.95 * max; n++) {
+        raw.exec("BEGIN");
+        for (let i = 0; i < 500; i++) ins.run(new Date().toISOString(), `/api/route/${n}/${i}`);
+        raw.exec("COMMIT");
+      }
+      raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      raw.close();
+      const j = openJournal(file, { days: 90, maxRows: 10_000_000, maxBytes: max });
+      expect(j.enabled).toBe(true);
+      expect((j.read().prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(JOURNAL_SCHEMA);
+      expect((j.read().prepare("SELECT count(*) n FROM requests").get() as { n: number }).n).toBeGreaterThan(0);
+      j.prune(); // au-delà du seuil : les plus anciennes partent
+      j.close();
+      expect(readdirSync(dir).some((f) => f.includes("ecarte"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("purge par plages d'identifiants, jusqu'au bout (plus de limite de tours)", () => {
@@ -291,6 +345,25 @@ describe("B10 : retrait d'un membre d'équipe", () => {
     expect(db.prepare("SELECT count(*) n FROM notifications WHERE user_id=? AND read_at IS NULL").get(je)).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) n FROM task_assignees WHERE user_id=?").get(je)).toEqual({ n: 0 });
   });
+
+  it("suppression de l'équipe : notifications non lues des membres sur les tâches qu'ils ne voient plus supprimées, signaux envoyés", async () => {
+    const { app, db } = await makeApp();
+    const admin = await setupAdmin(app);
+    const resp = await createUser(app, db, "resp");
+    await createUser(app, db, "julie");
+    const [rs, je] = [idOf(db, "resp"), idOf(db, "julie")];
+    const t = (await call(app, admin, "POST", "/api/admin/teams", { name: "Compta" })).json() as { id: number };
+    await call(app, admin, "PUT", `/api/teams/${t.id}/members/${rs}`, { role: "responsable", perms: 63 });
+    await call(app, admin, "PUT", `/api/teams/${t.id}/members/${je}`, { role: "membre", perms: 3 });
+    const task = (await call(app, resp, "POST", "/api/tasks", { title: "Bilan", teamId: t.id, assigneeIds: [je] })).json() as { id: number };
+    // Notification de resp sur SA tâche : il la garde (la tâche lui revient).
+    db.prepare("INSERT INTO notifications(user_id,kind,actor_id,task_id,created_at) VALUES(?,'acceptee',?,?,?)").run(rs, je, task.id, new Date().toISOString());
+    const spy = vi.spyOn(app.events, "publish");
+    expect((await call(app, admin, "DELETE", `/api/admin/teams/${t.id}`)).statusCode).toBe(204);
+    expect(db.prepare("SELECT user_id FROM notifications WHERE read_at IS NULL AND task_id=?").all(task.id)).toEqual([{ user_id: rs }]);
+    const signals = spy.mock.calls.filter(([users]) => [...users].includes(je)).map(([, e]) => e.type);
+    expect(signals).toEqual(expect.arrayContaining(["tasks", "notifications"]));
+  });
 });
 
 describe("P3 : balayages d'attribution limités au compte concerné", () => {
@@ -322,8 +395,11 @@ describe("B1, B2 : déploiement", () => {
   const deploy = (f: string) => readFileSync(new URL(`../../../deploy/${f}`, import.meta.url), "utf8");
 
   it("Caddy : délai de grâce de 10 s au rechargement (les flux temps réel ne retiennent pas l'ancienne configuration)", () => {
-    const servers = /\n\tservers \{([^}]*)\}/.exec(deploy("Caddyfile"))?.[1] ?? "";
-    expect(servers).toMatch(/^\s*grace_period 10s$/m);
+    const caddy = deploy("Caddyfile");
+    // Option GLOBALE (apps.http.grace_period) : au premier niveau du bloc global (une tabulation), pas dans « servers ».
+    const global = caddy.slice(caddy.indexOf("\n{\n"), caddy.indexOf("\n}\n"));
+    expect(global).toMatch(/^\tgrace_period 10s$/m);
+    expect(/\n\tservers \{([^}]*)\}/.exec(caddy)?.[1] ?? "").not.toContain("grace_period");
     expect(deploy("Caddyfile")).not.toContain("un rechargement de Caddy la coupe");
   });
 

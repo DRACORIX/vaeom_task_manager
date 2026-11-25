@@ -24,11 +24,12 @@
 	# HTTP/1.1 et HTTP/2 seulement : pas de HTTP/3, donc aucune écoute UDP.
 	servers {
 		protocols h1 h2
-		# Rechargement ou arrêt : l'ancienne configuration finit les requêtes en cours pendant 10 s au plus, puis ferme ce
-		# qui reste ouvert. Sans cette borne, chaque flux temps réel (jamais terminé) garderait l'ancienne configuration
-		# en mémoire indéfiniment. Les navigateurs se reconnectent seuls (délai croissant).
-		grace_period 10s
 	}
+	# Rechargement ou arrêt : l'ancienne configuration finit les requêtes en cours pendant 10 s au plus, puis ferme ce
+	# qui reste ouvert. Sans cette borne, chaque flux temps réel (jamais terminé) garderait l'ancienne configuration
+	# en mémoire indéfiniment. Les navigateurs se reconnectent seuls (délai croissant).
+	# Option globale (apps.http.grace_period), pas une option du bloc servers.
+	grace_period 10s
 }
 
 # Adresse officielle, puis autres adresses facultatives (VAEOM_ALIASES, ex. IP et nom court).

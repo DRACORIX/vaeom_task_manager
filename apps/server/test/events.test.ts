@@ -141,22 +141,33 @@ describe("temps réel : GET /api/events (SSE)", () => {
     sc.close();
   });
 
-  it("limite par personne : nouvelle connexion refusée (429), les ouvertes restent ; limite globale (503)", async () => {
+  it("limite par personne : nouvelle session refusée (429), les ouvertes restent ; même session : la plus ancienne est remplacée ; limite globale (503)", async () => {
     const { app, db, port } = await live({ EVENTS_MAX_PER_USER: "2", EVENTS_MAX_TOTAL: "3" });
     await setupAdmin(app);
     const alice = await createUser(app, db, "alice");
     const bob = await createUser(app, db, "bob");
+    const login = async () => {
+      const r = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN }, payload: { username: "alice", password: "motdepasse-solide-2" } });
+      return { cookie: String(r.headers["set-cookie"]).split(";")[0]!, csrf: r.json().csrfToken } as Session;
+    };
+    const [alice2, alice3] = [await login(), await login()];
     const s1 = await stream(port, alice);
     await s1.until(": connecte");
-    const s2 = await stream(port, alice);
+    const s2 = await stream(port, alice2);
     await s2.until(": connecte");
-    // Au-delà : refus, sans fermer une connexion ouverte (sinon son onglet se reconnecterait et fermerait la suivante, sans fin).
-    for (let i = 0; i < 3; i++) expect((await stream(port, alice)).status).toBe(429);
+    // Autre session (autre navigateur) au-delà de la limite : refus, sans fermer une connexion ouverte (pas de boucle).
+    for (let i = 0; i < 3; i++) expect((await stream(port, alice3)).status).toBe(429);
     await tick();
     expect(app.events.size).toBe(2);
     app.events.heartbeat();
     await s1.until("event: ping");
     await s2.until("event: ping");
+    // Même session (portable sorti de veille, connexion à demi ouverte restée côté serveur) : la plus ancienne est remplacée.
+    const s1b = await stream(port, alice);
+    expect(s1b.status).toBe(200);
+    await s1.ended;
+    await tick();
+    expect(app.events.size).toBe(2);
     const b1 = await stream(port, bob);
     expect(b1.status).toBe(200);
     const b2 = await stream(port, bob);

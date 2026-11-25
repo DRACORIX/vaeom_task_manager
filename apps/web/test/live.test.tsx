@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { onUnauthorized } from "../src/api";
-import { LIVE_KEYS, REFRESH_GAP_MS, STABLE_MS, backoff, keysFor, sseParser, useLiveEvents } from "../src/lib/live";
+import { END_SPREAD_MS, FORBIDDEN_RETRY_MS, LIVE_KEYS, REFRESH_GAP_MS, STABLE_MS, backoff, keysFor, sseParser, useLiveEvents } from "../src/lib/live";
 
 /** Réponse de GET /api/events pilotée par le test : statut, puis morceaux du flux SSE. */
 class FakeStream {
@@ -17,8 +17,13 @@ class FakeStream {
   send(s: string) {
     this.controller!.enqueue(new TextEncoder().encode(s));
   }
+  /** Fin normale du flux (serveur arrêté proprement, Caddy rechargé). */
   end() {
     this.controller!.close();
+  }
+  /** Coupure réseau. */
+  fail() {
+    this.controller!.error(new Error("coupure"));
   }
 }
 
@@ -43,15 +48,83 @@ function stubFetch() {
   return f;
 }
 
+/** BroadcastChannel et Web Locks simulés (plusieurs « onglets » dans le même test), avec reprise forcée (steal). */
+function stubBrowser() {
+  type Ch = { name: string; onmessage: ((m: { data: unknown }) => void) | null };
+  const channels = new Set<Ch>();
+  class FakeBC implements Ch {
+    onmessage: ((m: { data: unknown }) => void) | null = null;
+    constructor(public name: string) {
+      channels.add(this);
+    }
+    postMessage(data: unknown) {
+      for (const c of channels) if (c !== this && c.name === this.name) c.onmessage?.({ data: structuredClone(data) });
+    }
+    close() {
+      channels.delete(this);
+    }
+  }
+  let holder: object | null = null;
+  const waiting: (() => void)[] = [];
+  const locks = {
+    request: (_n: string, opts: { ifAvailable?: boolean; steal?: boolean; signal?: AbortSignal }, cb: (l: unknown) => Promise<void> | undefined) => {
+      const run = () => {
+        const me = {};
+        holder = me;
+        return Promise.resolve(cb({})).finally(() => {
+          if (holder !== me) return; // verrou repris entre-temps
+          holder = null;
+          waiting.shift()?.();
+        });
+      };
+      if (!holder || opts.steal) return run();
+      if (opts.ifAvailable) return Promise.resolve(cb(null));
+      return new Promise<void>((resolve, reject) => {
+        const go = () => void run().then(resolve);
+        waiting.push(go);
+        opts.signal?.addEventListener("abort", () => {
+          const i = waiting.indexOf(go);
+          if (i >= 0) waiting.splice(i, 1);
+          reject(new DOMException("abandon", "AbortError"));
+        });
+      });
+    },
+  };
+  vi.stubGlobal("BroadcastChannel", FakeBC);
+  vi.stubGlobal("navigator", { ...navigator, locks });
+  return { locks, FakeBC };
+}
+
 function Harness() {
   useLiveEvents();
   return null;
 }
-const mount = (qc = new QueryClient()) => ({ qc, view: render(<QueryClientProvider client={qc}><Harness /></QueryClientProvider>) });
+const mounted: { unmount: () => void }[] = [];
+const mount = (qc = new QueryClient()) => {
+  const view = render(<QueryClientProvider client={qc}><Harness /></QueryClientProvider>);
+  mounted.push(view);
+  return { qc, view };
+};
 const flush = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const ALL = Object.values(LIVE_KEYS).flat().length;
+/** Laisse passer le temps, le serveur battant toutes les 25 s sur le dernier flux ouvert. */
+async function withPings(ms: number) {
+  for (let t = 0; t < ms; t += 25_000) {
+    await flush(25_000);
+    streams.at(-1)?.send("event: ping\ndata: {}\n\n");
+  }
+  await flush();
+}
 
 afterEach(() => {
+  // Aucun abonnement ne survit à son test (ses minuteries appelleraient le fetch simulé du test suivant).
+  for (const v of mounted.splice(0)) {
+    try {
+      v.unmount();
+    } catch {
+      // déjà démonté par le test
+    }
+  }
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -75,14 +148,19 @@ describe("temps réel côté navigateur", () => {
     expect(backoff(50)).toBeGreaterThanOrEqual(48_000);
   });
 
-  it("lecture du flux SSE : événements coupés en morceaux, commentaires, battement", () => {
+  it("lecture du flux SSE : événements coupés en morceaux, commentaires, battement, CRLF coupé entre deux morceaux", () => {
     const got: [string, string][] = [];
     const feed = sseParser((e, d) => got.push([e, d]));
     feed(": connecte\n\nda");
     feed('ta: {"type":"tasks"}\n');
     feed("\nevent: ping\r\ndata: {}\r\n\r\n");
     feed("data: a\ndata: b\n\n: rien\n\n");
-    expect(got).toEqual([["message", '{"type":"tasks"}'], ["ping", "{}"], ["message", "a\nb"]]);
+    // « \r » en fin de morceau, « \n » au début du suivant : une seule fin de ligne, pas une ligne vide (fin d'événement).
+    feed("data: x\r");
+    feed("\ndata: y\r");
+    feed("\n\r");
+    feed("\n");
+    expect(got).toEqual([["message", '{"type":"tasks"}'], ["ping", "{}"], ["message", "a\nb"], ["message", "x\ny"]]);
   });
 
   it("un flux ; signaux → requêtes relues ; coupure → reconnexion à délai croissant ; fermé au démontage", async () => {
@@ -96,7 +174,7 @@ describe("temps réel côté navigateur", () => {
     streams[0]!.send(': connecte\n\ndata: {"type":"notifications"}\n\n');
     await flush();
     expect(spy).toHaveBeenCalledWith({ queryKey: ["notifications"] });
-    streams[0]!.end(); // coupure
+    streams[0]!.fail(); // coupure
     await flush();
     expect(f).toHaveBeenCalledTimes(1); // pas de reconnexion immédiate
     await flush(1300);
@@ -122,7 +200,7 @@ describe("temps réel côté navigateur", () => {
     await flush();
     // Connexions qui s'ouvrent puis tombent aussitôt : le délai croît quand même (pas de boucle rapide).
     for (const [n, delay] of [[2, 1000], [3, 2000], [4, 4000]] as const) {
-      streams.at(-1)!.end();
+      streams.at(-1)!.fail();
       await flush(delay - 10);
       expect(f).toHaveBeenCalledTimes(n - 1);
       await flush(20);
@@ -135,9 +213,29 @@ describe("temps réel côté navigateur", () => {
     // Connexion stable (30 s) : le compteur repart de zéro → prochaine reconnexion après 1 s.
     await flush(STABLE_MS);
     streams.at(-1)!.send("event: ping\ndata: {}\n\n");
-    streams.at(-1)!.end();
+    streams.at(-1)!.fail();
     await flush(1010);
     expect(f).toHaveBeenCalledTimes(5);
+  });
+
+  it("fin normale d'un flux stable (Caddy rechargé) : première reconnexion étalée sur 0 à 10 s", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const f = stubFetch();
+    mount();
+    await flush(STABLE_MS + 10);
+    streams[0]!.end();
+    await flush(END_SPREAD_MS / 2 - 50);
+    expect(f).toHaveBeenCalledTimes(1);
+    await flush(100);
+    expect(f).toHaveBeenCalledTimes(2);
+    // Elle échoue : délai croissant ensuite (2 s), pas de nouvel étalement.
+    streams[1]!.fail();
+    await flush(1990);
+    expect(f).toHaveBeenCalledTimes(2);
+    await flush(20);
+    expect(f).toHaveBeenCalledTimes(3);
   });
 
   it("401 (session expirée) : même traitement que l'API, une seule fois, sans nouvel essai ; 429 : nouvel essai différé", async () => {
@@ -164,49 +262,25 @@ describe("temps réel côté navigateur", () => {
     off();
   });
 
+  it("403 : pas d'arrêt définitif, nouvel essai espacé (60 s)", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    planned = [403, 403];
+    const f = stubFetch();
+    mount();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    await flush(FORBIDDEN_RETRY_MS - 100);
+    expect(f).toHaveBeenCalledTimes(1);
+    await flush(200);
+    expect(f).toHaveBeenCalledTimes(2);
+    await flush(FORBIDDEN_RETRY_MS);
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
   it("un seul flux par navigateur : l'onglet qui tient le verrou relaie les signaux ; à sa fermeture, un autre prend le relais", async () => {
     vi.useFakeTimers();
-    // BroadcastChannel et Web Locks simulés (plusieurs « onglets » dans le même test).
-    type Ch = { name: string; onmessage: ((m: { data: unknown }) => void) | null };
-    const channels = new Set<Ch>();
-    class FakeBC implements Ch {
-      onmessage: ((m: { data: unknown }) => void) | null = null;
-      constructor(public name: string) {
-        channels.add(this);
-      }
-      postMessage(data: unknown) {
-        for (const c of channels) if (c !== this && c.name === this.name) c.onmessage?.({ data: structuredClone(data) });
-      }
-      close() {
-        channels.delete(this);
-      }
-    }
-    let held = false;
-    const waiting: (() => void)[] = [];
-    const locks = {
-      request: (_n: string, opts: { ifAvailable?: boolean; signal?: AbortSignal }, cb: (l: unknown) => Promise<void> | undefined) => {
-        const run = () => {
-          held = true;
-          return Promise.resolve(cb({})).finally(() => {
-            held = false;
-            waiting.shift()?.();
-          });
-        };
-        if (!held) return run();
-        if (opts.ifAvailable) return Promise.resolve(cb(null));
-        return new Promise<void>((resolve, reject) => {
-          const go = () => void run().then(resolve);
-          waiting.push(go);
-          opts.signal?.addEventListener("abort", () => {
-            const i = waiting.indexOf(go);
-            if (i >= 0) waiting.splice(i, 1);
-            reject(new DOMException("abandon", "AbortError"));
-          });
-        });
-      },
-    };
-    vi.stubGlobal("BroadcastChannel", FakeBC);
-    vi.stubGlobal("navigator", { ...navigator, locks });
+    stubBrowser();
     const f = stubFetch();
     const a = mount();
     const b = mount();
@@ -218,15 +292,64 @@ describe("temps réel côté navigateur", () => {
     await flush();
     expect(spyA).toHaveBeenCalledWith({ queryKey: ["tasks"] });
     expect(spyB).toHaveBeenCalledWith({ queryKey: ["tasks"] });
+    // Le lecteur bat régulièrement : l'autre onglet ne lui reprend pas le verrou.
+    await withPings(200_000);
+    expect(f).toHaveBeenCalledTimes(1);
     // L'onglet A se ferme : B ouvre le flux, et relit tout (signaux possiblement perdus entre les deux).
+    spyB.mockClear();
     a.view.unmount();
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
-    spyB.mockClear();
-    await flush(REFRESH_GAP_MS);
     expect(spyB).toHaveBeenCalledTimes(ALL);
     b.view.unmount();
     await flush(600_000);
     expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it("onglet lecteur gelé (freeze) : il rend le verrou, un autre lit le flux ; au retour (resume), il attend son tour", async () => {
+    vi.useFakeTimers();
+    stubBrowser();
+    const f = stubFetch();
+    const a = mount();
+    await flush();
+    const b = mount();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    act(() => void document.dispatchEvent(new Event("freeze"))); // les deux « onglets » partagent document : A, puis B, gèlent
+    await flush();
+    expect(streams[0]!.aborted).toBe(true);
+    act(() => void document.dispatchEvent(new Event("resume")));
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2); // un seul lecteur au retour
+    await withPings(200_000);
+    expect(f).toHaveBeenCalledTimes(2);
+    a.view.unmount();
+    b.view.unmount();
+  });
+
+  it("onglet lecteur muet (gelé sans rendre le verrou) : repris après 70 s ; deux lecteurs : le tour le plus ancien cède", async () => {
+    vi.useFakeTimers();
+    const { locks, FakeBC } = stubBrowser();
+    let releaseFrozen: () => void = () => {};
+    // Onglet « gelé » : tient le verrou, ne bat pas, ne le rend jamais.
+    void locks.request("vaeom-temps-reel", {}, () => new Promise<void>((r) => (releaseFrozen = r)));
+    const f = stubFetch();
+    const b = mount();
+    await flush(60_000);
+    expect(f).toHaveBeenCalledTimes(0);
+    await flush(11_000);
+    expect(f).toHaveBeenCalledTimes(1); // verrou repris (steal)
+    // L'ancien lecteur, dégelé, bat avec un tour plus ancien : B garde la main.
+    const old = new FakeBC("vaeom-temps-reel");
+    old.postMessage({ beat: [1, "ancien"] });
+    await flush();
+    expect(streams[0]!.aborted).toBe(false);
+    // Un lecteur au tour plus récent : B cède et redevient suiveur.
+    old.postMessage({ beat: [Date.now() + 1000, "recent"] });
+    await flush();
+    expect(streams[0]!.aborted).toBe(true);
+    releaseFrozen();
+    old.close();
+    b.view.unmount();
   });
 });

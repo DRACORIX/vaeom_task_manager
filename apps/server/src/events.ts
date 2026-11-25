@@ -10,8 +10,8 @@ import { HttpError } from "./http.js";
  * Temps réel (socle) : GET /api/events en Server-Sent Events.
  * - Authentifié par la session (cookie) comme toute route /api ; aucune donnée dans le flux : un simple signal
  *   { type } et le navigateur RELIT l'API (droits appliqués à la lecture, comme d'habitude).
- * - Bornes : EVENTS_MAX_PER_USER connexions par personne (refus 429 au-delà : la nouvelle connexion est refusée, les
- *   ouvertes restent ; fermer la plus ancienne ferait reconnecter son onglet, qui fermerait à son tour la suivante :
+ * - Bornes : EVENTS_MAX_PER_USER connexions par personne (refus 429 au-delà pour une autre session, les
+ *   ouvertes restent ; même session : sa plus ancienne connexion est remplacée ; fermer la plus ancienne ferait reconnecter son onglet, qui fermerait à son tour la suivante :
  *   boucle sans fin), EVENTS_MAX_TOTAL pour l'instance (refus 503 au-delà) ; client trop lent (tampon > MAX_BUFFER) :
  *   connexion fermée. Le navigateur n'ouvre qu'un flux pour tous ses onglets (web/src/lib/live.ts).
  * - Fermeture : déconnexion, nouvelle connexion ou inscription depuis le navigateur, compte désactivé ou supprimé
@@ -46,12 +46,22 @@ export class EventHub {
     return this.count;
   }
 
-  /** Nouvelle connexion ; "personne" si la personne a déjà sa limite de flux, "instance" si l'instance est pleine. */
+  /**
+   * Nouvelle connexion ; "personne" si la personne a déjà sa limite de flux, "instance" si l'instance est pleine.
+   * Limite atteinte mais une connexion de la MÊME session existe (même navigateur : connexion à demi ouverte d'un
+   * portable sorti de veille, relais entre onglets) : la plus ancienne de cette session est remplacée. Les sessions
+   * distinctes ne se remplacent jamais (pas de boucle entre navigateurs) : 429.
+   */
   open(userId: number, sid: string): PassThrough | "personne" | "instance" {
     const set = this.byUser.get(userId) ?? new Set<Conn>();
-    if (set.size >= this.cfg.EVENTS_MAX_PER_USER) return "personne";
+    const sidHash = hashSid(sid);
+    if (set.size >= this.cfg.EVENTS_MAX_PER_USER) {
+      const same = [...set].find((c) => c.sidHash === sidHash);
+      if (!same) return "personne";
+      this.drop(same);
+    }
     if (this.count >= this.cfg.EVENTS_MAX_TOTAL) return "instance";
-    const conn: Conn = { userId, sidHash: hashSid(sid), stream: new PassThrough() };
+    const conn: Conn = { userId, sidHash, stream: new PassThrough() };
     set.add(conn);
     this.byUser.set(userId, set);
     this.count++;
