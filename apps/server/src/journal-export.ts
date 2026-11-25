@@ -177,6 +177,9 @@ export async function journalExportRoutes(app: FastifyInstance, db: Db, journal:
     const release = () => (running = false);
     stream.once("end", release);
     stream.once("close", release);
+    // Client qui ne lit plus (connexion ouverte, flux bloqué) : coupé au-delà de la durée maximale, le verrou est rendu.
+    const killer = setTimeout(() => stream.destroy(), maxMs + 30_000).unref();
+    stream.once("close", () => clearTimeout(killer));
     return reply
       .header("Content-Type", "text/csv; charset=utf-8")
       .header("Content-Disposition", `attachment; filename="vaeom-journal-${f.source}-${stamp()}.csv"`)
