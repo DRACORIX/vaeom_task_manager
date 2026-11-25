@@ -11,6 +11,11 @@ export function prefsOf(db: Db, userId: number): Preferences {
     const stored = JSON.parse(row.data) as Record<string, unknown>;
     // v0.3.0 : « veille » est devenu jour + colonne 2.
     if (stored.weekStart === "veille") Object.assign(stored, { weekStart: "jour", todayIndex: 1 });
+    // v0.16.0 : « afficher les week-ends » devient « jours ouvrables seulement » (jours non travaillés réglables, samedi-dimanche par défaut).
+    if ("weekends" in stored) {
+      if (stored.workdaysOnly === undefined) stored.workdaysOnly = stored.weekends === false;
+      delete stored.weekends;
+    }
     const r = Preferences.safeParse({ ...DEFAULT_PREFS, ...stored });
     return r.success ? r.data : DEFAULT_PREFS;
   } catch {

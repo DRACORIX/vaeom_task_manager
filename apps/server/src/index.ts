@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildApp } from "./app.js";
+import { startArchiveSweeper } from "./archive.js";
 import { pruneAudit } from "./audit.js";
 import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, resetUserPassword, takeFirstAccess } from "./bootstrap.js";
 import { loadConfig } from "./config.js";
@@ -61,9 +62,12 @@ db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOStri
 
 const app = await buildApp(cfg, db);
 await app.listen({ host: cfg.HOST, port: cfg.PORT });
+// Archivage des tâches terminées : un passage global par minute, par lots bornés (aucune boucle par personne).
+const stopArchives = startArchiveSweeper(db, (e) => app.log.error({ err: e }, "archivage des tâches en échec"));
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, async () => {
+    stopArchives();
     await app.close();
     db.close();
     process.exit(0);

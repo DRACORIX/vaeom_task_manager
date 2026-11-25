@@ -12,10 +12,15 @@ Modifier **prénom**, **nom** et **e-mail** (facultatif, il permet aussi de se c
 ## Affichage
 Les réglages proposés après l'inscription, modifiables ici à tout moment :
 - **Votre journée habituelle** (début et fin) : repère du « temps prévu » et des heures de l'agenda ;
+- **Jours non travaillés** : cases à cocher, samedi et dimanche par défaut (ex. vendredi et samedi). Au moins un jour reste travaillé ;
+- **La semaine commence le** : lundi par défaut, ou un autre jour (ex. samedi) ; vaut pour les vues Semaine et Mois et pour le bilan du tableau de bord ;
 - **Vue semaine** : semaine par semaine, ou aujourd'hui à la colonne de votre choix (1re, 2e, 3e…) ;
-- **Afficher les week-ends** ;
+- **Jours ouvrables seulement** : l'agenda et le tableau de bord n'affichent que vos jours travaillés ;
 - **Agenda : seulement mes heures habituelles** ;
-- **Demander confirmation avant de déplacer une tâche**.
+- **Demander confirmation avant de déplacer une tâche** ;
+- **Archiver mes tâches faites ou annulées** : immédiatement, après 1 heure, 1 jour, 1 semaine (par défaut) ou 1 mois. Voir [Les tâches](taches.md), « Archives ».
+
+L'écran proposé juste après l'inscription n'affiche que les premiers réglages ; les jours non travaillés, le premier jour de la semaine et l'archivage se règlent ici.
 
 Ils sont enregistrés dans votre compte, donc identiques sur tous vos postes.
 

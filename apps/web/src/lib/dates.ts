@@ -1,4 +1,5 @@
 // Dates civiles « AAAA-MM-JJ » manipulées en UTC pur : aucun décalage lié au fuseau du navigateur (ADR-005).
+import type { Preferences } from "@vaeom/shared";
 
 export type View = "cinq" | "trimestre" | "mois" | "semaine" | "jour";
 /** Nombre de mois des vues en colonnes (3 mois, 5 mois). */
@@ -8,8 +9,16 @@ export const parse = (d: string) => new Date(`${d}T00:00:00Z`);
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
 export const addDays = (d: string, n: number) => iso(new Date(parse(d).getTime() + n * 864e5));
 export const dow = (d: string) => (parse(d).getUTCDay() + 6) % 7; // lundi = 0 … dimanche = 6
-export const isWeekend = (d: string) => dow(d) >= 5;
-export const startOfWeek = (d: string) => addDays(d, -dow(d));
+/** Jour ISO : 1 = lundi … 7 = dimanche. */
+export const isoDay = (d: string) => dow(d) + 1;
+/** Réglages de semaine de la personne (préférences validées par le serveur). */
+export type WeekPrefs = Pick<Preferences, "firstDayOfWeek" | "nonWorkingDays" | "workdaysOnly">;
+/** Jour non travaillé selon les préférences (ex. samedi-dimanche, ou vendredi-samedi). */
+export const isOffDay = (d: string, p: Pick<WeekPrefs, "nonWorkingDays">) => p.nonWorkingDays.includes(isoDay(d));
+/** Jour affiché : tous, ou seulement les jours travaillés (« jours ouvrables seulement »). */
+export const isShown = (d: string, p: WeekPrefs) => !p.workdaysOnly || !isOffDay(d, p);
+/** Début de la semaine contenant d ; `first` = premier jour de la semaine (1 = lundi … 7 = dimanche). */
+export const startOfWeek = (d: string, first = 1) => addDays(d, -((dow(d) - (first - 1) + 7) % 7));
 export const startOfMonth = (d: string) => `${d.slice(0, 7)}-01`;
 export function addMonths(d: string, n: number) {
   const x = parse(startOfMonth(d));
@@ -20,13 +29,14 @@ export const range = (from: string, n: number) => Array.from({ length: n }, (_, 
 
 /**
  * Jours de la vue semaine.
- * « lundi » : semaine civile (lundi → dimanche). « jour » : fenêtre glissante où le jour donné occupe la colonne `at`
- * (0 = 1re colonne). Les week-ends masqués sont sautés (5 colonnes au lieu de 7) ; `at` est borné au nombre de colonnes.
+ * « lundi » (nom historique) : semaine civile commençant au premier jour choisi (lundi par défaut, ex. samedi).
+ * « jour » : fenêtre glissante où le jour donné occupe la colonne `at` (0 = 1re colonne).
+ * En « jours ouvrables seulement », les jours non travaillés sont sautés ; `at` est borné au nombre de colonnes.
  */
-export function weekDays(d: string, mode: "lundi" | "jour", weekends: boolean, at = 0): string[] {
-  const keep = (x: string) => weekends || !isWeekend(x);
-  if (mode === "lundi") return range(startOfWeek(d), 7).filter(keep);
-  const n = weekends ? 7 : 5;
+export function weekDays(d: string, mode: "lundi" | "jour", p: WeekPrefs, at = 0): string[] {
+  const keep = (x: string) => isShown(x, p);
+  if (mode === "lundi") return range(startOfWeek(d, p.firstDayOfWeek), 7).filter(keep);
+  const n = weekColumns(p);
   let start = d;
   while (!keep(start)) start = addDays(start, 1);
   for (let i = Math.min(Math.max(0, at), n - 1); i > 0; i--) {
@@ -38,10 +48,13 @@ export function weekDays(d: string, mode: "lundi" | "jour", weekends: boolean, a
   return out;
 }
 
-/** Grille du mois : semaines complètes du lundi au dimanche (5 ou 6 lignes). */
-export function monthGrid(d: string): string[][] {
+/** Nombre de colonnes d'une semaine affichée : 7, ou le nombre de jours travaillés (au moins 1, garanti par le serveur). */
+export const weekColumns = (p: WeekPrefs) => (p.workdaysOnly ? Math.max(1, 7 - p.nonWorkingDays.length) : 7);
+
+/** Grille du mois : semaines complètes (5 ou 6 lignes) commençant au premier jour de la semaine. */
+export function monthGrid(d: string, firstDay = 1): string[][] {
   const first = startOfMonth(d);
-  const start = startOfWeek(first);
+  const start = startOfWeek(first, firstDay);
   const next = addMonths(first, 1);
   const weeks: string[][] = [];
   for (let w = start; w < next; w = addDays(w, 7)) weeks.push(range(w, 7));
@@ -49,15 +62,15 @@ export function monthGrid(d: string): string[][] {
 }
 
 /** Jours visibles d'une vue (pour charger tâches et fériés). */
-export function visibleDays(view: View, d: string): string[] {
+export function visibleDays(view: View, d: string, firstDay = 1): string[] {
   if (view === "jour") return [d];
-  if (view === "semaine") return range(startOfWeek(d), 7);
+  if (view === "semaine") return range(startOfWeek(d, firstDay), 7);
   if (view === "trimestre" || view === "cinq") {
     const a = startOfMonth(d);
     const end = addDays(addMonths(a, monthsOf(view)), -1);
     return range(a, Math.round((parse(end).getTime() - parse(a).getTime()) / 864e5) + 1);
   }
-  return monthGrid(d).flat();
+  return monthGrid(d, firstDay).flat();
 }
 
 export function shift(view: View, d: string, dir: 1 | -1) {
@@ -72,7 +85,7 @@ export const dayName = (d: string, style: "long" | "short" = "short") => cap(fmt
 export const dayNum = (d: string) => parse(d).getUTCDate();
 export const longDate = (d: string) => cap(fmt({ weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(parse(d)));
 
-export function periodLabel(view: View, d: string) {
+export function periodLabel(view: View, d: string, firstDay = 1) {
   if (view === "jour") return longDate(d);
   if (view === "trimestre" || view === "cinq") {
     const a = parse(startOfMonth(d));
@@ -81,7 +94,7 @@ export function periodLabel(view: View, d: string) {
     return cap(`${fmt({ month: "long", ...(y ? {} : { year: "numeric" }) }).format(a)} – ${fmt({ month: "long", year: "numeric" }).format(b)}`);
   }
   if (view === "mois") return cap(fmt({ month: "long", year: "numeric" }).format(parse(d)));
-  return spanLabel(startOfWeek(d), addDays(startOfWeek(d), 6));
+  return spanLabel(startOfWeek(d, firstDay), addDays(startOfWeek(d, firstDay), 6));
 }
 
 /** « Semaine du 3 au 9 novembre 2026 » ; « Du 19 nov. au 25 novembre 2026 » pour une fenêtre glissante. */

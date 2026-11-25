@@ -9,7 +9,7 @@
    - « Mot de passe sécurisé » s'affiche quand elles le sont toutes ;
    - la confirmation est dite « Identique » ou « Différente ».
 4. **Créer mon compte** : votre **identifiant** s'affiche, par exemple `julie.martin`. Notez-le.
-5. **Personnaliser l'affichage** (facultatif) : vos horaires habituels, les week-ends, l'agenda limité à vos heures. **Enregistrer et commencer** enregistre vos choix et ouvre le tableau de bord ; **Passer** si vous préférez plus tard (Compte → Affichage).
+5. **Personnaliser l'affichage** (facultatif) : vos horaires habituels, les jours ouvrables seulement, l'agenda limité à vos heures. **Enregistrer et commencer** enregistre vos choix et ouvre le tableau de bord ; **Passer** si vous préférez plus tard (Compte → Affichage).
 
 Règles du mot de passe : **12 caractères** au minimum, avec une **minuscule**, une **majuscule**, un **chiffre** et un **symbole**. Une courte phrase marche très bien : `Café-du-matin-7h`.
 

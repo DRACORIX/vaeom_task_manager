@@ -144,10 +144,34 @@ export const THEMES: { id: (typeof THEME_IDS)[number]; label: string; hint: stri
   { id: "pastel", label: "Pastel", hint: "clair, lavande", swatch: ["#f2edf5", "#241b2b", "#7b3d88"] },
   { id: "marine", label: "Marine sombre", hint: "sombre, bleu nuit", swatch: ["#0e1726", "#e9eef6", "#f2a65e"] },
 ];
+/** Jours ISO : 1 = lundi … 7 = dimanche. */
+export const ISO_DAYS = [
+  { id: 1, label: "Lundi", short: "lun." },
+  { id: 2, label: "Mardi", short: "mar." },
+  { id: 3, label: "Mercredi", short: "mer." },
+  { id: 4, label: "Jeudi", short: "jeu." },
+  { id: 5, label: "Vendredi", short: "ven." },
+  { id: 6, label: "Samedi", short: "sam." },
+  { id: 7, label: "Dimanche", short: "dim." },
+] as const;
+const IsoDay = z.number().int().min(1).max(7);
+/** Délai avant qu'une tâche faite ou annulée passe dans les archives (règle du propriétaire de la tâche). */
+export const ARCHIVE_DELAYS = [
+  { id: "immediat", label: "Immédiatement", ms: 0 },
+  { id: "1h", label: "Après 1 heure", ms: 3_600_000 },
+  { id: "1j", label: "Après 1 jour", ms: 86_400_000 },
+  { id: "1sem", label: "Après 1 semaine", ms: 7 * 86_400_000 },
+  { id: "1mois", label: "Après 1 mois (30 jours)", ms: 30 * 86_400_000 },
+] as const;
+export type ArchiveDelay = (typeof ARCHIVE_DELAYS)[number]["id"];
 const prefFields = {
   theme: z.enum(THEME_IDS),
-  weekends: z.boolean(),
-  weekStart: z.enum(WEEK_STARTS), // vue semaine : semaine civile (lundi) ou fenêtre glissante autour d'aujourd'hui (jour)
+  // Jours non travaillés (ex. samedi-dimanche, ou vendredi-samedi) : au moins un jour travaillé reste.
+  nonWorkingDays: z.array(IsoDay).max(6).refine((a) => new Set(a).size === a.length, "jour en double").transform((a) => [...a].sort((x, y) => x - y)),
+  firstDayOfWeek: IsoDay, // vue semaine civile : premier jour affiché (1 = lundi … 7 = dimanche)
+  workdaysOnly: z.boolean(), // agenda et tableau de bord : n'afficher que les jours travaillés
+  archiveAfter: z.enum(ARCHIVE_DELAYS.map((d) => d.id) as [ArchiveDelay, ...ArchiveDelay[]]),
+  weekStart: z.enum(WEEK_STARTS), // vue semaine : semaine civile (« lundi » : historique, commence au firstDayOfWeek) ou fenêtre glissante autour d'aujourd'hui (jour)
   todayIndex: z.number().int().min(0).max(6), // fenêtre glissante : colonne du jour J (0 = 1re colonne)
   workHoursOnly: z.boolean(), // agenda semaine/jour : n'afficher que les heures habituelles
   dayStart: WallTime,
@@ -166,7 +190,7 @@ export type Preferences = z.output<typeof Preferences>;
 export const PreferencesPatch = z.object(prefFields).partial().strict();
 export type PreferencesPatch = z.input<typeof PreferencesPatch>;
 export const DEFAULT_PREFS: Preferences = {
-  theme: "sable", weekends: true, weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false,
+  theme: "sable", nonWorkingDays: [6, 7], firstDayOfWeek: 1, workdaysOnly: false, archiveAfter: "1sem", weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false,
 };
 
 // ── Absences (congés, arrêts, temps bloqué) ──
@@ -367,7 +391,7 @@ export const AssignInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("proposer"), date: CivilDate, startTime: WallTime.nullable().default(null), endTime: WallTime.nullable().default(null) }).strict(),
 ]);
 export type AssignInput = z.input<typeof AssignInput>;
-/** Bilan de la semaine civile en cours, calculé par le serveur : repart de zéro chaque lundi. */
+/** Bilan de la semaine en cours (7 jours depuis le premier jour de la semaine choisi), calculé par le serveur : repart de zéro chaque semaine. */
 export type WeekSummary = {
   weekStart: string; weekEnd: string;
   todo: number; // à faire : prévues cette semaine + en retard, non faites, non annulées
@@ -401,6 +425,7 @@ export type Task = {
   canLabel: boolean;
   cancelled: boolean;
   doneAt: string | null; // instant du passage à « fait » (horodaté par le serveur)
+  archivedAt: string | null; // instant d'archivage (posé par le serveur), null = tâche active
   assignment: Assignment | null;
   /** Autres personnes concernées (auteur, personne attribuée, qui l'a attribuée), hors moi : pastilles. */
   people: Person[];
@@ -409,6 +434,8 @@ export type Task = {
   updatedAt: string;
 };
 export type TaskInput = z.input<typeof TaskInput>;
+/** Page des tâches archivées (la plus récemment archivée d'abord) ; `next` = curseur de la page suivante. */
+export type ArchivePage = { items: Task[]; next: string | null };
 export type TaskPatch = z.input<typeof TaskPatch>;
 export const formatDuration = (m: number) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m / 60} h`);
 

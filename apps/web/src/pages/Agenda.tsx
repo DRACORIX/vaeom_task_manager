@@ -14,7 +14,7 @@ import { LabelBadge, taskSurface } from "../components/LabelBadge";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useTaskHover } from "../components/TaskHover";
 import {
-  type View, addDays, addMonths, dayName, dayNum, hhmm, isWeekend, lanes, longDate, minutes, monthGrid, monthTitle, monthsOf, nowTime, periodLabel, shift,
+  type View, addDays, addMonths, dayName, dayNum, hhmm, isOffDay, isShown, lanes, longDate, minutes, monthGrid, monthTitle, monthsOf, nowTime, periodLabel, shift,
   startOfMonth, visibleDays, spanLabel, weekDays,
 } from "../lib/dates";
 import { usePrefs } from "../lib/prefs";
@@ -49,7 +49,7 @@ type Src = 0 | 1;
 /** Une entrée d'un jour : la tâche prévue ce jour, ou son échéance (marqueur distinct). */
 type Entry = { task: Task; kind: "prevue" | "echeance"; src: Src };
 type Abs = Absence & { src: Src };
-type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; dual: boolean };
+type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; dual: boolean; isOff: (x: string) => boolean };
 /** `split` : côte à côte (chaque jour coupé en deux, A | B) ; sinon tout est superposé dans le même jour. */
 type Days = { byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; absOf: Map<string, Abs[]>; split: boolean };
 /** Un calendrier affichable : le mien, celui d'une équipe, ou celui qu'une personne m'a partagé. */
@@ -99,9 +99,10 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
   useEffect(() => save(`${pfx}.a`, wantA), [pfx, wantA]);
   useEffect(() => save(`${pfx}.b`, wantB), [pfx, wantB]);
 
-  // Vue semaine : semaine civile ou fenêtre glissante (préférence « weekStart »), week-ends selon la préférence.
-  const week = weekDays(day, prefs.weekStart, prefs.weekends, prefs.todayIndex);
-  const days = view === "semaine" ? week : visibleDays(view, day);
+  // Vue semaine : semaine civile (depuis le premier jour choisi) ou fenêtre glissante (préférence « weekStart ») ;
+  // jours non travaillés masqués en « jours ouvrables seulement ».
+  const week = weekDays(day, prefs.weekStart, prefs, prefs.todayIndex);
+  const days = view === "semaine" ? week : visibleDays(view, day, prefs.firstDayOfWeek);
   const from = days[0]!;
   const to = days.at(-1)!;
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
@@ -172,7 +173,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
     return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])), split: sideBySide };
   })();
   const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name;
-  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, dual: dual && !sideBySide };
+  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, dual: dual && !sideBySide, isOff: (x) => isOffDay(x, prefs) };
 
   // Raccourcis : touches simples hors champ de saisie, jamais de conflit avec le navigateur.
   useEffect(() => {
@@ -199,7 +200,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
     setCursor(x);
     setView("jour");
   };
-  const grid = { today, weekends: prefs.weekends, d, c, onDay: openDay, onCreate: (x: string) => create({ date: x }) };
+  const grid = { today, shown: (x: string) => isShown(x, prefs), first: prefs.firstDayOfWeek, d, c, onDay: openDay, onCreate: (x: string) => create({ date: x }) };
   const timed = view === "semaine" || view === "jour";
   const multi = view === "trimestre" || view === "cinq";
   const loading = !prefsReady || tasksA.isPending || absA.isPending;
@@ -218,7 +219,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
             <button className="btn-secondary h-8 px-3 text-sm" onClick={() => setCursor(null)} title="Aujourd'hui (t)"><CalendarDays aria-hidden />Aujourd'hui</button>
             <button className="btn-icon" aria-label="Période suivante" title="Suivant (→)" onClick={() => setCursor(shift(view, day, 1))}><ChevronRight aria-hidden /></button>
           </div>
-          <h1 className="min-w-0">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day)}</h1>
+          <h1 className="min-w-0">{view === "semaine" && prefs.weekStart !== "lundi" ? spanLabel(week[0]!, week.at(-1)!, false) : periodLabel(view, day, prefs.firstDayOfWeek)}</h1>
           <div className="ml-auto flex gap-2">
             <button className="btn-secondary" onClick={() => setAbsence({ date: day })} title="Congé, arrêt, temps bloqué… (a)"><CalendarOff aria-hidden />Absence</button>
             <button className="btn-primary" onClick={() => create({ date: day })} title={`Nouvelle tâche dans ${calA.key === "moi" ? "votre calendrier" : calA.label} (n)`}><Plus aria-hidden />Nouvelle tâche</button>
@@ -382,7 +383,7 @@ function DayItems({ d, x, c, limit, compact = false, absences = true, onMore }: 
   );
 }
 
-type GridProps = { today: string; weekends: boolean; d: Days; c: Ctx; onDay: (x: string) => void; onCreate: (x: string) => void };
+type GridProps = { today: string; shown: (x: string) => boolean; first: number; d: Days; c: Ctx; onDay: (x: string) => void; onCreate: (x: string) => void };
 
 /**
  * 3 ou 5 mois en colonnes, hauteur adaptée au contenu. « Jours avec tâches » : un jour vide tient sur une ligne fine,
@@ -397,8 +398,8 @@ function Months({ n, day, allDays, ...p }: GridProps & { n: number; day: string;
   );
 }
 
-function MonthColumn({ month, allDays, today, weekends, d, c, onDay, onCreate }: GridProps & { month: string; allDays: boolean }) {
-  const days = visibleDays("trimestre", month).filter((x) => x.slice(0, 7) === month.slice(0, 7) && (weekends || !isWeekend(x)));
+function MonthColumn({ month, allDays, today, shown, d, c, onDay, onCreate }: GridProps & { month: string; allDays: boolean }) {
+  const days = visibleDays("trimestre", month).filter((x) => x.slice(0, 7) === month.slice(0, 7) && shown(x));
   const rows: ({ kind: "jour"; d: string } | { kind: "vide"; from: string; to: string; n: number })[] = [];
   for (const x of days) {
     const busy = (d.byDay.get(x)?.length ?? 0) > 0 || d.holidayOf.has(x) || d.absOf.has(x) || x === today;
@@ -419,13 +420,13 @@ function MonthColumn({ month, allDays, today, weekends, d, c, onDay, onCreate }:
           r.kind === "vide" ? (
             <li key={r.from}>
               <button onClick={() => onCreate(r.from)} title="Ajouter une tâche"
-                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : isWeekend(r.from) && r.n === 1 ? "bg-surface-2/30" : ""}`}>
+                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : c.isOff(r.from) && r.n === 1 ? "bg-surface-2/30" : ""}`}>
                 <span className="tabular-nums">{r.n === 1 ? `${dayName(r.from)} ${dayNum(r.from)}` : `${dayNum(r.from)} – ${dayNum(r.to)}`}</span>
                 <span>· {r.to < today ? "passé" : "libre"}</span>
               </button>
             </li>
           ) : (
-            <li key={r.d} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]" : r.d < today ? "past-hatch" : isWeekend(r.d) || d.holidayOf.has(r.d) ? "bg-surface-2/30" : ""}`}>
+            <li key={r.d} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]" : r.d < today ? "past-hatch" : c.isOff(r.d) || d.holidayOf.has(r.d) ? "bg-surface-2/30" : ""}`}>
               <button onClick={() => onDay(r.d)} aria-label={`Voir le ${longDate(r.d)}`} className="w-12 shrink-0 text-left">
                 <span className={`block text-xs ${r.d === today ? "font-medium text-accent" : "text-ink-3"}`}>{r.d === today ? "Auj." : dayName(r.d)}</span>
                 <span className={`grid size-7 place-items-center rounded-full tabular-nums ${r.d === today ? "bg-accent text-on-accent" : r.d < today ? "text-ink-3" : "text-ink"}`}>{dayNum(r.d)}</span>
@@ -443,9 +444,9 @@ function MonthColumn({ month, allDays, today, weekends, d, c, onDay, onCreate }:
   );
 }
 
-function MonthView({ day, today, weekends, d, c, onDay, onCreate }: GridProps & { day: string }) {
-  const weeks = monthGrid(day).map((w) => w.filter((x) => weekends || !isWeekend(x)));
-  const cols = weekends ? 7 : 5;
+function MonthView({ day, today, shown, first, d, c, onDay, onCreate }: GridProps & { day: string }) {
+  const weeks = monthGrid(day, first).map((w) => w.filter(shown));
+  const cols = weeks[0]!.length;
   const month = day.slice(0, 7);
   return (
     <div className="card overflow-hidden p-0">
@@ -461,7 +462,7 @@ function MonthView({ day, today, weekends, d, c, onDay, onCreate }: GridProps & 
             return (
               <div key={x} onClick={() => onCreate(x)} title="Cliquer pour ajouter une tâche ce jour-là"
                 className={`group flex min-h-28 cursor-pointer flex-col gap-1 border-r hairline p-1.5 transition-colors duration-200 last:border-r-0 hover:bg-surface-2/40
-                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]" : x < today ? "past-hatch" : isWeekend(x) || h ? "bg-surface-2/35" : ""}`}>
+                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]" : x < today ? "past-hatch" : c.isOff(x) || h ? "bg-surface-2/35" : ""}`}>
                 <div className="flex items-center justify-between gap-1 px-1">
                   <button onClick={(e) => { e.stopPropagation(); onDay(x); }} aria-label={`Voir le ${longDate(x)}`}
                     className={`grid size-7 place-items-center rounded-full text-sm tabular-nums transition-colors duration-200
@@ -541,7 +542,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
         <div />
         {days.map((x) => (
           <button key={x} onClick={() => onDay(x)}
-            className={`flex items-baseline gap-2 border-l hairline px-3 py-2 text-left ${x === today ? "bg-accent-soft/45" : x < today ? "past-hatch" : isWeekend(x) ? "bg-surface-2/35" : ""}`}>
+            className={`flex items-baseline gap-2 border-l hairline px-3 py-2 text-left ${x === today ? "bg-accent-soft/45" : x < today ? "past-hatch" : c.isOff(x) ? "bg-surface-2/35" : ""}`}>
             <span className={`text-sm ${x === today ? "font-medium text-accent" : x < today ? "text-ink-3" : "text-ink-2"}`}>{dayName(x)}</span>
             <span className={`grid size-7 place-items-center rounded-full tabular-nums ${x === today ? "bg-accent text-on-accent" : x < today ? "text-ink-3" : "text-ink"}`}>{dayNum(x)}</span>
           </button>
@@ -554,7 +555,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
             const h = d.holidayOf.get(x);
             const sub: Days = { ...d, byDay: new Map([[x, allDayOf(x)]]), absOf: new Map([[x, fullAbs(x)]]) };
             return (
-              <div key={x} onClick={() => onCreate(x, null)} className={`flex min-h-8 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${x === today ? "bg-accent-soft/20" : isWeekend(x) ? "bg-surface-2/35" : ""}`}>
+              <div key={x} onClick={() => onCreate(x, null)} className={`flex min-h-8 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${x === today ? "bg-accent-soft/20" : c.isOff(x) ? "bg-surface-2/35" : ""}`}>
                 {h && <HolidayTag h={h} />}
                 <DayItems d={sub} x={x} c={c} />
               </div>
@@ -572,7 +573,7 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
           {days.map((x) => {
             const isToday = x === today;
             return (
-              <div key={x} className={`relative border-l hairline ${isToday ? "bg-accent-soft/[0.14]" : isWeekend(x) || d.holidayOf.has(x) ? "bg-surface-2/35" : ""}`}>
+              <div key={x} className={`relative border-l hairline ${isToday ? "bg-accent-soft/[0.14]" : c.isOff(x) || d.holidayOf.has(x) ? "bg-surface-2/35" : ""}`}>
                 {d.split && halves.map((s) => <div key={s} aria-hidden className={`pointer-events-none absolute inset-y-0 cal-tint-${s}`} style={half(s)} />)}
                 {Array.from({ length: n }, (_, i) => {
                   const hr = i + h0;

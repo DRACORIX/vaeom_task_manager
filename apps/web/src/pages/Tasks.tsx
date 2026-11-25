@@ -1,8 +1,9 @@
 import { type Me, type MyTeam, type Task, formatDuration } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, Trash2, UserRound, Users, X } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, Trash2, UserRound, Users, X } from "lucide-react";
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { Archives } from "../components/Archives";
 import { ErrorText, PageHeader } from "../components/Form";
 import { Halftone } from "../components/Halftone";
 import { LabelBadge, cardGradient } from "../components/LabelBadge";
@@ -46,6 +47,8 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   const [pending, setPending] = useState<Move | null>(null);
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
+  // Vue « Archives » : tâches terminées archivées (délai réglé dans Compte), avec « Restaurer ».
+  const [archives, setArchives] = useState(false);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -81,10 +84,25 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
     if (t?.canEdit) request({ task: t, to });
   };
 
+  const archiveToggle = (
+    <button className="btn-secondary h-9" aria-pressed={archives} onClick={() => setArchives((a) => !a)}>
+      {archives ? <><ArrowLeft aria-hidden />Retour aux tâches</> : <><Archive aria-hidden />Archives</>}
+    </button>
+  );
+  if (archives) {
+    return (
+      <>
+        <PageHeader title={teamId ? "Archives de l'équipe" : "Mes archives"} actions={archiveToggle}
+          intro="Tâches faites ou annulées, rangées après le délai choisi par leur auteur (Compte → Affichage). Restaurer les remet dans les listes sans changer leur état." />
+        <Archives teamId={teamId} teamName={(id) => teams.data?.find((x) => x.id === id)?.name} />
+      </>
+    );
+  }
+
   return (
     <>
-      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"}
-        intro={`${teamId ? "Les tâches du calendrier de l'équipe, visibles de ses membres." : "Vos tâches personnelles, privées. Les tâches d'équipe sont dans le menu Équipe."} Glissez une carte d'une colonne à l'autre, ou utilisez les flèches.`} />
+      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"} actions={archiveToggle}
+        intro={`${teamId ? "Les tâches du calendrier de l'équipe, visibles de ses membres." : "Vos tâches personnelles, privées. Les tâches d'équipe sont dans le menu Équipe."} Glissez une carte d'une colonne à l'autre, ou utilisez les flèches. Les tâches terminées passent ensuite dans les Archives.`} />
       <form onSubmit={submit} className="mb-6 flex max-w-3xl gap-2">
         <input className="input" placeholder={teamId ? "Nouvelle tâche de l'équipe" : "Nouvelle tâche personnelle"} maxLength={200} value={title} disabled={!canAdd} onChange={(e) => setTitle(e.target.value)} aria-label="Titre de la nouvelle tâche" />
         <button className="btn-primary shrink-0" disabled={!canAdd || create.isPending || !title.trim()} title={!canAdd ? "Droit « Ajouter des tâches » requis dans cette équipe" : title.trim() ? undefined : "Saisissez d'abord un titre"}><Plus aria-hidden />Ajouter</button>

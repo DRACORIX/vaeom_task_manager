@@ -23,7 +23,7 @@ export function exportUser(db: Db, userId: number) {
   const tasks = all<Record<string, unknown> & { id: number }>(
     `SELECT t.id, t.title, t.description, t.status, t.important, t.due_date date, t.start_at startAt, t.end_at endAt,
             t.deadline_date deadlineDate, t.deadline_at deadlineAt, t.estimate_minutes estimateMinutes,
-            t.done_at doneAt, t.cancelled_at cancelledAt, tm.name team, t.created_at createdAt, t.updated_at updatedAt
+            t.done_at doneAt, t.cancelled_at cancelledAt, t.archived_at archivedAt, tm.name team, t.created_at createdAt, t.updated_at updatedAt
        FROM tasks t LEFT JOIN teams tm ON tm.id=t.team_id WHERE t.owner_id=? ORDER BY t.id`, userId,
   ).map(({ id, important, ...t }) => ({
     ...t,

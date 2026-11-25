@@ -16,7 +16,7 @@ import { Skeleton } from "../components/Skeleton";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useTaskHover } from "../components/TaskHover";
 import { useToast } from "../components/Toast";
-import { addDays, addMonths, dayName, dayNum, isWeekend, longDate, minutes, nowTime, periodLabel, range, startOfMonth, startOfWeek, weekDays } from "../lib/dates";
+import { addDays, addMonths, dayName, dayNum, isOffDay, longDate, minutes, nowTime, periodLabel, range, startOfMonth, startOfWeek, weekDays } from "../lib/dates";
 import { loadLevel } from "../lib/load";
 import { usePrefs } from "../lib/prefs";
 
@@ -62,9 +62,10 @@ export function Dashboard({ me }: { me: Me }) {
   const ctx = useQuery({ queryKey: ["calendar-context"], queryFn: api.calendarContext, staleTime: 60_000 });
   const today = ctx.data?.today ?? new Date().toISOString().slice(0, 10);
   const tz = ctx.data?.timezone ?? "Europe/Paris";
-  const week = range(startOfWeek(today), 7);
-  // Bandeau « semaine » : semaine civile ou fenêtre glissante (jour J à la colonne choisie), selon la préférence.
-  const shownDays = weekDays(today, prefs.weekStart, prefs.weekends, prefs.todayIndex);
+  // Semaine en cours depuis le premier jour choisi (même règle que le bilan calculé par le serveur).
+  const week = range(startOfWeek(today, prefs.firstDayOfWeek), 7);
+  // Bandeau « semaine » : semaine civile ou fenêtre glissante (jour J à la colonne choisie), jours ouvrables seulement si demandé.
+  const shownDays = weekDays(today, prefs.weekStart, prefs, prefs.todayIndex);
   const span0 = shownDays[0]! < week[0]! ? shownDays[0]! : week[0]!;
   const span1 = shownDays.at(-1)! > week[6]! ? shownDays.at(-1)! : week[6]!;
   const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: ctx.isSuccess });
@@ -72,8 +73,8 @@ export function Dashboard({ me }: { me: Me }) {
   const labels = useQuery({ queryKey: ["labels"], queryFn: () => api.labels(), staleTime: 60_000 });
   const upcoming = useQuery({ queryKey: ["reminders-upcoming"], queryFn: () => api.upcomingReminders(14) });
   const todayRem = useQuery({ queryKey: ["reminders-today"], queryFn: api.todayReminders, refetchInterval: 60_000 });
-  // Bilan de la semaine : calculé par le serveur sur mes tâches, il repart de zéro chaque lundi.
-  const summary = useQuery({ queryKey: ["semaine"], queryFn: api.weekSummary, enabled: ctx.isSuccess });
+  // Bilan de la semaine : calculé par le serveur sur mes tâches, il repart de zéro chaque premier jour de la semaine.
+  const summary = useQuery({ queryKey: ["semaine", prefs.firstDayOfWeek], queryFn: api.weekSummary, enabled: ctx.isSuccess && ready });
   const absences = useQuery({ queryKey: ["absences", span0, span1, undefined], queryFn: () => api.absences(span0, span1), enabled: ctx.isSuccess });
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [span, setSpan] = useState<"semaine" | "mois">("semaine");
@@ -126,7 +127,7 @@ export function Dashboard({ me }: { me: Me }) {
   })();
   const w = summary.data;
   const pct = w?.pct ?? 0;
-  const workdays = week.filter((x) => !isWeekend(x)).length;
+  const workdays = week.filter((x) => !isOffDay(x, prefs)).length;
   const todayLoad = loadLevel(d.plannedToday, dayLength);
   const openTask = (t: Task) => setDialog({ task: t });
   const teamOf = (t: Task) => teams.data?.find((x) => x.id === t.teamId)?.name;
@@ -140,7 +141,7 @@ export function Dashboard({ me }: { me: Me }) {
       <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-ink-2">{longDate(today)}</p>
-          <h1>{periodLabel("semaine", today)}</h1>
+          <h1>{periodLabel("semaine", today, prefs.firstDayOfWeek)}</h1>
         </div>
         <button className="btn-primary" onClick={() => setDialog({ draft: { date: today } })}><Plus aria-hidden />Nouvelle tâche</button>
       </header>
@@ -169,7 +170,7 @@ export function Dashboard({ me }: { me: Me }) {
           hv={hv} onToggle={(t) => toggle.mutate(t)} onAdd={() => setDialog({ draft: { date: today } })} />
       </div>
 
-      {/* 2. La semaine, jour par jour (week-ends et jour J selon les préférences) */}
+      {/* 2. La semaine, jour par jour (premier jour, jours ouvrables et jour J selon les préférences) */}
       <section aria-label="La semaine" className="card mb-5 p-4">
         <div className="mb-3 flex items-baseline justify-between px-1">
           <h2>{prefs.weekStart === "lundi" ? "La semaine" : "Les prochains jours"}</h2>
