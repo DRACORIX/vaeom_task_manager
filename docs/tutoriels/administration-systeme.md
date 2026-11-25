@@ -112,6 +112,8 @@ Il n'y a aucune porte dérobée, par conception. Deux solutions :
 - **Dans l'interface** : Admin → Audit (connexions, échecs, verrouillages, réinitialisations, mises à jour).
 - Les actions faites en console (`reset-admin`, `reset-mdp`) y apparaissent avec l'adresse `local` et le détail « console serveur ».
 - Conservation : 365 jours (purge au démarrage du serveur).
+- **Journal des requêtes** (Admin → Journal → onglet Requêtes) : chaque requête HTTP (route paramétrée, statut, durée, compte, IP, taille), plus les connexions, échecs, verrouillages et déconnexions. Base séparée `/var/lib/vaeom/journal.db` (WAL, 0640), écrite par lots d'au plus 500 lignes chaque seconde hors du traitement des requêtes. Rétention : `JOURNAL_RETENTION_DAYS` (90 jours par défaut, 1 à 365) **et** `JOURNAL_MAX_ROWS` lignes par table (2 000 000 par défaut, environ 250 Mo), purge par lots toutes les 10 minutes. Réglages facultatifs dans `/etc/vaeom/vaeom.env`, puis `sudo systemctl restart vaeom`. Un `journal.db` illisible ou d'une version plus récente est renommé `journal.db.<horodatage>.ecarte` et un journal neuf est créé : l'application démarre toujours.
+- **Temps réel** (`GET /api/events`) : au plus `EVENTS_MAX_PER_USER` connexions par personne (5 par défaut) et `EVENTS_MAX_TOTAL` pour l'instance (2000 par défaut ; `LimitNOFILE=8192` dans `vaeom.service`).
 - Journaux techniques des services : `sudo vaeom journaux app`, `maj` ou `caddy` (journald).
 
 ---
@@ -121,7 +123,7 @@ Il n'y a aucune porte dérobée, par conception. Deux solutions :
 ### 5.1 Ce qu'il faut sauvegarder
 | Élément | Contenu |
 |---|---|
-| `/var/lib/vaeom` | La base `vaeom.db`, les sauvegardes automatiques avant migration (`backups/`), les photos de profil |
+| `/var/lib/vaeom` | La base `vaeom.db`, les sauvegardes automatiques avant migration (`backups/`), les photos de profil, le journal des requêtes `journal.db` (facultatif : il n'est jamais restauré avec la base) |
 | `/etc/vaeom` | La configuration et le jeton de l'updater (secret) |
 | `/etc/caddy/certs` | Le certificat fourni et sa clé privée, s'il y en a un |
 

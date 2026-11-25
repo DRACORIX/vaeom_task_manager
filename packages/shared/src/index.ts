@@ -576,6 +576,24 @@ export const AuditEntry = z.object({
 });
 export type AuditEntry = z.infer<typeof AuditEntry>;
 
+// ── Journal des requêtes (journal.db) ───────────────────────────────
+export const JOURNAL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
+/** Une requête HTTP telle que journalisée : route paramétrée (jamais l'URL brute), aucun corps, cookie ni jeton. */
+export type JournalRequest = {
+  id: number; at: string; method: string; route: string; status: number; ms: number;
+  userId: number | null; user: string | null; ip: string | null; size: number | null;
+};
+/** Événement de sécurité recopié dans journal.db (connexions, échecs, verrouillages, pertes du journal…). */
+export type JournalEvent = { id: number; at: string; action: string; userId: number | null; actor: string | null; ip: string | null; detail: string };
+/** Page de résultats : `next` = curseur à renvoyer dans `avant` pour la page suivante (plus ancienne), null à la fin. */
+export type JournalPage<T> = { items: T[]; next: number | null };
+
+// ── Temps réel (GET /api/events) ────────────────────────────────────
+/** Événements poussés au navigateur : un simple signal, le client relit l'API (aucune donnée dans le flux). */
+export const LIVE_TYPES = ["notifications", "invitations", "tasks"] as const;
+export type LiveType = (typeof LIVE_TYPES)[number];
+export type LiveEvent = { type: LiveType };
+
 // ── Personnes (pastilles) ───────────────────────────────────────────
 /** Une personne telle qu'affichée en pastille : photo (URL servie par le serveur) ou initiales sur sa couleur. */
 export type Person = { id: number; name: string; initials: string; color: string; avatar: string | null };

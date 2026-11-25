@@ -1,11 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { type Db, now } from "./db.js";
 import { HttpError } from "./http.js";
+import { journalOf } from "./journal.js";
 
 export function audit(db: Db, req: FastifyRequest | null, action: string, detail = "", actor?: string | null) {
-  db.prepare("INSERT INTO audit(at,actor,action,ip,detail) VALUES(?,?,?,?,?)").run(
-    now(), actor ?? req?.user?.username ?? null, action, req?.ip ?? null, detail.slice(0, 500),
-  );
+  const who = actor ?? req?.user?.username ?? null;
+  db.prepare("INSERT INTO audit(at,actor,action,ip,detail) VALUES(?,?,?,?,?)").run(now(), who, action, req?.ip ?? null, detail.slice(0, 500));
+  // Recopié dans le journal complet (journal.db), avec l'identifiant tronqué : un identifiant tenté peut être un mot de passe mal placé.
+  journalOf(db)?.event({ action: action.slice(0, 64), userId: req?.user?.id ?? null, actor: who ? who.slice(0, 32) : null, ip: req?.ip?.slice(0, 64) ?? null, detail: detail.slice(0, 200) });
 }
 
 export function pruneAudit(db: Db, days = 365) {

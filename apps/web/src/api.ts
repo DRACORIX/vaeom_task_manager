@@ -1,5 +1,5 @@
 import type {
-  NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
+  NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, JournalEvent, JournalPage, JournalRequest, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
   TeamDetail, TeamSummary, UpdateStatus,
 } from "@vaeom/shared";
 
@@ -59,6 +59,9 @@ export const api = {
   updateCheck: () => req<UpdateStatus>("POST", "/api/admin/update/check"),
   updateApply: () => req<UpdateStatus>("POST", "/api/admin/update/apply"),
   audit: () => req<AuditEntry[]>("GET", "/api/admin/audit?limit=200"),
+  // Journal complet (journal.db) : filtres validés par le serveur ; `avant` = curseur de la page suivante.
+  journalRequests: (f: Record<string, string | number | undefined>) => req<JournalPage<JournalRequest>>("GET", `/api/admin/journal/requetes?${qs(f)}`),
+  journalEvents: (f: Record<string, string | number | undefined>) => req<JournalPage<JournalEvent>>("GET", `/api/admin/journal/evenements?${qs(f)}`),
   users: (q: string, offset: number, limit: number) =>
     req<AdminUserPage>("GET", `/api/admin/users?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),
   createUser: (b: CreateUserBody) => req<CreatedUser>("POST", "/api/admin/users", b),

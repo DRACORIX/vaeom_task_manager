@@ -29,7 +29,9 @@
 # Adresse officielle, puis autres adresses facultatives (VAEOM_ALIASES, ex. IP et nom court).
 {$VAEOM_DOMAIN} {$VAEOM_ALIASES} {
 	tls {$VAEOM_TLS}
-	encode zstd gzip
+	# Temps réel (GET /api/events, Server-Sent Events) : jamais compressé, sinon les signaux resteraient dans le tampon du compresseur.
+	@compressible not path /api/events
+	encode @compressible zstd gzip
 	header {
 		-Server
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -41,5 +43,14 @@
 	@autre not host {$VAEOM_DOMAIN}
 	redir @autre https://{$VAEOM_DOMAIN}{uri} permanent
 	# Application : boucle locale uniquement (127.0.0.1:8080), jamais exposée sur le réseau.
-	reverse_proxy 127.0.0.1:8080
+	# Flux temps réel : transmis sans mise en tampon (chaque signal part aussitôt). Pas de délai de lecture :
+	# le battement de l'application (25 s) garde la connexion active ; un rechargement de Caddy la coupe, le navigateur se reconnecte.
+	handle /api/events {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8080
+	}
 }

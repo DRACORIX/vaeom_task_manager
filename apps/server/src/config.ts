@@ -41,6 +41,12 @@ const Env = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug"]).default("info"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  // Journal des requêtes (journal.db, base séparée) : rétention en jours ET plafond de lignes par table.
+  JOURNAL_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90),
+  JOURNAL_MAX_ROWS: z.coerce.number().int().min(1000).max(20_000_000).default(2_000_000),
+  // Temps réel (GET /api/events) : connexions simultanées par utilisateur et pour toute l'instance.
+  EVENTS_MAX_PER_USER: z.coerce.number().int().min(1).max(20).default(5),
+  EVENTS_MAX_TOTAL: z.coerce.number().int().min(1).max(20_000).default(2000),
 });
 export type Config = z.infer<typeof Env>;
 

@@ -5,6 +5,7 @@ import { pruneAudit } from "./audit.js";
 import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, resetUserPassword, takeFirstAccess } from "./bootstrap.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
+import { openJournal } from "./journal.js";
 import { DowngradeError, migrate } from "./migrations.js";
 import { restoreIfRequested } from "./restore.js";
 
@@ -59,7 +60,9 @@ if (existsSync(join(cfg.DATA_DIR, FIRST_ACCESS_FILE))) {
 pruneAudit(db);
 db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOString());
 
-const app = await buildApp(cfg, db);
+// Journal des requêtes : base séparée dans DATA_DIR (même compte, mêmes droits), jamais bloquante au démarrage.
+const journal = openJournal(join(cfg.DATA_DIR, "journal.db"), { days: cfg.JOURNAL_RETENTION_DAYS, maxRows: cfg.JOURNAL_MAX_ROWS });
+const app = await buildApp(cfg, db, journal);
 await app.listen({ host: cfg.HOST, port: cfg.PORT });
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
