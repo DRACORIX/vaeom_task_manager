@@ -1,7 +1,7 @@
-import type { ChecklistItem, ChecklistItemInput, MyTeam, ReminderInput, Task } from "@vaeom/shared";
+import type { ChecklistItem, ChecklistItemInput, MyTeam, RecurrenceInput, ReminderInput, Task } from "@vaeom/shared";
 import { MAX_ASSIGNEES, MAX_CHECKLIST, REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, Check, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
+import { Bell, Check, CircleStop, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
@@ -11,6 +11,7 @@ import { EveryoneCheckbox } from "./EveryoneCheckbox";
 import { ErrorText, Field } from "./Form";
 import { InfoTip } from "./InfoTip";
 import { LabelBadge } from "./LabelBadge";
+import { RecurrenceEditor, ScopePrompt, defaultRecurrence, ruleProblem } from "./RecurrenceEditor";
 import { URGENCY } from "./Reminders";
 
 /** Proposition par défaut d'un rappel à date précise : demain (ou le jour de la tâche) à 9 h. Simple suggestion, modifiable. */
@@ -25,7 +26,7 @@ const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").to
 const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 480, 960];
 
 /** Paramètres facultatifs : chacun s'ajoute par un bouton « + … » et se retire par sa croix (qui vide ses valeurs). */
-type Key = "date" | "echeance" | "etiquettes" | "rappels" | "attribution" | "liste";
+type Key = "date" | "echeance" | "etiquettes" | "rappels" | "attribution" | "liste" | "repeter";
 const CHIPS: { key: Key; label: string }[] = [
   { key: "date", label: "Date" },
   { key: "echeance", label: "Échéance" },
@@ -33,6 +34,7 @@ const CHIPS: { key: Key; label: string }[] = [
   { key: "rappels", label: "Rappel" },
   { key: "attribution", label: "Attribuer" },
   { key: "liste", label: "Liste" },
+  { key: "repeter", label: "Répéter" },
 ];
 
 
@@ -98,6 +100,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     ["rappels", f.reminders.length > 0],
     ["attribution", f.assigneeIds.length > 0],
     ["liste", f.checklist.length > 0],
+    ["repeter", !!task?.seriesId],
   ] as [Key, boolean][]).filter(([, on]) => on).map(([k]) => k)));
   const [justOpened, setJustOpened] = useState<Key | null>(null);
   // Après le retrait d'une section, le focus revient sur son bouton « + … » (objet neuf : retirer deux fois la même relance l'effet).
@@ -106,6 +109,16 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   useEffect(() => {
     if (refocus) chips.current.get(refocus.key)?.focus();
   }, [refocus]);
+  // Répétition (ADR-009) : règle choisie ici ; pour une occurrence, celle de sa série (lue au serveur) tant qu'on n'y touche pas.
+  const series = useQuery({ queryKey: ["serie", task?.seriesId], queryFn: () => api.series(task!.seriesId!), enabled: !!task?.seriesId });
+  const [ruleEdit, setRule] = useState<RecurrenceInput | null>(null);
+  const rule = ruleEdit ?? series.data?.recurrence ?? null;
+  const ruleChanged = !!task && ruleEdit !== null && JSON.stringify(ruleEdit) !== JSON.stringify(series.data?.recurrence);
+  // Occurrence d'une série que je peux gérer : « cette occurrence seulement / et les suivantes », demandé dans la page.
+  const seriesEdit = !!series.data?.canEdit && !series.data.ended;
+  const seriesDelete = !!series.data?.canDelete && !series.data.ended;
+  const [scope, setScope] = useState<"enregistrer" | "supprimer" | null>(null);
+  const [stopAsk, setStopAsk] = useState(false);
   const [who, setWho] = useState(""); // recherche parmi les membres de l'équipe
   // Étiquettes du calendrier de la tâche : celles de l'équipe, ou les miennes (le serveur refuse tout mélange).
   const labels = useQuery({ queryKey: ["labels", f.teamId ?? "moi"], queryFn: () => api.labels(f.teamId ?? undefined) });
@@ -116,7 +129,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const members = useQuery({ queryKey: ["team", f.teamId], queryFn: () => api.team(f.teamId!), enabled: !!f.teamId });
   // Saisie modifiée et non enregistrée : on demande avant de fermer, de changer de page ou de quitter l'onglet.
   const [start] = useState(() => JSON.stringify(f));
-  const dirty = JSON.stringify(f) !== start;
+  const dirty = JSON.stringify(f) !== start || (task ? ruleChanged : ruleEdit !== null);
   const [leave, setLeave] = useState<(() => void) | null>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -134,14 +147,16 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     ?? (f.reminders.some((r) => r.anchor === "date" && !r.at) ? "Rappel à une date précise : indiquez la date et l'heure" : null)
     ?? (f.reminders.some((r) => r.repeat && !r.until) ? "Rappel répété : indiquez jusqu'à quand" : null)
     ?? (f.reminders.some((r) => r.repeat && r.until && (r.at ?? "") > `${r.until}T23:59`) ? "Rappel répété : la fin doit suivre le premier rappel" : null)
-    ?? (f.checklist.some((c) => !c.text.trim()) ? "Liste : un élément est vide (écrivez-le ou supprimez-le)" : null);
+    ?? (f.checklist.some((c) => !c.text.trim()) ? "Liste : un élément est vide (écrivez-le ou supprimez-le)" : null)
+    ?? (open.has("repeter") && !f.date ? "Une tâche récurrente demande une date" : null)
+    ?? (open.has("repeter") ? ruleProblem(rule) : null);
 
   const save = useMutation({
     mutationFn: () => {
       const content = { title: f.title, description: f.description, important: f.important, ...(canLabel ? { labelIds: f.labelIds } : {}) };
       const when = { ...timing, estimateMinutes: f.estimate };
       const checklist = checklistPayload(f.checklist, initialChecklist);
-      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders, checklist });
+      if (!task) return api.createTask({ ...content, ...when, teamId: f.teamId, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders, checklist, ...(open.has("repeter") && rule ? { recurrence: rule } : {}) });
       const p: Record<string, unknown> = { reminders: f.reminders };
       const status = f.done ? "fait" : task.status === "fait" ? "a_faire" : task.status;
       if (task.canEdit) Object.assign(p, content, { status });
@@ -158,6 +173,16 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     onSuccess: done,
   });
   const del = useMutation({ mutationFn: () => api.deleteTask(task!.id), onSuccess: done });
+  // Série : « cette occurrence et les suivantes » (modèle complet + règle), supprimer les suivantes, arrêter.
+  const following = useMutation({
+    mutationFn: () => api.editSeries(task!.seriesId!, { from: task!.id, task: {
+      title: f.title, description: f.description, important: f.important, ...timing, estimateMinutes: f.estimate, teamId: task!.teamId,
+      labelIds: f.labelIds, assigneeIds: f.teamId ? f.assigneeIds : [], reminders: f.reminders, checklist: f.checklist.map((c) => ({ text: c.text })), recurrence: rule!,
+    } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["serie"] }); done(); },
+  });
+  const delFollowing = useMutation({ mutationFn: () => api.deleteSeriesFrom(task!.seriesId!, task!.id), onSuccess: done });
+  const stop = useMutation({ mutationFn: () => api.stopSeries(task!.seriesId!), onSuccess: () => { qc.invalidateQueries({ queryKey: ["serie"] }); done(); } });
   // Droit de cocher sans droit de modifier : chaque coche part tout de suite (PATCH …/checklist/:itemId), hors du bouton Enregistrer.
   const [checks, setChecks] = useState<ChecklistItem[]>(initialChecklist);
   const toggle = useMutation({
@@ -166,7 +191,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     onError: (_e, { itemId, done }) => setChecks((l) => l.map((c) => (c.id === itemId ? { ...c, done: !done } : c))),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
   });
-  const guard = dirty && !save.isPending && !save.isSuccess && !del.isPending && !del.isSuccess;
+  const guard = dirty && ![save, del, following, delFollowing, stop].some((m) => m.isPending || m.isSuccess);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => guard && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
     if (!guard) return;
@@ -187,7 +212,9 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (f.title.trim() && !problem) save.mutate();
+    if (!f.title.trim() || problem) return;
+    if (task?.seriesId && seriesEdit) setScope("enregistrer");
+    else save.mutate();
   };
   const readOnly = !!task && !task.canEdit;
   const assignedToMe = !!task && task.assignees.some((a) => a.assigneeId === meId);
@@ -205,12 +232,21 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     : { anchor: "date", at: defaultAt(null), urgency: "normal" });
 
   // Qui peut ajouter / retirer chaque paramètre (le serveur revérifie tout).
-  const can: Record<Key, boolean> = { date: !lockedTime, echeance: !lockedTime, etiquettes: editLabels, rappels: true, attribution: canAssign, liste: editList };
+  const can: Record<Key, boolean> = { date: !lockedTime, echeance: !lockedTime, etiquettes: editLabels, rappels: true, attribution: canAssign, liste: editList, repeter: !task };
   const shown = (k: Key) => open.has(k) && (k !== "attribution" || canAssign);
   const add = (k: Key) => {
     setOpen((s) => new Set(s).add(k));
     setJustOpened(k);
     if (k === "rappels" && f.reminders.length === 0) set({ reminders: [newReminder()] });
+    if (k === "repeter") {
+      // Une répétition exige une date : celle du créneau choisi, sinon aujourd'hui (modifiable).
+      const date = f.date || draft?.date || new Date().toISOString().slice(0, 10);
+      if (!f.date) {
+        set({ date });
+        setOpen((s) => new Set(s).add("date"));
+      }
+      setRule((r) => r ?? defaultRecurrence(date));
+    }
   };
   // Retirer une section vide ses valeurs : date (avec heures et durée), échéance (avec heure)… timingProblem reste satisfait.
   const remove = (k: Key) => {
@@ -221,7 +257,9 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
       rappels: { reminders: [] },
       attribution: { assigneeIds: [] },
       liste: { checklist: [] },
+      repeter: {},
     };
+    if (k === "repeter") setRule(null);
     set(clear[k]);
     setOpen((s) => { const n = new Set(s); n.delete(k); return n; });
     setJustOpened(null);
@@ -406,8 +444,31 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     </Section>
   );
 
+  const repeatSection = shown("repeter") && (
+    <Section title="Répéter" onRemove={removable("repeter")} focusOnMount={justOpened === "repeter"}
+      hint={task && !seriesEdit ? (series.data?.ended ? "série arrêtée" : "lecture seule") : undefined}
+      info={<>
+        <p>Chaque occurrence est une vraie tâche : statut, liste, attributions et archivage propres. Elles sont créées jusqu'à 90 jours à l'avance.</p>
+        <p>En modifiant une occurrence, vous choisissez « cette occurrence seulement » ou « cette occurrence et les suivantes ».</p>
+      </>}>
+      {task && series.isPending && <p className="text-sm text-ink-3">Chargement de la série…</p>}
+      <ErrorText error={series.error} />
+      {rule && <RecurrenceEditor value={rule} onChange={setRule} date={f.date} teamId={f.teamId} disabled={!!task && !seriesEdit} />}
+      {task && seriesDelete && (stopAsk ? (
+        <div role="group" aria-label="Arrêter la série ?" className="flex flex-wrap items-center gap-2 rounded-lg bg-danger-soft p-2.5 text-sm">
+          <span>Plus aucune occurrence après aujourd'hui ; celles à venir non commencées sont retirées.</span>
+          <button type="button" className="btn-danger h-8" disabled={stop.isPending} onClick={() => stop.mutate()}><CircleStop aria-hidden />Arrêter</button>
+          <button type="button" className="btn-ghost h-8" onClick={() => setStopAsk(false)}><X aria-hidden />Annuler</button>
+        </div>
+      ) : (
+        <button type="button" className="btn-ghost h-8 px-2 text-sm text-danger" onClick={() => setStopAsk(true)}><CircleStop aria-hidden />Arrêter la série</button>
+      ))}
+    </Section>
+  );
+
   const groups = [
     (dateSection || deadlineSection) && <div className="space-y-4">{dateSection}{deadlineSection}</div>,
+    repeatSection,
     labelSection,
     reminderSection,
     assignSection,
@@ -472,7 +533,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
           {f.deadlineDate && <span className="flex items-center gap-1.5 text-sm text-ink-2"><Flag aria-hidden className="size-4" strokeWidth={1.5} />Échéance le {new Date(`${f.deadlineDate}T12:00:00Z`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" })}</span>}
         </div>
         {problem && <ErrorText error={new Error(problem)} />}
-        <ErrorText error={save.error ?? del.error} />
+        <ErrorText error={save.error ?? del.error ?? following.error ?? delFollowing.error ?? stop.error} />
         {asking ? (
           <div role="alertdialog" aria-label="Quitter sans enregistrer ?" className="pop sticky bottom-0 -mx-4 -mb-4 space-y-3 border-t-2 border-accent bg-accent-soft px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
             <p className="flex items-center gap-2 font-medium text-ink"><TriangleAlert aria-hidden className="size-5 text-accent" strokeWidth={1.75} />
@@ -483,12 +544,18 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
               <button type="button" className="btn-ghost text-danger" onClick={quit}><X aria-hidden />Quitter sans enregistrer</button>
             </div>
           </div>
+        ) : scope ? (
+          <ScopePrompt action={scope} pending={save.isPending || del.isPending || following.isPending || delFollowing.isPending}
+            onlyThis={scope === "enregistrer" && ruleChanged ? "La règle de répétition a changé : elle ne s'applique qu'à « cette occurrence et les suivantes »." : null}
+            onThis={() => { setScope(null); if (scope === "supprimer") del.mutate(); else save.mutate(); }}
+            onFollowing={(scope === "supprimer" ? seriesDelete : seriesEdit) ? () => { setScope(null); if (scope === "supprimer") delFollowing.mutate(); else following.mutate(); } : null}
+            onCancel={() => setScope(null)} />
         ) : (
         <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t hairline bg-surface px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6 sm:py-4">
           <button className="btn-primary" disabled={save.isPending || !f.title.trim() || !!problem}><Save aria-hidden />{task ? "Enregistrer" : "Ajouter"}</button>
           <button type="button" className="btn-ghost" onClick={requestClose}><X aria-hidden />Annuler</button>
           {task?.canDelete && (
-            <button type="button" className="btn-danger ml-auto" disabled={del.isPending} onClick={() => del.mutate()}><Trash2 aria-hidden />Supprimer</button>
+            <button type="button" className="btn-danger ml-auto" disabled={del.isPending} onClick={() => (task.seriesId && seriesDelete ? setScope("supprimer") : del.mutate())}><Trash2 aria-hidden />Supprimer</button>
           )}
         </div>
         )}

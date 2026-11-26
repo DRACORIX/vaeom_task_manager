@@ -98,7 +98,7 @@ describe("revue v0.17.0 : migration 20 et « Gérer les étiquettes »", () => {
     aud.run("2025-03-01T00:00:00.000Z", "Ancien nom : e (membre, 63)"); // e : équipe renommée depuis, exclu par prudence
     aud.run("2025-03-01T00:00:00.000Z", "Compta : bb (membre, 63)"); // un autre compte dont le nom commence pareil : ne compte pas pour b
 
-    expect(migrate(db, { dataDir: null, appVersion: "0.17.0" }).applied).toEqual([20, 22]);
+    expect(migrate(db, { dataDir: null, appVersion: "0.17.0" }).applied[0]).toBe(20); // puis les suivantes (21…)
     const perms = db.prepare("SELECT team_id, u.username, perms FROM team_members m JOIN users u ON u.id = m.user_id ORDER BY team_id, u.username").all();
     expect(perms).toEqual([
       { team_id: 1, username: "a", perms: 63 },

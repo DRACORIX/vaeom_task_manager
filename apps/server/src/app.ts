@@ -11,6 +11,7 @@ import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { safeEqual, security } from "./security.js";
 import { taskRoutes } from "./tasks.js";
+import { seriesRoutes } from "./recurrence.js";
 import { updateRoutes } from "./update.js";
 import { userRoutes } from "./users.js";
 import { teamRoutes } from "./teams.js";
@@ -70,6 +71,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   );
   await authRoutes(app, db, cfg);
   await taskRoutes(app, db);
+  await seriesRoutes(app, db);
   await updateRoutes(app, db, cfg);
   await auditRoutes(app, db);
   await userRoutes(app, db, cfg);

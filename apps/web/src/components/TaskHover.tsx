@@ -1,6 +1,6 @@
 import { type Task, formatDuration } from "@vaeom/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Ban, Bell, CalendarDays, Check, Flag, Flame, Hourglass, MoveRight, RotateCcw, SquareArrowOutUpRight, Trash2, UserRound, Users, X } from "lucide-react";
+import { Ban, Bell, CalendarDays, Check, Flag, Flame, Hourglass, MoveRight, Repeat, RotateCcw, SquareArrowOutUpRight, Trash2, UserRound, Users, X } from "lucide-react";
 import { type FocusEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
@@ -146,6 +146,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         <ul className="space-y-0.5 text-xs text-ink-3 [&_li]:flex [&_li]:items-start [&_li]:gap-1.5 [&_svg]:mt-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
           {t.deadlineDate && <li><Flag aria-hidden /><span>Échéance : {longDate(t.deadlineDate)}{t.deadlineTime && ` à ${t.deadlineTime}`}</span></li>}
           {t.estimateMinutes && <li><Hourglass aria-hidden /><span>Durée estimée : {formatDuration(t.estimateMinutes)}</span></li>}
+          {t.seriesId && <li><Repeat aria-hidden /><span>Récurrente : {t.recurrenceSummary ?? "série"}</span></li>}
           {t.reminders.length > 0 && <li><Bell aria-hidden /><span>{t.reminders.length} rappel{t.reminders.length > 1 ? "s" : ""} (visibles de vous seul)</span></li>}
           <li>{who(t.ownerId)}<span>Créée par {t.ownerId === meId ? "vous" : t.ownerName}{assignedOn(t.createdAt)}</span></li>
           {t.assignees.map((a) => (

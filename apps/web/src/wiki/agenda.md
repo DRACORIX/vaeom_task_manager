@@ -71,6 +71,9 @@ Le **(i)** d'une section affiche son aide. Détails, et listes de contrôle : [L
 
 **Annuler** ou `Échap` : rien n'est enregistré.
 
+## Tâches récurrentes
+Une tâche qui se répète porte une petite icône de **répétition** (deux flèches en boucle) ; le survol donne la règle (« Tous les jours ouvrés »). Chaque occurrence se déplace, se termine ou s'annule comme une tâche ordinaire. Voir [Les tâches](taches.md).
+
 ## Pastilles des personnes
 Une tâche qui concerne **quelqu'un d'autre que vous** (créée par une autre personne, attribuée, ou venant d'un calendrier partagé) porte la **pastille** de chaque personne : sa photo, ou ses initiales sur sa couleur. Plusieurs personnes : les pastilles se chevauchent de gauche à droite, de plus en plus serrées ; au-delà de 5, une seule pastille avec le nombre. Le survol donne les noms.
 

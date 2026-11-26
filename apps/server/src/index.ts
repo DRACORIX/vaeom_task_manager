@@ -9,6 +9,7 @@ import { openDb } from "./db.js";
 import { openJournal } from "./journal.js";
 import { DowngradeError, migrate } from "./migrations.js";
 import { restoreIfRequested } from "./restore.js";
+import { startSeriesSweeper } from "./recurrence.js";
 
 const cfg = loadConfig();
 mkdirSync(cfg.DATA_DIR, { recursive: true, mode: 0o700 });
@@ -67,10 +68,13 @@ const app = await buildApp(cfg, db, journal);
 await app.listen({ host: cfg.HOST, port: cfg.PORT });
 // Archivage des tâches terminées : un passage global par minute, par lots bornés (aucune boucle par personne).
 const stopArchives = startArchiveSweeper(db, (e) => app.log.error({ err: e }, "archivage des tâches en échec"));
+// Tâches récurrentes : occurrences prolongées sur l'horizon glissant, au démarrage puis toutes les heures, par lots bornés.
+const stopSeries = startSeriesSweeper(db, (e) => app.log.error({ err: e }, "prolongation des tâches récurrentes en échec"));
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, async () => {
     stopArchives();
+    stopSeries();
     await app.close();
     db.close();
     process.exit(0);

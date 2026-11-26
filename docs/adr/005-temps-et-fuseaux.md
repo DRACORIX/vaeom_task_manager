@@ -29,7 +29,7 @@ CDC §3-5 : échéances, blocs de temps, récurrence, curseur « maintenant ». 
 4. **Heures inexistantes ou ambiguës** :
    - option `disambiguation: "compatible"` : 02:30 au passage à l'heure d'été devient 03:30 ; 02:30 au passage à l'heure d'hiver prend la première occurrence ;
    - l'interface affiche une note quand l'heure a été décalée.
-5. **Récurrence** :
+5. **Récurrence** (remplacé pour les tâches par l'[ADR-009](009-taches-recurrentes.md) : occurrences matérialisées, règle fermée) :
    - règle RFC 5545 (`RRULE`) avec un `DTSTART` en heure murale et le fuseau ;
    - les occurrences sont **calculées dans le fuseau** (9 h reste 9 h toute l'année) et pas stockées ;
    - exceptions (`EXDATE`) et occurrences déplacées stockées à part ;
