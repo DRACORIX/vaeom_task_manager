@@ -4,7 +4,7 @@
 **Personnel → Mes tâches** présente vos tâches **personnelles** en quatre colonnes : **À faire**, **En cours**, **Fait** et **Annulée**. Les tâches d'une équipe sont dans son espace (menu **Équipe**, onglet Tâches), avec les mêmes colonnes.
 
 ## Créer une tâche
-Bouton **Nouvelle tâche**, en haut à droite. La fenêtre s'ouvre sur le **titre** et les **notes** ; le reste s'ajoute à la demande, voir « La fenêtre d'une tâche » ci-dessous. Une tâche sans date est « à planifier » : donnez-lui une date dans la fenêtre ou depuis l'agenda.
+Bouton **Nouvelle tâche**, tout à droite de la ligne de recherche. La fenêtre s'ouvre sur le **titre** et les **notes** ; le reste s'ajoute à la demande, voir « La fenêtre d'une tâche » ci-dessous. Une tâche sans date est « à planifier » : donnez-lui une date dans la fenêtre ou depuis l'agenda.
 
 ## Rechercher, trier, filtrer
 Au-dessus des colonnes :
@@ -13,6 +13,8 @@ Au-dessus des colonnes :
 - **Catégorie** : une étiquette, ou « Sans étiquette ».
 
 Pendant une recherche ou un filtre, le nombre de tâches trouvées s'affiche (« 3 tâches sur 12 »), avec **Effacer les filtres**. Les mêmes tri et catégorie existent sur le tableau de bord.
+
+À droite de cette ligne : **Archives** (voir plus bas) puis **Nouvelle tâche**. Sur un écran étroit, les deux boutons passent ensemble à la ligne.
 
 ## La fenêtre d'une tâche
 En haut : le **titre**, puis les **notes** (facultatives) et, si vous pouvez choisir, le **calendrier** (le vôtre ou celui d'une équipe). Ensuite, des boutons ajoutent seulement ce dont vous avez besoin :
@@ -59,13 +61,17 @@ En **modifiant une occurrence**, la fenêtre demande :
 - **Cette occurrence seulement** : seule cette tâche change ;
 - **Cette occurrence et les suivantes** : cette tâche et les suivantes **non commencées** (à faire, jamais modifiées, cochées ni acceptées) sont recréées avec les nouvelles valeurs et la nouvelle règle. Celles déjà commencées restent telles quelles. Changer la règle n'est possible qu'avec ce choix.
 
-**Supprimer** une occurrence propose de même « cette occurrence seulement » (la date n'est jamais recréée) ou « et les suivantes » (sauf celles déjà faites ; la série s'arrête). **Arrêter la série**, dans la section Répéter, retire les occurrences à venir non commencées.
+**Supprimer** une occurrence propose de même « cette occurrence seulement » (la date n'est jamais recréée) ou « et les suivantes » (sauf celles déjà faites ; la série s'arrête). **Arrêter la série**, dans la section Répéter, retire les occurrences à venir non commencées ; les occurrences passées et celles déjà commencées restent.
 
-**Qui peut quoi** : chaque occurrence suit les droits d'une tâche. Gérer la série d'une équipe demande « Modifier » et « Ajouter » (modifier les suivantes) ou « Supprimer » (supprimer les suivantes, arrêter) ; celle d'un calendrier personnel, son seul propriétaire. Une personne attribuée à une série n'est prévenue qu'une fois ; **accepter une occurrence accepte aussi les suivantes**.
+Une occurrence porte une petite icône de **répétition** (deux flèches en boucle), sur sa carte comme dans l'agenda ; le survol donne la règle (« Tous les jours ouvrés »).
+
+**Qui peut quoi** : chaque occurrence suit les droits d'une tâche. Gérer la série d'une équipe demande « Modifier » et « Ajouter des tâches » (modifier les suivantes) ou « Supprimer, annuler, archiver » (supprimer les suivantes, arrêter) ; celle d'un calendrier personnel, son seul propriétaire. Une personne attribuée à une série n'est prévenue qu'une fois ; **accepter une occurrence accepte aussi les suivantes**.
+
+Une tâche existante ne peut pas (encore) devenir récurrente : la répétition se choisit à la création.
 
 ## Ce que montre une carte
 - le titre, et le début des **notes** ;
-- la date, les **horaires**, l'**échéance**, la **durée estimée**, le nombre de **rappels**, la progression de la **liste** (« 3/5 »), l'**équipe** ;
+- la date, les **horaires**, l'**échéance**, la **durée estimée**, le nombre de **rappels**, la progression de la **liste** (« 3/5 »), l'**équipe**, l'icône de **répétition** d'une tâche récurrente ;
 - toutes les **étiquettes**, et un léger dégradé de la couleur de la première ;
 - en bas : **qui a créé la tâche**, et les actions.
 
@@ -88,15 +94,17 @@ Une tâche abandonnée n'a rien à faire dans « En cours ». Glissez-la dans **
 ## Supprimer
 La corbeille demande une confirmation. Pour garder une trace, préférez la colonne **Annulée** (ou **Annuler la tâche** au survol dans l'agenda) : la tâche reste visible, barrée, hors statistiques, et se rétablit en un clic.
 
+Dans une **équipe**, annuler, archiver ou supprimer la tâche **d'un autre** demande le droit « Supprimer, annuler, archiver » ; pour **la vôtre**, « Ajouter des tâches » suffit. Sans ce droit, les boutons n'apparaissent pas. Détail : [Travailler en équipe](equipe.md).
+
 ## Confirmations
 Une notification (« Tâche déplacée… », « Tâche marquée faite ») ne s'affiche **qu'après la réponse du serveur**, et seulement si la tâche renvoyée porte bien le changement. Sinon, un message d'erreur l'indique : rien n'est annoncé comme fait sans l'être.
 
 ## Archives
 **Archivage automatique** : une tâche **faite** ou **annulée** quitte les listes, l'agenda et le tableau de bord après un délai : **1 semaine** par défaut, réglable dans **Compte → Affichage** (immédiatement, 1 heure, 1 jour, 1 semaine, 1 mois). Le délai compte à partir du moment où elle est terminée ; pour une tâche d'équipe, c'est le réglage de **son auteur** qui s'applique. Le serveur fait ce rangement (environ une fois par minute).
 
-**Archiver à la main** : le bouton **Archiver** (boîte) en bas de la carte range tout de suite la tâche, terminée ou non. Une notification le confirme, avec **Annuler l'action** pour la remettre aussitôt. Il faut le droit « Modifier » ; le bouton n'apparaît pas sinon. Si la tâche n'était pas terminée, les personnes qui y sont attribuées reçoivent une notification « Tâche archivée par … ».
+**Archiver à la main** : le bouton **Archiver** (boîte) en bas de la carte range tout de suite la tâche, terminée ou non. Une notification le confirme, avec **Annuler l'action** pour la remettre aussitôt. Le bouton n'apparaît que si vous pouvez archiver la tâche : la vôtre, ou celle d'un calendrier partagé avec « Modifier » ; dans une équipe, la vôtre avec « Ajouter des tâches », celle d'un autre avec « Supprimer, annuler, archiver ». Si la tâche n'était pas terminée, les personnes qui y sont attribuées reçoivent une notification « Tâche archivée par … » ; elle disparaît de leur cloche si la tâche est restaurée avant qu'elles l'aient lue.
 
-Le bouton **Archives**, sur la ligne au-dessus des colonnes, les affiche, la plus récente d'abord. **Restaurer** remet la tâche dans les listes **sans changer son état**. Une tâche faite ou annulée repartira aux archives après un nouveau délai (au moins une heure) ; une tâche encore ouverte (archivée à la main) n'y retourne jamais d'elle-même. Il faut le droit « Modifier » sur le calendrier. Pour reprendre une tâche terminée, déplacez-la ensuite dans **À faire** : une tâche rouverte n'est plus archivée.
+Le bouton **Archives**, à droite de la ligne de recherche, les affiche, la plus récente d'abord ; le lien d'une notification « Tâche archivée » (adresse `/taches?vue=archives`) y mène directement. Une tâche archivée est en **lecture seule** : pour la modifier, la cocher ou y répondre, restaurez-la d'abord ; vous pouvez en revanche la supprimer. **Restaurer** remet la tâche dans les listes **sans changer son état**. Une tâche faite ou annulée repartira aux archives après un nouveau délai (au moins une heure) ; une tâche encore ouverte (archivée à la main) n'y retourne jamais d'elle-même. Il faut le droit « Modifier » sur le calendrier (ou être l'auteur de la tâche) ; sinon le bouton est grisé. Pour reprendre une tâche terminée, déplacez-la ensuite dans **À faire** : une tâche rouverte n'est plus archivée.
 
 Une tâche archivée n'envoie plus de rappels et n'est plus proposée dans « C'est passé : qu'en faites-vous ? ». Les archives ne suppriment rien : la tâche reste dans l'export de vos données et compte dans le bilan de la semaine.
 

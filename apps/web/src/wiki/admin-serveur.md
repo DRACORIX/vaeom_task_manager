@@ -11,7 +11,7 @@ Toutes les commandes passent par `vaeom` (installée avec l'application) : `vaeo
 | Revoir les identifiants de l'installation (une seule fois) | `sudo vaeom premier-acces` |
 | Admin local : mot de passe perdu ou compte bloqué | `sudo vaeom reset-admin`, puis coller la clé de récupération |
 | Autre compte : mot de passe perdu ou compte bloqué | `sudo vaeom reset-mdp <identifiant>` |
-| État des services, version, santé | `sudo vaeom statut` |
+| État des services (dont la surveillance du certificat), version, santé | `sudo vaeom statut` |
 | Journaux (application, mises à jour, HTTPS, certificat) | `sudo vaeom journaux app` (ou `maj`, `caddy`, `certs`) |
 | Journaux : suivre en direct, plus de lignes, depuis une date | `sudo vaeom journaux app -f`, `-n 500`, `--since -1h` ou `--since "2026-11-24 08:00"` |
 
@@ -24,14 +24,15 @@ Tout est inscrit au journal.
 
 ## Certificat HTTPS
 Un **administrateur** renouvelle le certificat depuis **Administration → Certificat**, sans accès au serveur :
-1. glisser le certificat, la clé privée (non chiffrée) et la chaîne, au format PEM (ou une chaîne complète) ;
-2. lire l'aperçu : noms couverts, émetteur, dates, empreinte ; les erreurs bloquent, les avertissements informent ;
-3. confirmer si l'**autorité change** ou si l'installation **quitte le certificat interne ou Let's Encrypt**, puis *Installer*.
+1. glisser le certificat, la clé privée (non chiffrée) et la chaîne, au format PEM (ou une chaîne complète), ou **Choisir des fichiers…** ; le rôle de chaque fichier est reconnu à son contenu ;
+2. lire l'aperçu : noms couverts, émetteur, dates, empreinte, chaîne ; les **erreurs** bloquent (clé qui ne correspond pas, adresse officielle non couverte, moins de 7 jours de validité, algorithme faible, certificat qui n'est pas prévu pour un serveur), les **avertissements** informent (moins de 30 jours, autre adresse non couverte, autorité inconnue du serveur, chaîne remise dans l'ordre) ;
+3. confirmer si l'**autorité change** ou si l'installation **quitte le certificat interne ou Let's Encrypt** (il ne sera plus renouvelé automatiquement) ; le bouton *Installer* s'active alors après 5 secondes.
 
-Le serveur revérifie tout, installe le certificat, recharge HTTPS et contrôle le résultat ; en cas de problème, **l'ancien certificat revient seul** (« retour arrière »). La page suit l'avancement en direct ; le journal garde l'empreinte et les dates, jamais la clé.
+Le serveur revérifie tout, installe le certificat, recharge HTTPS et contrôle le résultat ; en cas de problème, **l'ancien certificat revient seul** (« retour arrière »). La page suit l'avancement en direct : installé, refusé (rien n'a changé), retour arrière, ou échec critique. Le journal garde l'empreinte et les dates, jamais la clé. Le rechargement coupe le temps réel quelques secondes ; les navigateurs se reconnectent seuls.
 
-- La page indique « **Composant d'installation absent** » tant que `sudo bash install.sh` n'a pas été relancé après la mise à jour qui apporte cette fonction.
-- Format PFX : pas encore pris en charge, le convertir en PEM.
+- La page indique « **Composant d'installation absent** » tant que `sudo bash install.sh` n'a pas été relancé après la mise à jour en v0.18.0. Vérifier ensuite avec `sudo vaeom statut` (ligne `vaeom-certs.path`).
+- Suivre ce que fait le serveur : `sudo vaeom journaux certs`.
+- Format PFX : pas encore pris en charge, le convertir en PEM (la page donne la commande).
 - **Échec critique** (rare : même l'ancien certificat ne repart pas) : en console, `sudo bash install.sh` avec les fichiers du certificat (voir le guide d'administration système).
 
 ## Sauvegarder

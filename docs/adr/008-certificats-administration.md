@@ -5,7 +5,9 @@
 
 Implémentation : `deploy/certs/verif.mjs` (validations 2 à 9, module sans dépendance partagé par root et l'application),
 `deploy/certs/vaeom-certs.mjs` (composant root), `deploy/systemd/vaeom-certs.{service,path}`, `deploy/install.sh`,
-`apps/server/src/certs.ts` (routes), `apps/web/src/pages/Certificate.tsx` (Administration → Certificat).
+`apps/server/src/certs.ts` (routes), `apps/web/src/pages/Certificate.tsx` (Administration → Certificat). Livrée en
+v0.18.0 ; sur un serveur existant, `install.sh` doit être relancé une fois pour installer le composant root. Variable
+`CERTS_DIR` de l'application : dossier de l'état et de la zone d'attente (`/var/lib/vaeom-certs` par défaut).
 
 ## Décisions (validation humaine du 2026-11-26)
 1. **Option 4 (`.path`)**, pas de polkit : le compte `vaeom` ne reçoit aucun droit nouveau.
@@ -83,7 +85,7 @@ Options **4 + 6**, avec un seul composant root partagé.
 ### Composant root (`vaeom-certs.service`, oneshot, déclenché par `vaeom-certs.path`)
 - `vaeom-certs.path` : `PathExists=/var/lib/vaeom-certs/attente/demande.json` ; `vaeom-certs.service` : `Type=oneshot`, `TimeoutStartSec=300` (pire cas avec retour arrière), limite de démarrages (ex. 5 en 10 min).
 - Script installé par `install.sh` dans `/usr/local/libexec/vaeom-certs/` (`vaeom-certs.mjs` et `verif.mjs`, `root:root`, dossier 0755). **Jamais** exécuté depuis `/opt/vaeom/releases` (écrit par `vaeom-maj`) : sinon l'updater deviendrait root. Il change seulement quand `install.sh` est relancé.
-- Durcissement : `ProtectSystem=strict`, `ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs /etc/vaeom`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_NET_BIND_SERVICE` (voir les précisions), `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (D-Bus pour recharger Caddy, boucle locale pour le contrôle HTTPS), `SystemCallFilter=@system-service`, `MemoryMax=128M`.
+- Durcissement : `ProtectSystem=strict`, `ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs /etc/vaeom`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_NET_BIND_SERVICE` (voir les précisions), `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (D-Bus pour recharger Caddy, boucle locale pour le contrôle HTTPS), `SystemCallFilter=@system-service`, `IPAddressAllow=localhost`, `MemoryMax=192M`, `TasksMax=32`.
 - Un seul traitement à la fois (verrou exclusif dans `/var/lib/vaeom-certs`, en plus de systemd).
 
 ### Validation par root (toutes bloquantes, sauf mention)

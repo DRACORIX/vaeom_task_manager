@@ -21,10 +21,16 @@ Vous regardez une tâche d'équipe sur laquelle vous n'avez pas ce droit (par ex
 Vérifiez que vous regardez le bon calendrier : votre agenda personnel (**Personnel → Mon agenda**) ou celui d'une équipe (menu **Équipe**), et la boîte **Calendriers affichés** au-dessus de la grille ; vérifiez aussi la case **Jours ouvrables seulement** du menu **Affichage** (elle masque vos jours non travaillés). Une tâche faite ou annulée depuis un moment, ou archivée à la main, est peut-être dans les **Archives** (Mes tâches → Archives).
 
 ### Je ne trouve plus où ajouter une date, un rappel ou une liste
-Dans la fenêtre d'une tâche, seuls le titre et les notes sont affichés d'office. Les boutons **+ Date**, **+ Échéance**, **+ Étiquettes**, **+ Rappel**, **+ Attribuer** et **+ Liste**, sous les notes, ajoutent chaque section. Voir [Les tâches](taches.md).
+Dans la fenêtre d'une tâche, seuls le titre et les notes sont affichés d'office. Les boutons **+ Date**, **+ Échéance**, **+ Étiquettes**, **+ Rappel**, **+ Attribuer**, **+ Liste** et **+ Répéter**, sous les notes, ajoutent chaque section. Voir [Les tâches](taches.md).
 
 ### Je ne peux pas cocher la liste d'une tâche d'équipe
-Il faut le droit « Modifier » sur le calendrier de l'équipe, ou être attribué à la tâche. Demandez au responsable.
+Il faut le droit « Modifier » sur le calendrier de l'équipe, ou être attribué à la tâche. Demandez au responsable. Si la tâche est **archivée**, elle est en lecture seule : restaurez-la d'abord.
+
+### Je ne vois pas « Annuler » ni « Archiver » sur une tâche d'équipe
+Pour la tâche d'un collègue, il faut le droit « Supprimer, annuler, archiver (tâches des autres) » ; pour la vôtre, « Ajouter des tâches » suffit. Voir [Travailler en équipe](equipe.md).
+
+### Comment créer une tâche qui revient chaque semaine ?
+À la création, **+ Répéter** : fréquence, jours, fin. Voir [Les tâches](taches.md), « Tâches récurrentes ».
 
 ### L'heure affichée est décalée
 L'agenda suit le **fuseau de l'entreprise** (indiqué en bas de l'agenda), pas celui de votre ordinateur. Si vous êtes en déplacement, c'est normal.

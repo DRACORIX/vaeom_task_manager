@@ -2,6 +2,71 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.18.0f — 2026-11-26
+**Tâches récurrentes, droits fins dans les tâches d'équipe, temps réel partout, certificat HTTPS changé depuis l'administration, export JSON du journal**
+- **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour. Il installe le composant root du certificat ([ADR-008](docs/adr/008-certificats-administration.md)) : programme `/usr/local/libexec/vaeom-certs/` (`vaeom-certs.mjs`, `verif.mjs`, `root:root`), unités `vaeom-certs.service` (oneshot root durci) et `vaeom-certs.path` (surveillance de la zone d'attente), zone `/var/lib/vaeom-certs` (`root:vaeom` 0750, `attente/` `vaeom` 0700, `travail/` root 0700) et `/etc/caddy/certs` toujours créé (`root:caddy` 0750). Il met aussi à jour `vaeom.service` (écriture dans `/var/lib/vaeom-certs/attente` seulement ; `/var/lib/vaeom-certs/travail` et `/etc/caddy/certs` inaccessibles) et la commande `vaeom` (`vaeom journaux certs`, `vaeom statut` avec `vaeom-certs.path`). Sans cette relance, tout fonctionne sauf *Administration → Certificat*, qui affiche « Composant d'installation absent ».
+- **La v0.17.0 n'a jamais été publiée** : cette version l'inclut. Depuis la v0.16.0, appliquer aussi les notes de la v0.17.0 ci-dessous (migration 20).
+- **Migrations 21 et 22 à la mise à jour** (base sauvegardée avant, comme toujours) : tables des tâches récurrentes, index des notifications par tâche.
+
+**Corrigé**
+- Notification « Tâche archivée » : le lien ouvre directement la vue Archives (`/taches?vue=archives`) au lieu de la page Tâches.
+- Notification « droits » d'un partage de calendrier : le droit s'y appelle toujours « Supprimer » (le nouveau libellé des équipes ne s'y applique pas).
+- Page Journal : toutes les actions inscrites ont un libellé lisible (comptes supprimés ou exportés, sous-administrateurs, photos de profil, partages de calendrier, motifs d'absence, mises à jour, pertes du journal…) ; nouvelles familles de filtre « Partages de calendrier », « Photos de profil », « Mises à jour », « Absences ».
+
+**Ajouté**
+- **Tâches récurrentes** ([ADR-009](docs/adr/009-taches-recurrentes.md)) : « + Répéter » dans la fenêtre de création d'une tâche (une date est demandée).
+  - Fréquences : chaque jour (tous les 1 à 31 jours, option **jours ouvrés seulement**), chaque semaine (1 à 52 semaines, jours choisis, « Du lundi au vendredi » en un clic), chaque mois (1 à 12 mois : le 15, le 2e mardi, le dernier vendredi, le premier ou le dernier jour ouvré ; le 31 devient le dernier jour d'un mois plus court), chaque année (1 à 10 ans).
+  - Jours ouvrés : jours non travaillés de la personne (série personnelle) ou samedi et dimanche (série d'équipe), plus les jours fériés de l'instance ; les jours non ouvrés sont sautés, pas décalés.
+  - Fin de la série : jamais, jusqu'au …, ou après N fois (1 000 au plus).
+  - Résumé en clair (« Toutes les semaines le mardi et le jeudi, jusqu'au 31/12/2026 ») et 5 prochaines dates, calculés par le serveur.
+  - Chaque occurrence est une vraie tâche (statut, liste, attributions, archivage), créée jusqu'à **90 jours** à l'avance ; le serveur prolonge les séries au démarrage puis toutes les heures.
+  - Modifier ou supprimer une occurrence : **Cette occurrence seulement** ou **Cette occurrence et les suivantes** (les suivantes non commencées sont recréées avec les nouvelles valeurs ; une occurrence supprimée seule n'est jamais recréée). **Arrêter la série** retire les occurrences à venir non commencées.
+  - Personnes attribuées : prévenues une fois ; accepter une occurrence accepte aussi les suivantes.
+  - Icône de répétition (le survol donne la règle) sur les cartes de la page Tâches et dans l'agenda.
+- **Droits fins dans une tâche d'équipe** ([ADR-004](docs/adr/004-modele-de-droits.md)) :
+
+  | Action | Sa tâche | Tâche d'un autre |
+  |---|---|---|
+  | Modifier | toujours | « Modifier » |
+  | Replanifier | toujours | « Replanifier » |
+  | Annuler, archiver, supprimer | avec « Ajouter » ou « Supprimer » | « Supprimer » |
+  | Restaurer | toujours | « Modifier » |
+
+  - Le droit 16 s'appelle désormais « **Supprimer, annuler, archiver (tâches des autres)** ». Tâche personnelle (calendrier partagé) : règles inchangées (annuler et archiver = « Modifier », supprimer = « Supprimer »).
+  - **Tâche archivée = lecture seule** tant qu'elle n'est pas restaurée (modifier, cocher, répondre à une attribution, annuler : 409) ; la supprimer reste permise (ménage des archives).
+  - Les boutons **Annuler** (ou Rétablir) et **Archiver** n'apparaissent qu'avec le droit correspondant ; **Restaurer** est grisé sans lui.
+  - Droits par défaut d'un nouveau membre : **voir, ajouter et modifier** (au lieu de voir et ajouter) ; un responsable repassé membre les reçoit aussi.
+- **Équipes** : **Ouvrir l'espace de l'équipe** en haut à droite ; **Supprimer l'équipe** en bas à droite, avec un récapitulatif et un compte à rebours de 5 s. **Nommer responsable** et **Repasser membre** demandent une confirmation (droits avant et après, la personne est prévenue) ; **Retirer** aussi, avec 5 s de compte à rebours. Échap ou **Annuler** abandonne.
+- **Pages Tâches** : **Archives** et **Nouvelle tâche** à droite, sur la ligne de la recherche ; l'adresse `/taches?vue=archives` ouvre directement les archives.
+- **« Tout le monde »** en tête de la liste « Attribuer à » : coche ou décoche tous les membres attribuables (pas seulement ceux affichés par la recherche) ; désactivée au-delà de 20 personnes, la limite du serveur.
+- **Temps réel partout** : après toute modification réussie d'une tâche, d'une équipe (membres, droits, nom), d'une étiquette, d'une absence ou d'un partage de calendrier, les personnes concernées voient le changement sans recharger (listes, agenda, tableau de bord, archives, rappels, pages des équipes, absences).
+- **Certificat HTTPS depuis l'administration** (*Administration → Certificat*, administrateur seulement, [ADR-008](docs/adr/008-certificats-administration.md)) :
+  - dépôt PEM par glisser-déposer ou choix de fichiers (certificat, clé privée non chiffrée, chaîne, ou chaîne complète en un fichier ; rôle de chaque fichier reconnu à son contenu) ;
+  - aperçu : sujet, noms couverts, émetteur, dates, empreinte SHA-256, chaîne ; erreurs bloquantes (clé qui ne correspond pas, adresse officielle non couverte, moins de 7 jours de validité, algorithme faible, certificat d'autorité ou sans usage serveur) et avertissements (moins de 30 jours, autre adresse non couverte, autorité inconnue du serveur, chaîne remise dans l'ordre) ;
+  - confirmation, puis 5 s d'attente, si l'**émetteur change** ou si l'installation **quitte le certificat interne ou Let's Encrypt** ;
+  - installation par le composant root, qui revérifie tout, recharge Caddy, contrôle le certificat présenté et `/healthz`, avec **retour arrière automatique** en cas d'échec ; suivi en direct dans la page ;
+  - PFX / PKCS#12 : plus tard (la page indique comment le convertir en PEM) ;
+  - console : `sudo vaeom journaux certs`, `sudo vaeom statut` (montre aussi `vaeom-certs.path`).
+- **Export du journal en JSON** (Administration → Journal) : choix **CSV** ou **JSON** à côté du bouton **Exporter**, pour les requêtes comme pour les événements.
+
+**Sécurité**
+- Droits des tâches calculés en un seul endroit (`task-rights.ts`) ; nouveaux indicateurs `Task.canCancel` et `Task.canRestore`, `canEdit`, `canReschedule`, `canLabel`, `canCheck`, `canArchive` faux pour une tâche archivée ; chaque route revérifie (annuler ou rétablir, archiver, supprimer : 403 sans le droit ; archivée : 409).
+- Temps réel : un signal ne part qu'après une réponse 2xx, vers qui voyait l'objet avant l'écriture et qui le voit après ; jamais vers qui ne le voit ni avant ni après ; une requête refusée ne signale rien. Le signal ne contient aucune donnée (le navigateur relit l'API, droits appliqués).
+- Notification « Tâche archivée » encore non lue : supprimée de chaque cloche quand la tâche est restaurée.
+- Tâches récurrentes : règle fermée validée par le serveur (`.strict()`, bornes partout, dates 2000 à 2199), génération bornée (150 occurrences par série et par passage, 1 000 séries par passage) et idempotente (une seule occurrence par date) ; gérer la série d'une équipe demande « Modifier » et « Ajouter » (modifier les suivantes) ou « Supprimer » (supprimer les suivantes, arrêter), celle d'un calendrier personnel son seul propriétaire ; série invisible = 404 ; audit `tache.serie_creee`, `tache.serie_modifiee`, `tache.serie_supprimee`, `tache.serie_arretee` par identifiants et nombres seulement.
+- Certificat : nouvelle frontière **vaeom → root** limitée à un dépôt de fichiers à noms fixes (aucun droit polkit, aucun socket), décrite dans l'ADR-008 et le [modèle de menaces](docs/securite/MODELE-MENACES.md). Routes `GET /api/admin/certificat`, `POST /api/admin/certificat/analyse` (30 par 10 min) et `POST /api/admin/certificat` (10 par heure) réservées à l'administrateur, corps de 200 Kio au plus ; la clé n'est jamais renvoyée, journalisée ni écrite en base. Audit : `certificat.depose`, puis `certificat.installe`, `certificat.refuse`, `certificat.retour_arriere` ou `certificat.echec_critique` (empreinte, sujet, émetteur, dates, confirmations).
+- Export JSON du journal : mêmes contrôles que le CSV (administrateur seul, filtres stricts, 100 000 lignes, 120 s, un export à la fois) ; chaque objet passe par `JSON.stringify` (fichier toujours valide) ; l'audit `journal.export` indique le format.
+
+**Technique**
+- Migration 21 (`taches-recurrentes`) : tables `task_series` (règle, tâche modèle, dates de début et de fin, curseur `generated_until`, arrêt) et `task_series_skips` (occurrences supprimées seules) ; colonnes `tasks.series_id`, `tasks.series_date` ; index `task_series_extend`, `task_series_owner`, `task_series_team` et index unique partiel `tasks_series(series_id, series_date)`. Migration 22 (`notifications-par-tache`) : index `notifications_task(task_id)` (restauration, retrait d'une attribution, suppression en cascade sans parcourir la table).
+- API des séries : `GET /api/series/:id`, `POST /api/series/apercu`, `PUT /api/series/:id/suivantes`, `DELETE /api/series/:id/occurrences/:taskId`, `POST /api/series/:id/arreter` ; `recurrence` dans `POST /api/tasks` ; `Task.seriesId`, `Task.recurrenceSummary`. Règle et résumé partagés (`packages/shared/src/recurrence.ts`), génération et balayage horaire (`apps/server/src/recurrence.ts`). L'ADR-009 remplace le point 5 de l'ADR-005 (occurrences calculées) pour les tâches.
+- Temps réel (`apps/server/src/signals.ts`) : signaux `tasks`, `teams` et `absences` ajoutés à `notifications` et `invitations` ; un seul point branché sur les routes (relevé de l'audience avant l'écriture, puis après une réponse 2xx ; rien si personne n'écoute, rien si l'objet n'a pas changé). Navigateur (`apps/web/src/lib/live.ts`) : anti-rebond, une seule relecture 300 ms après le dernier signal d'une rafale, 2 s au plus après le premier.
+- Export du journal : paramètre `format=csv|json` (défaut `csv`) de `GET /api/admin/journal/export`. JSON : tableau d'objets écrit en flux, `application/json`, sans BOM, fichier `vaeom-journal-<source>-<horodatage>.json`, dates ISO 8601 en UTC. Champs des requêtes : `date`, `methode`, `route`, `statut`, `dureeMs`, `identifiant`, `nom`, `ip`, `taille` ; des événements : `date`, `evenement`, `identifiant`, `nom`, `identifiantSaisi`, `ip`, `detail`. Export interrompu (120 s) : dernier objet `{"interrompu": true, "message": "…"}`, tableau refermé.
+- Certificat : variable `CERTS_DIR` (`/var/lib/vaeom-certs` par défaut, chemin absolu), dossier de l'état écrit par root et de la zone d'attente ; `deploy/certs/verif.mjs` (validations, module sans dépendance partagé par root et l'application), `deploy/certs/vaeom-certs.mjs`, `deploy/systemd/vaeom-certs.{service,path}` ; `install.sh --desinstaller` retire le composant et vide la zone d'attente.
+- Droits partagés : `DEFAULT_MEMBER_PERMS` (voir, ajouter, modifier), `SHARE_PERMS` (libellés des partages).
+- Interface : `ConfirmCountdown` (confirmation dans la page avec compte à rebours, annonces polies aux lecteurs d'écran, focus sur « Annuler »), `EveryoneCheckbox`, `RecurrenceEditor`.
+- Tests : `droits-temps-reel.test.ts`, `recurrence-rules.test.ts`, `recurrence.test.ts`, `certs.test.ts`, `journal-export.test.ts` (JSON), `confirmations.test.tsx`, `recurrence-editor.test.tsx`, `audit-labels.test.ts`, `live.test.tsx` (anti-rebond).
+
 ## v0.17.0f — 2026-11-25
 **Listes de contrôle, archivage manuel, fenêtre de tâche à la demande, recherche dans les tâches, droits confirmés avant envoi, assistant de création de compte, export CSV du journal**
 - Aucune action particulière sur les serveurs : la mise à jour automatique (ou **Mettre à jour**) suffit, **sans relancer `install.sh`** (ni le Caddyfile ni les unités systemd ne changent depuis la v0.16.0).

@@ -9,7 +9,7 @@
 ## Inviter des membres
 1. Sélectionner l'équipe à gauche.
 2. Taper 2 lettres au moins du nom, puis **Choisir** la personne.
-3. Choisir son **rôle** (**Membre** ou **Responsable**, qui a tous les droits) et cocher ses **droits** (par défaut : **Voir** et **Ajouter des tâches**).
+3. Choisir son **rôle** (**Membre** ou **Responsable**, qui a tous les droits) et cocher ses **droits** (par défaut : **Voir**, **Ajouter des tâches** et **Modifier**).
 4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton.
 
 La personne reçoit l'invitation aussitôt (cloche, et en haut de son **tableau de bord**) et choisit **Accepter** ou **Refuser** : personne n'entre dans une équipe sans son accord. Elle reçoit alors les droits choisis. Les **invitations en attente** s'affichent sous la recherche, avec **Retirer** pour les annuler. Un compte désactivé ne peut pas être invité.
@@ -21,23 +21,38 @@ Une ligne par membre, une case par droit. Cocher ou décocher ne change qu'un **
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe |
 | Ajouter des tâches | En créer |
-| Modifier | Titre, notes, importance, « faite », étiquettes posées sur une tâche, liste de contrôle, archivage |
+| Modifier | Titre, notes, importance, « faite », étiquettes posées sur une tâche, liste de contrôle ; restaurer une tâche archivée |
 | Replanifier | Date et horaires |
-| Supprimer | Supprimer une tâche de l'équipe |
+| Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler ou archiver une tâche créée par un autre membre |
 | Gérer les membres | Inviter, retirer, régler les droits des membres (pas des responsables) |
 | Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe |
 
+Sur une tâche de l'équipe :
+
+| Action | Sa tâche | Tâche d'un autre |
+|---|---|---|
+| Modifier | toujours | « Modifier » |
+| Replanifier | toujours | « Replanifier » |
+| Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | « Supprimer, annuler, archiver » |
+| Restaurer | toujours | « Modifier » |
+
+Une tâche archivée est en lecture seule jusqu'à sa restauration ; elle peut toutefois être supprimée.
+
 Exemples :
-- **Assistant(e)** : Voir, Ajouter, Replanifier.
+- **Assistant(e)** : Voir, Ajouter, Modifier, Replanifier.
 - **Stagiaire** : Voir.
-- **Adjoint(e)** : tout, dont Gérer les membres.
+- **Adjoint(e)** : tout, dont Supprimer, annuler, archiver et Gérer les membres.
 
 ## Responsables
-- La **couronne** sur une ligne nomme un responsable, ou le repasse membre.
+- La **couronne** sur une ligne nomme un responsable ; l'icône de personne, sur la ligne d'un responsable, le repasse membre (il reçoit alors Voir, Ajouter des tâches et Modifier).
+- Chaque fois, une **confirmation** affiche les droits avant et après : rien n'est envoyé avant **Nommer responsable** ou **Repasser membre**. La personne est prévenue.
 - Les responsables gèrent leurs équipes depuis **Mes équipes**, sans pouvoir nommer d'autres responsables.
+- **Ouvrir l'espace de l'équipe** est en haut à droite.
 
 ## Retirer, supprimer
-- **Retirer un membre** : il perd l'accès au calendrier de l'équipe. Ses tâches personnelles ne bougent pas.
-- **Supprimer l'équipe** (avec confirmation) : les tâches du calendrier d'équipe **reviennent à leurs auteurs**. Rien n'est effacé.
+- **Retirer un membre** : confirmation, bouton actif après **5 secondes**. Il perd l'accès au calendrier de l'équipe (pour revenir : nouvelle invitation). Ses tâches personnelles ne bougent pas.
+- **Supprimer l'équipe** (bouton en bas à droite) : un récapitulatif indique combien de membres perdent l'accès ; le bouton **Supprimer** ne s'active qu'après **5 secondes**. Les tâches du calendrier d'équipe **reviennent à leurs auteurs**. Rien n'est effacé.
+
+`Échap` ou **Annuler** abandonne toujours.
 
 Chaque action est inscrite au **Journal**.

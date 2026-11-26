@@ -3,7 +3,7 @@
 ## Statut
 Acceptée (2026-11-19), validée par l'humain le 2026-11-19 (« on go pour la suite »).
 
-**Mise en œuvre au palier 1** : rôles d'instance, équipes, membres avec droits, **calendrier d'équipe** (`tasks.team_id`) et `can()` appliqué aux routes de tâches (`apps/server/src/tasks.ts`, `teams.ts`). **v0.8.0** : partage du **calendrier personnel** avec une personne (`calendar_shares` : invitation, acceptation, masque borné à voir/modifier/replanifier/supprimer), pris en compte par la même requête de visibilité et `permsOf`. **v0.10.0** : attribution d'une tâche d'équipe à un membre (`tasks.assignee_id`, `assigned_by`, `assign_state` ∈ {proposée, acceptée, en attente}, contre-proposition `prop_*`, migration 13). Parties : la personne attribuée et celle qui a attribué ; les actions permises sont calculées par le serveur (`assignmentOf`), une contre-proposition n'est appliquée qu'après accord de l'autre partie. La personne attribuée change le statut sans « modifier » ; réattribuer exige « modifier » ; personne attribuée = membre actif avec « voir ». **v0.16.0** : archives des tâches terminées (migration 17) : la liste `GET /api/tasks/archives` passe par la même requête de visibilité que les tâches (calendrier personnel ou d'équipe avec « voir ») ; restaurer (`POST /api/tasks/:id/restaurer`) exige « modifier » ; le délai d'archivage est celui du propriétaire (auteur) de la tâche, jamais une valeur envoyée par le client. Attribution à 1..20 personnes (table `task_assignees`, migration 18) ; chaque attribution a ses deux parties et ses actions ; l'état et la contre-proposition d'une attribution ne sont montrés qu'à ses parties, à l'auteur et à qui a « modifier ». **v0.17.0** : listes de contrôle (`task_checklist_items`, migration 20) : changer le contenu (textes, ajouts, suppressions, ordre) exige « modifier » ; cocher exige « modifier » ou d'être attribué à la tâche (comme la marquer faite) ; archiver à la main (`POST /api/tasks/:id/archiver`) exige « modifier » ; `canCheck` et `canArchive` sont calculés par le serveur. Un changement de droits (équipe ou partage accepté) notifie la personne concernée (`droits`), sauf s'il ne change rien. L'audit des actions sur les tâches ne contient que des identifiants (§ 7). Restent pour le palier 5 : les partages tâche par tâche (`task_grants`), la permission « proposer » et la demande d'accès.
+**Mise en œuvre au palier 1** : rôles d'instance, équipes, membres avec droits, **calendrier d'équipe** (`tasks.team_id`) et `can()` appliqué aux routes de tâches (`apps/server/src/tasks.ts`, `teams.ts`). **v0.8.0** : partage du **calendrier personnel** avec une personne (`calendar_shares` : invitation, acceptation, masque borné à voir/modifier/replanifier/supprimer), pris en compte par la même requête de visibilité et `permsOf`. **v0.10.0** : attribution d'une tâche d'équipe à un membre (`tasks.assignee_id`, `assigned_by`, `assign_state` ∈ {proposée, acceptée, en attente}, contre-proposition `prop_*`, migration 13). Parties : la personne attribuée et celle qui a attribué ; les actions permises sont calculées par le serveur (`assignmentOf`), une contre-proposition n'est appliquée qu'après accord de l'autre partie. La personne attribuée change le statut sans « modifier » ; réattribuer exige « modifier » ; personne attribuée = membre actif avec « voir ». **v0.16.0** : archives des tâches terminées (migration 17) : la liste `GET /api/tasks/archives` passe par la même requête de visibilité que les tâches (calendrier personnel ou d'équipe avec « voir ») ; restaurer (`POST /api/tasks/:id/restaurer`) exige « modifier » ; le délai d'archivage est celui du propriétaire (auteur) de la tâche, jamais une valeur envoyée par le client. Attribution à 1..20 personnes (table `task_assignees`, migration 18) ; chaque attribution a ses deux parties et ses actions ; l'état et la contre-proposition d'une attribution ne sont montrés qu'à ses parties, à l'auteur et à qui a « modifier ». **v0.17.0** : listes de contrôle (`task_checklist_items`, migration 20) : changer le contenu (textes, ajouts, suppressions, ordre) exige « modifier » ; cocher exige « modifier » ou d'être attribué à la tâche (comme la marquer faite) ; archiver à la main (`POST /api/tasks/:id/archiver`) exige « modifier » ; `canCheck` et `canArchive` sont calculés par le serveur. Un changement de droits (équipe ou partage accepté) notifie la personne concernée (`droits`), sauf s'il ne change rien. L'audit des actions sur les tâches ne contient que des identifiants (§ 7). **v0.18.0** : droits fins dans les tâches d'équipe (§ 3 bis : annuler, archiver et supprimer distingués de « modifier ») ; tâche archivée en lecture seule ; règles regroupées dans `apps/server/src/task-rights.ts`, indicateurs `canCancel` et `canRestore` ; droits par défaut d'un membre invité : `voir | ajouter | modifier` ; tâches récurrentes ([ADR-009](009-taches-recurrentes.md)) : chaque occurrence suit les droits d'une tâche, la série a ses propres règles. Restent pour le palier 5 : les partages tâche par tâche (`task_grants`), la permission « proposer » et la demande d'accès.
 
 ## Contexte
 CDC §1-2. Une instance compte de 30 à 800 comptes. Contraintes :
@@ -51,16 +51,32 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
   | 2 | `ajouter` | Y créer des tâches |
   | 4 | `modifier` | Changer titre, notes, importance, statut |
   | 8 | `replanifier` | Changer date et horaires |
-  | 16 | `supprimer` | Supprimer une tâche de l'équipe |
+  | 16 | `supprimer` | « Supprimer, annuler, archiver (tâches des autres) » : supprimer, annuler (ou rétablir) et archiver la tâche d'un autre membre (§ 3 bis) |
   | 32 | `gerer` | Ajouter, retirer des membres et régler leurs droits (sauf responsables) |
   | 64 | `etiquettes` | Créer, modifier, supprimer les étiquettes de l'équipe (depuis la v0.12.0, migration 15 ; poser une étiquette existante sur une tâche relève de `modifier`) |
 
-  - Tout droit implique `voir`. Un **responsable** a les 7 (127). Un membre invité reçoit par défaut `voir | ajouter` (3), modifiable dans l'invitation.
+  - Tout droit implique `voir`. Un **responsable** a les 7 (127). Un membre invité reçoit par défaut `voir | ajouter | modifier` (7, `DEFAULT_MEMBER_PERMS` ; `voir | ajouter` = 3 avant la v0.18.0), modifiable dans l'invitation et borné aux droits de l'invitant ; un responsable repassé membre reçoit les mêmes.
   - Les membres présents avant la migration 15 avec tous les droits d'alors (63) ont reçu `etiquettes` par la migration 20 (127), sauf si leurs droits avaient été changés depuis la migration 15 (audit `equipe.droits` de l'équipe : 63 choisi) ; chaque promotion est auditée (`equipe.droits_reprise`).
   - Seul un **admin** nomme ou retire un responsable.
 - **L'auteur d'une tâche** a toujours tous les droits sur elle, et lui seul la déplace d'un calendrier à l'autre.
 - **Tâche sans équipe** : privée, visible de son seul auteur.
 - **Palier 5** : partages tâche par tâche (`task_grants(task_id, grantee_type, grantee_id, perms, source)`) avec le même masque, plus `proposer` (une modification en attente que l'auteur valide).
+
+### 3 bis. Droits fins dans une tâche d'équipe (v0.18.0)
+« Modifier » ne suffit plus pour faire disparaître la tâche d'un autre : annuler, archiver et supprimer relèvent du bit 16.
+
+| Action | Sa tâche (auteur) | Tâche d'un autre membre |
+|---|---|---|
+| Modifier (titre, notes, importance, statut, liste, étiquettes) | toujours | « Modifier » |
+| Replanifier (date, horaires) | toujours | « Replanifier » |
+| Annuler (ou rétablir), archiver, supprimer | avec « Ajouter » ou « Supprimer » | « Supprimer » |
+| Restaurer (sortir des archives) | toujours | « Modifier » |
+
+- « Sa tâche » : l'auteur garde « tous les droits » (§ 3) pour modifier, replanifier et restaurer ; pour annuler, archiver et supprimer, il lui faut encore « Ajouter » (ou « Supprimer ») dans l'équipe : un membre réduit à « voir » ne fait plus disparaître ses anciennes tâches du calendrier commun.
+- **Tâche personnelle** (calendrier partagé) : règles inchangées : annuler et archiver = « Modifier », supprimer = « Supprimer » ; les libellés d'un partage gardent « Supprimer » (`SHARE_PERMS`).
+- **Tâche archivée = lecture seule** : modifier, cocher, répondre à une attribution, annuler ou rétablir → 409 tant qu'elle n'est pas restaurée ; archiver de nouveau → 409. La **suppression reste permise** (ménage des archives), avec le droit de supprimer ci-dessus.
+- Mise en œuvre : `canDeleteOf`, `canCancelOf`, `canArchiveOf`, `canCheckOf`, `notArchived` et `flagsOf` dans `apps/server/src/task-rights.ts`. Indicateurs envoyés au client : `canEdit`, `canReschedule`, `canLabel`, `canCheck`, `canArchive`, `canCancel` (faux pour une tâche archivée), `canDelete`, `canRestore` (vrai seulement pour une tâche archivée). Le client ne fait qu'afficher ; chaque route revérifie (403 sans le droit, message `STRONG_DENIED`). Tests : `droits-temps-reel.test.ts`.
+- Tâches récurrentes : chaque occurrence suit ces règles ; gérer la série d'une équipe demande « Modifier » et « Ajouter » (modifier les suivantes) ou « Supprimer » (supprimer les suivantes, arrêter), celle d'un calendrier personnel son seul propriétaire ([ADR-009](009-taches-recurrentes.md), § 4).
 
 ### 4. Demande d'accès (responsable → membre)
 `access_requests(id, team_id, requester_id, target_id, perms, status, created_at, decided_at)`, où `status` ∈ {`en_attente`, `acceptee`, `refusee`, `revoquee`}.
@@ -69,7 +85,7 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
 - **Révocation** par le membre, à tout moment : les grants `demande:<id>` sont supprimés en une transaction et l'action est journalisée.
 
 ### 5. Une seule fonction d'autorisation
-- Règle unique : `permsOf(tâche, utilisateur)` (auteur → tout, sinon droits de l'équipe) + `hasPerm()`, dans `apps/server/src/tasks.ts`. La requête de liste applique la même règle en SQL (auteur, ou membre avec le bit `voir`).
+- Règle unique : `permsOf(tâche, utilisateur)` (auteur → tout, sinon droits de l'équipe) + `hasPerm()`, dans `apps/server/src/task-rights.ts` depuis la v0.18.0 (avec les règles du § 3 bis). La requête de liste applique la même règle en SQL (auteur, ou membre avec le bit `voir`).
 - Toute route l'appelle. Les requêtes de liste filtrent par une sous-requête SQL qui suit la même règle (`visible_task_ids(user)`), testée pour donner le même résultat que `can`.
 - **Ressource invisible → 404**, jamais 403 : on ne révèle pas son existence (pas d'énumération d'identifiants).
 - Refus par défaut : une action inconnue renvoie `false`.
@@ -88,6 +104,10 @@ L'audit (table `audit`, recopiée dans `journal.db`) est lu par l'administrateur
 | `tache.liste_modifiee` | `tâche #<id> : <n> élément(s)` |
 | `tache.liste_cochee`, `tache.liste_decochee` | `tâche #<id>, élément #<id>` |
 | `tache.archivee` | `tâche #<id>` |
+| `tache.serie_creee` (v0.18.0) | `série #<id> : tâche #<id>, <n> occurrence(s)` |
+| `tache.serie_modifiee` | `série #<id> → #<id>, depuis la tâche #<id> : <n> retirée(s), <n> créée(s)` |
+| `tache.serie_supprimee` | `série #<id>, depuis la tâche #<id> : <n> retirée(s)` |
+| `tache.serie_arretee` | `série #<id> : <n> retirée(s)` |
 
 Jamais le titre, les notes, le texte d'un élément de liste ni le nom d'une étiquette : l'audit (et son export CSV) ne devient pas un canal de lecture du contenu pour l'administration. L'auteur de l'action, son adresse IP et l'heure sont ceux de toute ligne d'audit. Vérifié par `checklist-archive-rights.test.ts` (« journalisé sans contenu »). Toute nouvelle action d'audit sur une tâche suit la même règle.
 

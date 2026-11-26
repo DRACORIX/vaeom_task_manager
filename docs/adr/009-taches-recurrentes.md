@@ -1,7 +1,7 @@
 # ADR-009 : tâches récurrentes
 
 ## Statut
-Proposée (2026-11-26), à valider par l'humain. Mise en œuvre : règle et résumé `packages/shared/src/recurrence.ts`, serveur `apps/server/src/recurrence.ts` (branchements minimes dans `tasks.ts`), migration 21, interface `apps/web/src/components/RecurrenceEditor.tsx` et `TaskDialog.tsx`. Tests : `recurrence-rules.test.ts`, `recurrence.test.ts`, `recurrence-editor.test.tsx`.
+Proposée (2026-11-26), à valider par l'humain. Mise en œuvre : règle et résumé `packages/shared/src/recurrence.ts`, serveur `apps/server/src/recurrence.ts` (branchements minimes dans `tasks.ts`), migration 21, interface `apps/web/src/components/RecurrenceEditor.tsx` et `TaskDialog.tsx`, icône de répétition dans l'agenda (`TaskHover.tsx`) et sur les cartes de la page Tâches (`Tasks.tsx`). Livrée en v0.18.0. Tests : `recurrence-rules.test.ts`, `recurrence.test.ts`, `recurrence-editor.test.tsx`.
 
 Cette décision **remplace le point 5 de l'ADR-005** (RRULE, occurrences calculées et non stockées) pour les tâches.
 
@@ -58,7 +58,8 @@ Contraintes :
 - **Chaque occurrence** : exactement les droits d'une tâche.
 - **Gérer la série** :
   - calendrier personnel : son **propriétaire seul**. Une personne avec qui il est partagé voit la série et agit sur les occurrences selon ses droits ;
-  - équipe : membre actif avec « voir » et « Modifier » + « Ajouter » pour modifier les suivantes, « Supprimer » pour supprimer les suivantes ou arrêter. L'auteur a tous les droits tant qu'il est membre.
+  - équipe : membre actif avec « voir » et « Modifier » + « Ajouter » pour modifier les suivantes, « Supprimer » (bit 16, « Supprimer, annuler, archiver (tâches des autres) ») pour supprimer les suivantes ou arrêter. L'auteur de la série a tous les droits tant qu'il est membre.
+- Les droits fins d'une tâche d'équipe ([ADR-004](004-modele-de-droits.md), § 3 bis) valent pour chaque occurrence : annuler, archiver ou supprimer seule l'occurrence d'un autre demande le bit 16 ; une occurrence archivée est en lecture seule.
 - La visibilité de `GET /api/series/:id` est celle des tâches. Sinon, la réponse est 404.
 - **Attributions** : les occurrences générées sont attribuées comme la tâche modèle, aux membres encore actifs avec « voir ». La personne n'est prévenue qu'une fois (première occurrence). **Accepter une occurrence accepte les suivantes** encore proposées, sans contre-proposition, et celles générées ensuite. Refuser ne vaut que pour l'occurrence.
 - **Rappels** : seuls les rappels relatifs (avant le début, avant l'échéance) sont reproduits, pour leur auteur s'il voit encore la tâche. Un rappel déjà passé n'est pas créé.
@@ -80,5 +81,4 @@ Contraintes :
   - rendre récurrente une tâche existante (aujourd'hui, seulement à la création) ;
   - reprendre une série dont l'auteur est supprimé : les séries suivent leur propriétaire (`ON DELETE CASCADE`). Les tâches d'équipe transférées gardent leurs occurrences, mais la série s'arrête ;
   - l'export ICS ;
-  - l'icône de répétition sur les cartes de la page Tâches (`Tasks.tsx`, modifiée en parallèle) ;
   - la notification d'une série (et non d'une occurrence) aux personnes attribuées.

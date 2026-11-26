@@ -19,17 +19,18 @@ sudo bash install.sh
 - Le script installe la **dernière version publiée** (tag `vX.Y.Z`). Version précise : `sudo VAEOM_REF=vX.Y.Z bash install.sh`.
 - Dépôts, droits et chaîne de publication : [docs/DEPOT-GITHUB.md](docs/DEPOT-GITHUB.md).
 - Questions : adresse (Entrée = IP proposée), certificat (Entrée = `internal` ; `fichiers` pour un certificat fourni), autres adresses redirigées (IP, nom court).
-- Garder `install.sh` : le relancer change l'adresse ou le certificat (configuration et données conservées) ; `--desinstaller` désinstalle.
+- Garder `install.sh` : le relancer change l'adresse ou le certificat (configuration et données conservées) ; `--desinstaller` désinstalle. Le certificat se renouvelle aussi depuis l'interface (*Administration → Certificat*, [ADR-008](docs/adr/008-certificats-administration.md)).
+- Les notes de version (`CHANGELOG.md`) disent en gras quand il faut **relancer `install.sh`** après une mise à jour (c'est le cas de la v0.18.0).
 
 **Hors de la machine** (pare-feu réseau, hyperviseur) : autoriser vers le serveur **443/tcp** seulement, et **22/tcp** depuis les postes d'administration ; en sortie : DNS, NTP (123/udp et 4460/tcp, 443/tcp vers `ntp-bootstrap.ubuntu.com`, ou contrôleurs de domaine), dépôts Ubuntu, `deb.nodesource.com`, `dl.cloudsmith.io`, `github.com` et `raw.githubusercontent.com` (443/tcp, HTTPS), `registry.npmjs.org`. Aucun port 80, aucun UDP entrant, aucun sous-réseau interne créé (application et updater sur `127.0.0.1`).
 
-Administration en console : `sudo vaeom statut`, `sudo vaeom journaux [app|maj|caddy] [-f] [-n N] [--since QUAND]`, `sudo vaeom premier-acces`, `sudo vaeom reset-admin`, `sudo vaeom reset-mdp <identifiant>`.
+Administration en console : `sudo vaeom statut`, `sudo vaeom journaux [app|maj|caddy|certs] [-f] [-n N] [--since QUAND]`, `sudo vaeom premier-acces`, `sudo vaeom reset-admin`, `sudo vaeom reset-mdp <identifiant>`.
 
 **Guide complet** (flux détaillés, certificats, vérification, arborescence, désinstallation, dépannage, passage depuis Docker) : [`docs/INSTALLATION.md`](docs/INSTALLATION.md). Premier accès : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
 **Comptes** (inscription, création par l'admin, règles du mot de passe) : [`docs/tutoriels/comptes-utilisateurs.md`](docs/tutoriels/comptes-utilisateurs.md). **Aide en ligne (wiki utilisateurs et administrateurs)** : page **Aide** de l'application (touche `?`), sources dans [`apps/web/src/wiki/`](apps/web/src/wiki/accueil.md).
 
-**Tableau de bord, étiquettes, rappels, listes de contrôle, archives, absences, glisser-déposer, support** : décrits dans l'aide en ligne (wiki). **Journal et export CSV** (administrateur) : [`docs/tutoriels/administration-systeme.md`](docs/tutoriels/administration-systeme.md), § 4. Historique des versions : [`CHANGELOG.md`](CHANGELOG.md). **Équipes et droits** : [`docs/tutoriels/equipes-et-droits.md`](docs/tutoriels/equipes-et-droits.md). **Agenda, jours fériés, fuseau** : [`docs/tutoriels/agenda.md`](docs/tutoriels/agenda.md). Design : [`docs/design/REGLES.md`](docs/design/REGLES.md).
+**Tableau de bord, étiquettes, rappels, listes de contrôle, tâches récurrentes, archives, absences, glisser-déposer, support** : décrits dans l'aide en ligne (wiki). **Journal et export CSV ou JSON** (administrateur) : [`docs/tutoriels/administration-systeme.md`](docs/tutoriels/administration-systeme.md), § 4. Historique des versions : [`CHANGELOG.md`](CHANGELOG.md). **Équipes et droits** : [`docs/tutoriels/equipes-et-droits.md`](docs/tutoriels/equipes-et-droits.md). **Agenda, jours fériés, fuseau** : [`docs/tutoriels/agenda.md`](docs/tutoriels/agenda.md). Design : [`docs/design/REGLES.md`](docs/design/REGLES.md).
 
 **Administration système** (installation détaillée, mots de passe perdus, comptes verrouillés, sauvegarde, restauration, dépannage) : [`docs/tutoriels/administration-systeme.md`](docs/tutoriels/administration-systeme.md).
 
@@ -40,7 +41,7 @@ Le serveur suit les tags `vX.Y.Z` du dépôt : bouton **Mises à jour → Mettre
 `/var/lib/vaeom` (base SQLite, sauvegardes de migration, avatars) + `/etc/vaeom` (configuration, jeton).
 
 ## Sécurité
-OWASP Top 10 2025 et ASVS 5.0 niveau 2, chaque contrôle étant prouvé par un test ou un job CI : [`docs/securite/OWASP-TOP10.md`](docs/securite/OWASP-TOP10.md). Services systemd durcis, comptes séparés (le service de mise à jour n'accède pas aux données ; root n'agit jamais à travers un chemin d'un compte non privilégié), droits polkit limités, un seul port exposé ; sources lues en HTTPS anonyme sur un miroir public que seule la CI peut écrire (rulesets), aucun secret d'accès sur les serveurs ; SBOM publiée à chaque version. Signalement : [`SECURITY.md`](SECURITY.md).
+OWASP Top 10 2025 et ASVS 5.0 niveau 2, chaque contrôle étant prouvé par un test ou un job CI : [`docs/securite/OWASP-TOP10.md`](docs/securite/OWASP-TOP10.md). Services systemd durcis, comptes séparés (le service de mise à jour n'accède pas aux données ; root n'agit jamais à travers un chemin d'un compte non privilégié ; le certificat déposé depuis l'interface passe par un composant root minimal qui revérifie tout), droits polkit limités, un seul port exposé ; sources lues en HTTPS anonyme sur un miroir public que seule la CI peut écrire (rulesets), aucun secret d'accès sur les serveurs ; SBOM publiée à chaque version. Signalement : [`SECURITY.md`](SECURITY.md).
 
 ## Développer / tester en local
 Prérequis : Node 26 (`node -v`).

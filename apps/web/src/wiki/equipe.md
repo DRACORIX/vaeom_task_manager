@@ -12,6 +12,8 @@ Le personnel et l'équipe sont **séparés**. Le menu **Équipe** liste **Mes é
 
 La première visite affiche un encadré : ce qui est partagé avec l'équipe, ce qui reste privé, quels boutons utiliser.
 
+Tout se met à jour **en temps réel** : une tâche ajoutée, déplacée ou archivée par un collègue, un membre ajouté, des droits changés, une absence posée apparaissent sans recharger la page.
+
 ## Mes équipes
 **Équipe → Mes équipes** est toujours là. Il liste les équipes dont vous êtes membre, leurs membres et les droits, avec **Ouvrir l'espace de l'équipe**. Si vous n'êtes que membre, la page est en lecture seule. Sans équipe, la page l'indique : « Vous ne gérez aucune équipe et n'êtes rattaché(e) à aucune équipe ».
 
@@ -20,24 +22,33 @@ La première visite affiche un encadré : ce qui est partagé avec l'équipe, ce
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans votre agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » ; poser ou retirer les étiquettes d'une tâche ; écrire et réordonner sa liste ; l'archiver |
+| Modifier | Changer titre, notes, importance, « faite » ; poser ou retirer les étiquettes d'une tâche ; écrire et réordonner sa liste ; restaurer une tâche archivée |
 | Replanifier | Changer la date et les horaires |
-| Supprimer | Supprimer une tâche de l'équipe |
+| Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler ou archiver une tâche créée par quelqu'un d'autre |
 | Gérer les membres | Inviter, retirer des membres, régler leurs droits |
 | Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe elles-mêmes |
 
-Vous gardez toujours **tous les droits** sur les tâches que **vous** avez créées.
+Qui peut faire quoi sur une tâche de l'équipe :
+
+| Action | Votre tâche | La tâche d'un autre |
+|---|---|---|
+| Modifier | toujours | avec « Modifier » |
+| Replanifier | toujours | avec « Replanifier » |
+| Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | avec « Supprimer, annuler, archiver » |
+| Restaurer (sortir des archives) | toujours | avec « Modifier » |
+
+Les boutons **Annuler** et **Archiver** n'apparaissent que si vous en avez le droit. Une tâche **archivée** ne se modifie plus : restaurez-la d'abord (vous pouvez en revanche la supprimer).
 
 Quand un responsable change vos droits, vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte) qui dit ce qui a été ajouté ou retiré. Plusieurs changements successifs donnent plusieurs notifications (les 20 plus récentes non lues sont gardées).
 
 ## Ajouter une tâche à l'équipe
-Dans l'espace de l'équipe, onglet **Tâches** ou **Agenda**, bouton **Nouvelle tâche** : la tâche va directement dans le calendrier de l'équipe. Il faut le droit « Ajouter des tâches », donné par défaut à chaque membre invité.
+Dans l'espace de l'équipe, onglet **Tâches** ou **Agenda**, bouton **Nouvelle tâche** : la tâche va directement dans le calendrier de l'équipe. Il faut le droit « Ajouter des tâches », donné par défaut à chaque membre invité (avec « Voir » et « Modifier »).
 
 ## Étiquettes de l'équipe
 Une équipe a **ses propres étiquettes**, distinctes de vos étiquettes personnelles. Une tâche d'équipe ne porte que des étiquettes de son équipe ; une tâche personnelle, que les vôtres. Une nouvelle équipe reçoit les étiquettes proposées (Urgent, Important, Réunion…). Les créer, les modifier ou les supprimer demande le droit **Gérer les étiquettes** (les responsables l'ont d'office) ; les poser sur une tâche demande le droit « Modifier ».
 
 ## Attribuer une tâche à quelqu'un
-Dans une tâche d'équipe, **Attribuer à** : cochez **un ou plusieurs membres** de l'équipe (ou vous-même), **20 au plus** ; le champ de recherche filtre la liste par nom. Le jour et l'heure indiqués sont **proposés** à chacun. Un membre peut attribuer une tâche au responsable, et inversement.
+Dans une tâche d'équipe, **Attribuer à** : cochez **un ou plusieurs membres** de l'équipe (ou vous-même), **20 au plus** ; le champ de recherche filtre la liste par nom. La case **Tout le monde**, en tête de la liste, coche (ou décoche) tous les membres d'un coup, même ceux masqués par la recherche ; elle est désactivée si l'équipe compte plus de 20 personnes. Le jour et l'heure indiqués sont **proposés** à chacun. Un membre peut attribuer une tâche au responsable, et inversement.
 
 Chaque personne reçoit une **notification** (« Julien vous a attribué « … » », avec la date prévue) et voit la tâche dans **À décider** sur son tableau de bord. Chacune répond **pour elle-même** :
 - **Accepter** : la tâche entre dans sa charge de travail ;
@@ -53,11 +64,11 @@ Chaque réponse (acceptée, en attente, autre date proposée, refusée, date acc
 
 ## Si vous êtes responsable
 Dans **Mes équipes**, vous pouvez :
-- **inviter** quelqu'un : chercher son nom (2 lettres au moins), **Choisir**, cocher ses droits (par défaut : voir et ajouter des tâches), puis **Inviter**. Un récapitulatif (personne, rôle, droits) s'affiche avant l'envoi ; rien n'est envoyé avant ce bouton. La personne voit l'invitation aussitôt et l'accepte ou la refuse ; vous pouvez **retirer** une invitation en attente ;
+- **inviter** quelqu'un : chercher son nom (2 lettres au moins), **Choisir**, cocher ses droits (par défaut : voir, ajouter des tâches et modifier), puis **Inviter**. Un récapitulatif (personne, rôle, droits) s'affiche avant l'envoi ; rien n'est envoyé avant ce bouton. La personne voit l'invitation aussitôt et l'accepte ou la refuse ; vous pouvez **retirer** une invitation en attente ;
 - **régler ses droits** : cocher ou décocher les cases ne change qu'un **brouillon** (la ligne est marquée « modifié »). **Enregistrer les droits** affiche ce qui est ajouté et retiré pour chaque personne ; **Confirmer et envoyer** l'enregistre, **Revenir** ou **Annuler** n'envoie rien. La personne est prévenue par une notification ;
-- **retirer** un membre.
+- **retirer** un membre : une confirmation s'affiche, et le bouton **Retirer** ne s'active qu'après 5 secondes. Pour revenir, la personne devra être réinvitée.
 
-Vous ne pouvez pas donner un droit que vous n'avez pas, ni changer vos propres droits. Nommer d'autres responsables reste réservé aux administrateurs.
+**Ouvrir l'espace de l'équipe**, en haut à droite, mène à ses onglets. Vous ne pouvez pas donner un droit que vous n'avez pas, ni changer vos propres droits. Nommer d'autres responsables reste réservé aux administrateurs.
 
 ## Ce que l'équipe ne voit pas
 Vos **tâches personnelles**, vos **étiquettes personnelles** et vos **rappels**. Seul le calendrier de l'équipe est partagé.

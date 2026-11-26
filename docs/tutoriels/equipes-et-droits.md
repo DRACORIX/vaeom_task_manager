@@ -18,23 +18,35 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans son agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche ; écrire, réordonner et cocher sa liste de contrôle ; l'archiver |
+| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche ; écrire, réordonner et cocher sa liste de contrôle ; restaurer une tâche archivée |
 | Replanifier | Changer la date et les horaires |
-| Supprimer | Supprimer une tâche de l'équipe |
+| Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler (ou rétablir) et archiver une tâche **créée par un autre membre** |
 | Gérer les membres | Inviter, retirer des membres et régler leurs droits |
 | Gérer les étiquettes | Créer, renommer, recolorer, supprimer les étiquettes de l'équipe |
 
 - Cocher un droit coche aussi « Voir », qui est nécessaire à tous les autres.
 - Un responsable a tous les droits, et ses cases sont verrouillées.
-- **L'auteur** d'une tâche garde toujours tous les droits sur elle.
+- **L'auteur** d'une tâche peut toujours la modifier, la replanifier et la restaurer ; pour l'annuler, l'archiver ou la supprimer, il lui faut « Ajouter des tâches » (ou « Supprimer, annuler, archiver »).
 - Une **personne attribuée** à une tâche peut la marquer faite et cocher sa liste, même sans « Modifier ».
+
+### Qui peut quoi sur une tâche d'équipe
+| Action | Sa tâche | Tâche d'un autre |
+|---|---|---|
+| Modifier | toujours | « Modifier » |
+| Replanifier | toujours | « Replanifier » |
+| Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | « Supprimer, annuler, archiver » |
+| Restaurer (sortir des archives) | toujours | « Modifier » |
+
+Une tâche **archivée** est en lecture seule : on la restaure avant de la modifier, de cocher sa liste ou d'y répondre. On peut en revanche la supprimer directement (ménage des archives). Les boutons Annuler et Archiver n'apparaissent qu'avec le droit ; Restaurer est grisé sans lui.
+
+Une **tâche récurrente** suit les mêmes règles, occurrence par occurrence. Gérer la série elle-même (« et les suivantes », « Arrêter la série ») demande « Modifier » et « Ajouter des tâches » pour la modifier, « Supprimer, annuler, archiver » pour supprimer les suivantes ou l'arrêter.
 
 ### « Gérer les étiquettes » ou « Modifier » ?
 Les deux droits portent sur des choses différentes :
 - **Modifier** agit sur les **tâches** : choisir, parmi les étiquettes de l'équipe, celles que porte une tâche. Le membre utilise le jeu d'étiquettes tel qu'il est.
 - **Gérer les étiquettes** agit sur le **jeu d'étiquettes** lui-même (onglet **Étiquettes** de l'espace de l'équipe) : en créer, les renommer, changer leur apparence, en supprimer. Supprimer une étiquette la retire de toutes les tâches de l'équipe, d'où un droit à part.
 
-Un membre invité reçoit par défaut **Voir** et **Ajouter des tâches** : il voit le calendrier et y crée des tâches (il a tous les droits sur celles qu'il crée), mais ne modifie pas celles des autres et ne touche pas aux étiquettes de l'équipe. Donnez **Modifier** à qui doit classer ou faire avancer les tâches des autres, et **Gérer les étiquettes** à une ou deux personnes qui tiennent le jeu d'étiquettes à jour, pour qu'il reste cohérent.
+Un membre invité reçoit par défaut **Voir**, **Ajouter des tâches** et **Modifier** : il voit le calendrier, y crée des tâches et fait avancer celles des autres (titre, notes, statut, liste, étiquettes posées), mais ne les annule, ne les archive ni ne les supprime, et ne touche pas au jeu d'étiquettes de l'équipe. Donnez **Supprimer, annuler, archiver** à qui fait le ménage du calendrier commun, et **Gérer les étiquettes** à une ou deux personnes qui tiennent le jeu d'étiquettes à jour, pour qu'il reste cohérent.
 
 ## 1. Créer une équipe (administrateur)
 1. **Administration → Équipes → Nouvelle équipe**.
@@ -43,7 +55,7 @@ Un membre invité reçoit par défaut **Voir** et **Ajouter des tâches** : il v
 ## 2. Inviter des membres
 1. Sélectionner l'équipe dans la liste de gauche.
 2. Dans « Inviter quelqu'un », taper au moins 2 lettres du nom ou de l'identifiant, puis **Choisir** la personne.
-3. Choisir le rôle (**Membre** ou **Responsable** : administrateur seulement) et cocher les droits. Par défaut : **Voir** et **Ajouter des tâches**. On ne peut pas donner un droit qu'on n'a pas.
+3. Choisir le rôle (**Membre** ou **Responsable** : administrateur seulement) et cocher les droits. Par défaut : **Voir**, **Ajouter des tâches** et **Modifier**. On ne peut pas donner un droit qu'on n'a pas.
 4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton ; **Annuler** abandonne.
 5. La personne est prévenue aussitôt (cloche, haut du tableau de bord) : **Accepter** ou **Refuser**. Tant qu'elle n'a pas répondu, l'invitation figure dans **Invitations en attente** (bouton **Retirer**). À l'acceptation, elle reçoit les droits choisis.
 
@@ -59,22 +71,26 @@ Exemples :
 - **Adjoint(e)** du responsable : tous les droits, dont Gérer les membres.
 
 ## 4. Responsables
-- **Couronne** sur la ligne d'un membre : le nommer responsable, ou le repasser membre (administrateur seulement).
+- **Couronne** sur la ligne d'un membre : le **nommer responsable** ; icône de personne sur la ligne d'un responsable : le **repasser membre** (administrateur seulement).
+- Une **confirmation** s'affiche sous la ligne, avec les droits avant et après ; rien n'est envoyé avant **Nommer responsable** ou **Repasser membre**, **Annuler** (ou `Échap`) abandonne. La personne est prévenue. Un responsable repassé membre reçoit les droits par défaut (Voir, Ajouter des tâches, Modifier), modifiables ensuite.
 - Un responsable voit l'entrée **Mes équipes** dans le menu et gère ses équipes depuis là.
+- **Ouvrir l'espace de l'équipe** (en haut à droite) mène à ses onglets Tâches, Agenda, Étiquettes et Membres.
 
 ## 5. Retirer un membre, supprimer une équipe
-- **Retirer** (icône sur la ligne) : la personne n'accède plus au calendrier de l'équipe. Ses propres tâches ne bougent pas.
-- **Supprimer l'équipe** (administrateur), avec une confirmation : les tâches du calendrier d'équipe **reviennent à leurs auteurs**, en privé. Rien n'est effacé.
+- **Retirer** (icône sur la ligne) : une confirmation s'affiche ; le bouton **Retirer** ne s'active qu'après un compte à rebours de 5 secondes. La personne n'accède plus au calendrier de l'équipe (pour revenir, il faut une nouvelle invitation). Ses propres tâches ne bougent pas.
+- **Supprimer l'équipe** (administrateur, bouton en bas à droite) : un récapitulatif dit combien de membres perdent l'accès ; le bouton **Supprimer** ne s'active qu'après 5 secondes. Les tâches du calendrier d'équipe **reviennent à leurs auteurs**, en privé. Rien n'est effacé.
 
 ## Dans l'agenda
 - Créer une tâche d'équipe : depuis l'espace de l'équipe (onglet Tâches ou Agenda, **Nouvelle tâche**), ou **Nouvelle tâche → Calendrier : Équipe X**. Le choix n'apparaît que si vous avez « Ajouter » dans cette équipe.
+- Attribuer une tâche : **Attribuer à**, une ou plusieurs personnes (20 au plus) ; la case **Tout le monde**, en tête de la liste, coche tous les membres attribuables (désactivée si l'équipe en compte plus de 20).
+- Les changements (tâches, membres, droits, étiquettes, absences) apparaissent chez les autres membres sans recharger la page.
 - Afficher deux calendriers ensemble : boîte **Calendriers affichés**, **Deux calendriers** (calendrier 1 en bleu avec un rond, calendrier 2 en orange avec un losange).
 - Les tâches d'équipe portent une petite icône de groupe et le nom de l'équipe.
 
 ## Sécurité (pour l'administrateur système)
 - Toutes les règles sont appliquées **par le serveur**. Une tâche d'une équipe dont on n'est pas membre répond « introuvable », sans révéler son existence.
 - Tests : `apps/server/test/teams.test.ts`.
-- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits ; sur les tâches, liste de contrôle modifiée ou cochée et archivage manuel (identifiants seulement).
+- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits ; sur les tâches, liste de contrôle modifiée ou cochée, archivage manuel et séries récurrentes (identifiants seulement).
 
 ## Version 0.6.0 (2026-11-20) : invitations, désactivation de compte (notes techniques)
 - **Migration 9** : `users.disabled_at` (désactivation par l'admin, distincte de `locked_until` anti-force brute) ; table `team_invitations` (unique par équipe et personne).
@@ -114,3 +130,15 @@ Exemples :
 - **Listes de contrôle** : cocher (`PATCH /api/tasks/:id/checklist/:itemId`, corps `{ done }` strict) est permis à qui a « modifier » ou est attribué (`canCheckOf`) ; dans `PATCH /api/tasks/:id`, `planChecklist()` compare la liste envoyée à la liste stockée : contenu changé (texte, ajout, suppression, ordre) = « modifier », coches seules = droit de cocher ; `done` absent sur un élément existant = coche inchangée en base (une liste périmée n'annule pas la coche d'une autre personne) ; une personne attribuée peut envoyer `status` et `checklist` sans « modifier ». `Task.canCheck` est calculé par le serveur.
 - **Archivage manuel** : `POST /api/tasks/:id/archiver` exige « modifier » ; `Task.canArchive` = « modifier » et tâche non archivée. Tâche ouverte : les personnes attribuées reçoivent une notification `archivee` (sauf l'auteur de l'action).
 - **Vérifier** : `npm run verify` (`checklist-archive-rights.test.ts`, `apps/web/test/perms-review.test.ts`, `checklist-editor.test.tsx`).
+- **Remplacé en v0.18.0** : archiver n'exige plus « modifier » dans une tâche d'équipe (voir ci-dessous) ; défaut d'invitation 7 au lieu de 3.
+
+## Version 0.18.0 : droits fins, confirmations, temps réel (notes techniques)
+- **Droits** (`apps/server/src/task-rights.ts`, ADR-004 § 3 bis) : tâche d'équipe : `canDeleteOf` = `canCancelOf` = `canArchiveOf` = bit 16 (`supprimer`), ou auteur avec `ajouter` ; tâche personnelle : supprimer = `supprimer`, annuler et archiver = `modifier` (l'auteur a tout). Restaurer (`POST /api/tasks/:id/restaurer`) : `modifier` (l'auteur a tout). `PATCH /api/tasks/:id` avec `cancelled` qui change : `canCancelOf` (renvoyer la même valeur est permis). Refus : 403 avec le message `STRONG_DENIED` pour une tâche d'équipe.
+- **Tâche archivée** : `notArchived()` (409 « Tâche archivée : restaurez-la d'abord ») sur `PATCH /api/tasks/:id`, `POST /api/tasks/:id/attribution`, `PATCH /api/tasks/:id/checklist/:itemId` ; `POST …/archiver` sur une archivée = 409 ; `DELETE /api/tasks/:id` reste permis.
+- **Indicateurs** (`flagsOf`) : `canEdit`, `canReschedule`, `canLabel`, `canCheck`, `canArchive`, `canCancel` faux pour une tâche archivée ; `canRestore` = archivée et `modifier` ; `canDelete` indépendant de l'archivage.
+- **Libellés** : bit 16 « Supprimer, annuler, archiver (tâches des autres) » dans `TEAM_PERMS` ; `SHARE_PERMS` garde « Supprimer » pour les partages (`rightsChange(…, SHARE_MASK, SHARE_PERMS)`).
+- **Défauts** : `DEFAULT_MEMBER_PERMS` = `voir | ajouter | modifier` (7), utilisé par l'invitation et par « Repasser membre » (`Teams.tsx`).
+- **Confirmations** (`components/ConfirmCountdown.tsx`) : dans la page (jamais `window.confirm`), focus sur « Annuler », `Échap` annule, compte à rebours de 5 s (`DANGER_DELAY`) pour « Supprimer l'équipe » et « Retirer » ; deux annonces `aria-live` polies seulement. Le message de réussite n'est affiché que si l'équipe renvoyée par le serveur porte bien le changement.
+- **« Tout le monde »** (`components/EveryoneCheckbox.tsx`) : porte sur tous les membres attribuables, état indéterminé si une partie seulement ; désactivée au-delà de `MAX_ASSIGNEES` (20) ou si l'ajout dépasserait la limite ; le serveur revérifie.
+- **Temps réel** (`apps/server/src/signals.ts`) : écritures sur les membres (`PUT`/`DELETE /api/teams/:id/members/:userId`), l'équipe (`/api/admin/teams/:id`), les invitations acceptées : signal `teams` à tous les membres ; `tasks` et `absences` seulement à qui gagne ou perd la vue (membre ajouté, modifié, retiré ; tous ceux qui voyaient, à la suppression). Rien si l'état de l'équipe (nom, membres, rôles, droits) n'a pas changé.
+- **Vérifier** : `npm run verify` (`droits-temps-reel.test.ts`, `apps/web/test/confirmations.test.tsx`, `perms-review.test.ts`).

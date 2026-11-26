@@ -108,9 +108,9 @@ Chaque étape est affichée et numérotée :
 6. **Accès au dépôt** (section 5.2).
 7. **Sources** : root récupère le dépôt dans **son propre miroir** (`/var/lib/vaeom-install/depot.git`, dépôt nu, root 0700), seule source de vérité du script : choix de la version (dernier tag `vX.Y.Z`, ou `VAEOM_REF`), fichiers d'installation (`deploy/` : unités, polkit, Caddyfile, commande `vaeom`) pris dans cette même version. Le tag doit correspondre à `package.json` ; une version avec suffixe (`X.Y.Z-rc…`) est refusée ; une version plus ancienne que celle installée est refusée (la base a pu être migrée). Les tags ne sont jamais forcés : un tag **déplacé** dans GitHub arrête le script ([MISE-A-JOUR.md](MISE-A-JOUR.md), « Tag déplacé »). Le dépôt de l'updater (`/opt/vaeom/repo`) est créé et mis à jour par `vaeom-maj` lui-même.
 8. **Compilation sur le serveur**, sous le compte `vaeom-maj`, comme l'updater : l'archive du commit (`git archive`, depuis le miroir de root) lui est passée par un tube et extraite par `vaeom-maj` (root n'écrit rien dans ses dossiers), puis `npm ci --ignore-scripts`, `npm run build`, assemblage dans `/opt/vaeom/releases/<X.Y.Z>-<sha7>` en lecture seule (3 à 10 minutes ; une version déjà compilée est réutilisée). Les commandes lancées sous un autre compte le sont dans une nouvelle session sans terminal (`setsid`), avec un environnement vide.
-9. **Configuration** : `/etc/vaeom/*.env`, jeton de l'updater (`openssl rand -hex 32`, créé une fois), certificat fourni éventuel, unités systemd, règle polkit, commande `/usr/local/bin/vaeom`, `/etc/caddy/Caddyfile` (celui du paquet est mis de côté une fois, et remis à la désinstallation).
+9. **Configuration** : `/etc/vaeom/*.env`, jeton de l'updater (`openssl rand -hex 32`, créé une fois), certificat fourni éventuel, unités systemd, règle polkit, commande `/usr/local/bin/vaeom`, composant root du certificat (`/usr/local/libexec/vaeom-certs`, unités `vaeom-certs.service` et `vaeom-certs.path`, [ADR-008](adr/008-certificats-administration.md)), `/etc/caddy/Caddyfile` (celui du paquet est mis de côté une fois, et remis à la désinstallation).
 10. **Démarrage et contrôle de santé** : bascule du lien `releases/courante` (par `vaeom-maj`), `reset-failed` puis démarrage de `vaeom.service`, attente de `/healthz` avec la bonne version (2 min). En cas d'échec sur une installation existante : même retour arrière que l'updater (arrêt, **demande de restauration** déposée pour l'application, bascule vers la version précédente, redémarrage ; l'application restaure elle-même la base si la version en échec l'avait migrée). Puis redémarrage de l'updater ; nettoyage : les 3 versions les plus récentes sont gardées, plus la courante et la précédente.
-11. **HTTPS** : configuration Caddy validée, démarrage (ou rechargement sans coupure), test de `https://<adresse>/healthz`, alerte si quelque chose écoute sur 80/tcp ou 443/udp.
+11. **HTTPS** : configuration Caddy validée, démarrage (ou rechargement sans coupure), test de `https://<adresse>/healthz`, alerte si quelque chose écoute sur 80/tcp ou 443/udp. Puis activation de `vaeom-certs.path` et premier passage de `vaeom-certs.service`, qui relève le certificat en place (affiché dans *Administration → Certificat*).
 
 Puis affichage des **identifiants administrateur** (identifiant, mot de passe, clé de récupération), **une seule fois** : notez-les aussitôt dans un gestionnaire de mots de passe (section 6), et invitation à redémarrer si le noyau a changé (`sudo reboot` : tout redémarre seul).
 
@@ -210,8 +210,8 @@ Une connexion par IP sans nom reçoit le certificat de l'adresse officielle (`de
 ## 8. Vérifier
 
 ```bash
-sudo vaeom statut          # version, état des 3 services, santé de l'application et de l'updater
-sudo vaeom journaux app    # journaux de l'application (maj : updater ; caddy : HTTPS ; -f pour suivre)
+sudo vaeom statut          # version, état des 3 services et de vaeom-certs.path, santé de l'application et de l'updater
+sudo vaeom journaux app    # journaux de l'application (maj : updater ; caddy : HTTPS ; certs : certificat ; -f pour suivre)
 sudo ss -ltnup             # ports en écoute
 sudo ufw status verbose    # SSH et 443/tcp seulement
 ```
@@ -268,7 +268,7 @@ Principe : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un
 - **Version choisie** (`VAEOM_REF=…`) : relancer `sudo bash install.sh` (le choix est mémorisé dans `/etc/vaeom/installation.env`). Le script récupère la référence, recompile et bascule ; configuration, jeton et données sont conservés, la base est sauvegardée avant chaque migration.
 - **Revenir aux versions publiées** après un test : `sudo VAEOM_REF=publiee bash install.sh`.
 - Unités systemd, Caddyfile, règle polkit, commande `vaeom` et **composant root du certificat** (`/usr/local/libexec/vaeom-certs`) ne changent qu'en **relançant `install.sh`** (ils sont pris dans la version installée). Les notes de version le signalent quand c'est nécessaire.
-- **Changement du certificat depuis l'interface** (*Administration → Certificat*) : après la mise à jour qui apporte cette fonction, **relancer une fois `sudo bash install.sh`** pour installer le composant root et ses unités. Sans cela, la page affiche « Composant d'installation absent ».
+- **Changement du certificat depuis l'interface** (*Administration → Certificat*) : après la mise à jour vers la **v0.18.0**, qui apporte cette fonction, **relancer une fois `sudo bash install.sh`** pour installer le composant root et ses unités. Sans cela, la page affiche « Composant d'installation absent ».
 
 Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh` (aucun jeton). Relisez le fichier obtenu avant de le lancer en root.
 
@@ -278,12 +278,12 @@ Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX
 sudo bash install.sh --desinstaller                  # demande de taper DESINSTALLER
 sudo VAEOM_PURGE=oui bash install.sh --desinstaller  # efface AUSSI les données, l'état de l'updater et les comptes
 ```
-- Supprimés : services `vaeom` et `vaeom-maj`, `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
+- Supprimés : services `vaeom` et `vaeom-maj`, composant du certificat (`vaeom-certs.service`, `vaeom-certs.path`, `/usr/local/libexec/vaeom-certs`, `/var/lib/vaeom-certs`, zone d'attente vidée d'abord par le compte `vaeom`), `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
 - Conservés sans `VAEOM_PURGE=oui` : `/var/lib/vaeom` (données) et `/var/lib/vaeom-maj` (état de l'updater, cache npm).
 
 ## 12. Dépannage
 
-Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (mises à jour), `sudo vaeom journaux caddy` (HTTPS) ; options possibles, et seulement celles-ci : `-f` (suivre en direct), `-n N` (nombre de lignes, 200 par défaut), `--since QUAND` (ex. `--since "2026-11-24 08:00"`, `--since -1h`, `--since today`).
+Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (mises à jour), `sudo vaeom journaux caddy` (HTTPS), `sudo vaeom journaux certs` (certificat déposé depuis l'administration) ; options possibles, et seulement celles-ci : `-f` (suivre en direct), `-n N` (nombre de lignes, 200 par défaut), `--since QUAND` (ex. `--since "2026-11-24 08:00"`, `--since -1h`, `--since today`).
 
 | Symptôme | Cause probable | Action |
 |---|---|---|
@@ -303,6 +303,8 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 | `l'application ne démarre pas` | Voir le journal | `sudo vaeom journaux app` |
 | L'application s'arrête avec le code 3 | Base plus récente que l'application (par exemple restauration après retour arrière non effectuée : voir le journal « restauration de la base non effectuée ») | Installer la bonne version, ou restaurer la sauvegarde correspondante ([administration système](tutoriels/administration-systeme.md), section 5.3) |
 | HTTPS ne répond pas | Caddy, certificat, DNS | `sudo vaeom journaux caddy` ; `systemctl status caddy` |
+| *Administration → Certificat* : « Composant d'installation absent » | `install.sh` pas relancé depuis la mise à jour en v0.18.0 | `sudo bash install.sh` ; vérifier `systemctl status vaeom-certs.path` |
+| Certificat déposé : « échec critique » | Même l'ancienne configuration ne repart pas | `sudo vaeom journaux certs` ; réinstaller en console (section 6 bis) ou `sudo VAEOM_TLS=internal bash install.sh` |
 | Le nom ne mène pas au serveur | Pas d'**enregistrement DNS A** pour ce nom précis (un wildcard DNS l'envoie ailleurs) | Créer l'enregistrement A ; tester avec `curl --resolve` (section 6 bis) ; `resolvectl query vaeom.entreprise.fr` |
 | « Origine refusée » à la connexion | Adresse saisie différente de l'adresse officielle | Utiliser exactement l'adresse affichée en fin d'installation ; ajouter les autres en alias (section 7) ; pour la changer : `sudo VAEOM_DOMAIN=… bash install.sh` |
 | Page inaccessible depuis un poste | Pare-feu (serveur ou réseau) | Ouvrir 443/TCP (section 2) ; `sudo ufw status` |
