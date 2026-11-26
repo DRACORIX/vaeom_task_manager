@@ -1,6 +1,6 @@
 import type {
   ArchivePage, NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, JournalEvent, JournalPage, JournalRequest, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
-  TeamDetail, TeamSummary, UpdateStatus,
+  TeamDetail, TeamSummary, UpdateStatus, SeriesEdit, SeriesInfo, SeriesPreview, SeriesPreviewInput,
 } from "@vaeom/shared";
 
 const qs = (o: Record<string, string | number | undefined>) =>
@@ -71,6 +71,12 @@ export const api = {
   deleteTask: (id: number) => req<void>("DELETE", `/api/tasks/${id}`),
   // Archives (tâches terminées archivées par le serveur) : calendrier personnel ou d'une équipe, page suivante par curseur.
   archives: (o: { team?: number; avant?: string } = {}) => req<ArchivePage>("GET", `/api/tasks/archives?${qs(o)}`),
+  // Tâches récurrentes (ADR-009) : aperçu d'une règle, série d'une occurrence, « et les suivantes », supprimer les suivantes, arrêter.
+  seriesPreview: (b: SeriesPreviewInput) => req<SeriesPreview>("POST", "/api/series/apercu", b),
+  series: (id: number) => req<SeriesInfo>("GET", `/api/series/${id}`),
+  editSeries: (id: number, b: SeriesEdit) => req<{ seriesId: number; removed: number; created: number; first: number | null }>("PUT", `/api/series/${id}/suivantes`, b),
+  deleteSeriesFrom: (id: number, taskId: number) => req<void>("DELETE", `/api/series/${id}/occurrences/${taskId}`),
+  stopSeries: (id: number) => req<void>("POST", `/api/series/${id}/arreter`),
   restoreTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/restaurer`),
   // Archivage manuel (si `canArchive`, décidé par le serveur) : la tâche quitte les listes, « Restaurer » l'y remet.
   archiveTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/archiver`),

@@ -25,6 +25,7 @@ En haut : le **titre**, puis les **notes** (facultatives) et, si vous pouvez cho
 | **+ Rappel** | un ou plusieurs rappels (voir [Étiquettes et rappels](etiquettes-rappels.md)) |
 | **+ Attribuer** | les personnes de l'équipe à qui la tâche est confiée (tâche d'équipe) |
 | **+ Liste** | une liste de contrôle |
+| **+ Répéter** | une répétition : tous les jours, certains jours de la semaine, tous les mois… (voir « Tâches récurrentes ») |
 
 La **croix** d'une section la retire et **vide ses valeurs** (par exemple, retirer la date rend la tâche « à planifier »). Un trait sépare chaque catégorie. Le petit **(i)** à côté d'un titre de section affiche une aide. Quand vous rouvrez une tâche, les sections déjà remplies sont ouvertes d'office. En bas : **Importante** et, pour une tâche existante, **Faite**.
 
@@ -41,6 +42,26 @@ Une tâche **sans date** qui contient une liste est une **liste de tâches** à 
 Sur la carte, la progression s'affiche : **3/5** (trois éléments cochés sur cinq), en vert quand tout est coché.
 
 **Qui peut quoi** : cocher ou décocher est permis à qui peut modifier la tâche, et à une **personne attribuée** ; chaque coche est alors enregistrée aussitôt. Changer les textes, ajouter, supprimer ou réordonner demande le droit « Modifier ». Sans droit, la liste est en lecture seule.
+
+## Tâches récurrentes
+**+ Répéter** (création d'une tâche) transforme la tâche en série. Une répétition demande une **date** : si la tâche n'en a pas, celle du jour est proposée. Choisissez :
+- la **fréquence** : chaque jour, chaque semaine, chaque mois, chaque année, et l'**intervalle** (« tous les 2 jours », « toutes les 3 semaines » : 31 jours, 52 semaines, 12 mois ou 10 ans au plus) ;
+- chaque semaine : les **jours**, avec les boutons **L M M J V S D** (« Du lundi au vendredi » en un clic) ;
+- chaque mois : **le 15** (le 31 devient le dernier jour d'un mois plus court), **le 2e mardi**, **le dernier vendredi**, ou **le premier / dernier jour ouvré** ;
+- chaque jour : **Jours ouvrés seulement** saute vos jours non travaillés (réglés dans **Compte → Affichage** ; lundi au vendredi pour une équipe) et les jours fériés ;
+- la **fin** : jamais, jusqu'au … (« tous les jours du 1er au 15 »), ou après un nombre de fois (1 000 au plus).
+
+Le résumé s'affiche en clair (« Toutes les semaines le mardi et le jeudi, jusqu'au 31/12/2026 »), avec les **5 prochaines dates**. Si la date de la tâche ne correspond pas à la règle, la tâche est placée à la première date qui correspond.
+
+**Chaque occurrence est une vraie tâche** : son statut, sa liste, ses attributions et son archivage lui sont propres. Les occurrences sont créées **jusqu'à 90 jours à l'avance**, puis le serveur prolonge la série au fil du temps. Une série commence au plus 31 jours dans le passé.
+
+En **modifiant une occurrence**, la fenêtre demande :
+- **Cette occurrence seulement** : seule cette tâche change ;
+- **Cette occurrence et les suivantes** : cette tâche et les suivantes **non commencées** (à faire, jamais modifiées, cochées ni acceptées) sont recréées avec les nouvelles valeurs et la nouvelle règle. Celles déjà commencées restent telles quelles. Changer la règle n'est possible qu'avec ce choix.
+
+**Supprimer** une occurrence propose de même « cette occurrence seulement » (la date n'est jamais recréée) ou « et les suivantes » (sauf celles déjà faites ; la série s'arrête). **Arrêter la série**, dans la section Répéter, retire les occurrences à venir non commencées.
+
+**Qui peut quoi** : chaque occurrence suit les droits d'une tâche. Gérer la série d'une équipe demande « Modifier » et « Ajouter » (modifier les suivantes) ou « Supprimer » (supprimer les suivantes, arrêter) ; celle d'un calendrier personnel, son seul propriétaire. Une personne attribuée à une série n'est prévenue qu'une fois ; **accepter une occurrence accepte aussi les suivantes**.
 
 ## Ce que montre une carte
 - le titre, et le début des **notes** ;

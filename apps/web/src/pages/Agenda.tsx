@@ -1,6 +1,6 @@
 import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Columns2, Flag, Flame, Layers, Plus, SquareSplitHorizontal, UserRound, Users, X } from "lucide-react";
+import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Columns2, Flag, Flame, Layers, Plus, Repeat, SquareSplitHorizontal, UserRound, Users, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
@@ -326,7 +326,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
   return (
     <>
         <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }}
-          aria-label={`${dl ? "Échéance : " : ""}${t.title}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+          aria-label={`${dl ? "Échéance : " : ""}${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
           style={dl ? undefined : taskSurface(t.labels)}
           className={`legible flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
             ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
@@ -342,6 +342,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
           {!compact && team && <Users aria-hidden className="ml-auto size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
           {!compact && t.important && <Flame aria-hidden className="size-3.5 shrink-0 text-danger" strokeWidth={1.5} />}
           {!compact && t.reminders.length > 0 && <Bell aria-hidden className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
+          {!compact && t.seriesId && <span title={t.recurrenceSummary ?? "Tâche récurrente"} className="shrink-0"><Repeat aria-hidden className="size-3.5 opacity-70" strokeWidth={1.5} /></span>}
         </button>
       {hover.card}
     </>
@@ -649,7 +650,7 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
   const dot: ReactNode = c.cals && <Mark src={e.src} label={c.cals[e.src]} />;
   return (
     <>
-      <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+      <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
         style={{ top, height: h, left: `calc(${base + (lane / k) * span}% + 2px)`, width: `calc(${span / k}% - 4px)`, ...taskSurface(t.labels) }}
         className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
@@ -657,7 +658,7 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
           <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}</span>
         ) : (
           <>
-            <span className="flex items-center gap-1 overflow-hidden whitespace-nowrap tabular-nums opacity-80">{dot}{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.startTime}–{t.endTime}</span>
+            <span className="flex items-center gap-1 overflow-hidden whitespace-nowrap tabular-nums opacity-80">{dot}{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.seriesId && <span title={t.recurrenceSummary ?? "Tâche récurrente"}><Repeat aria-hidden className="size-3.5" strokeWidth={1.5} /></span>}{t.startTime}–{t.endTime}</span>
             <span className="block truncate">{t.title}</span>
             {t.assignees.length > 0 && <Assignee t={t} meId={c.meId} />}
             {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}
