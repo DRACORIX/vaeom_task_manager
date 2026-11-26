@@ -122,7 +122,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   );
   // Création : même fenêtre que l'agenda et le tableau de bord, calendrier imposé (perso ou cette équipe), sans date.
   const createButton = canAdd && (
-    <button className="btn-primary" onClick={() => setDialog({ draft: { date: null, teamId: teamId ?? null, lockTeam: true } })}
+    <button className="btn-primary h-9 shrink-0" onClick={() => setDialog({ draft: { date: null, teamId: teamId ?? null, lockTeam: true } })}
       title={teamId ? "Créer une tâche dans le calendrier de l'équipe" : "Créer une tâche personnelle"}>
       <Plus aria-hidden />Nouvelle tâche
     </button>
@@ -140,12 +140,17 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
 
   return (
     <>
-      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"} actions={createButton}
+      <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"}
         intro={`${teamId ? "Les tâches du calendrier de l'équipe, visibles de ses membres." : "Vos tâches personnelles, privées. Les tâches d'équipe sont dans le menu Équipe."} Glissez une carte d'une colonne à l'autre, ou utilisez les flèches. Les tâches terminées passent ensuite dans les Archives.`} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <TaskFilters className="min-w-0 flex-1" search={search} onSearch={setSearch} searchLabel={teamId ? "Rechercher dans les tâches de l'équipe" : "Rechercher dans mes tâches"}
           sort={sort} onSort={(v) => { setSort(v); keepSort("taches.tri", v); }} label={label} onLabel={setLabel} labels={labelOptions} />
-        {archiveToggle}
+        {/* À droite : « Archives » (secondaire) puis « Nouvelle tâche » (principal, tout à droite). Écran étroit : les deux
+            boutons passent ensemble à la ligne, calés à droite. */}
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {archiveToggle}
+          {createButton}
+        </div>
       </div>
       <p role="status" className={filtering && q.isSuccess ? "-mt-1 mb-3 flex items-center gap-2 text-sm text-ink-3" : ""}>
         {filtering && q.isSuccess && (

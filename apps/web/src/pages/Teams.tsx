@@ -1,16 +1,26 @@
 import { ALL_PERMS, type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Check, Crown, MailPlus, Plus, Search, Send, Tags, Trash2, UserMinus, UserPlus, Users as UsersIcon, X } from "lucide-react";
+import { CalendarDays, Check, Crown, MailPlus, Plus, Search, Send, Tags, Trash2, UserMinus, UserPlus, UserRound, Users as UsersIcon, X } from "lucide-react";
 import { Link } from "react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, Fragment, useState } from "react";
 import { api } from "../api";
+import { ConfirmCountdown } from "../components/ConfirmCountdown";
 import { ErrorText, Field, PageHeader } from "../components/Form";
 import { DiffText, RightsBar, togglePerm } from "../components/PermsReview";
 import { useToast } from "../components/Toast";
 import { InvitationsBanner } from "./Dashboard";
 
-// Droits proposés à l'ajout d'un membre : voir + ajouter (modifiable ensuite).
-const DEFAULT_PERMS = PERM.voir | PERM.ajouter;
+/**
+ * Droits proposés à un nouveau membre (invitation) et rendus à un responsable qui repasse membre : voir, ajouter et
+ * modifier (modifiables ensuite). Une personne qui invite ne peut pas donner un droit qu'elle n'a pas : le masque est
+ * croisé avec ses propres droits, et le serveur revérifie.
+ */
+const DEFAULT_PERMS = PERM.voir | PERM.ajouter | PERM.modifier;
+
+/** Délai avant de pouvoir confirmer une action qui retire l'accès (suppression d'équipe, retrait d'un membre). */
+const DANGER_DELAY = 5;
+
+type RoleAsk = { kind: "chef" | "membre" | "retirer"; m: TeamMember };
 
 export function Teams({ me }: { me: Me }) {
   const admin = isStaff(me.role); // administrateur ou sous-administrateur
@@ -85,8 +95,25 @@ export function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: n
     qc.invalidateQueries({ queryKey: ["teams"] });
     qc.invalidateQueries({ queryKey: ["my-teams"] });
   };
-  const member = useMutation({ mutationFn: (m: { userId: number; role: "responsable" | "membre"; perms: number }) => api.setMember(id, m.userId, m), onSuccess: set });
-  const remove = useMutation({ mutationFn: (userId: number) => api.removeMember(id, userId), onSuccess: set });
+  // Rôle et retrait : demandés par les icônes de la ligne, envoyés seulement après la confirmation (récapitulatif).
+  const [ask, setAsk] = useState<RoleAsk | null>(null);
+  const member = useMutation({
+    mutationFn: (m: { userId: number; role: "responsable" | "membre"; perms: number; name: string }) => api.setMember(id, m.userId, { role: m.role, perms: m.perms }),
+    onSuccess: (t, m) => {
+      set(t);
+      setAsk(null);
+      const now = t.list.find((x) => x.userId === m.userId);
+      toast({ message: now?.role === m.role ? (m.role === "responsable" ? `${m.name} est responsable de l'équipe` : `${m.name} est repassé(e) membre`) : "Le serveur n'a pas enregistré le changement : rechargez la page" });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (m: { userId: number; name: string }) => api.removeMember(id, m.userId),
+    onSuccess: (t, m) => {
+      set(t);
+      setAsk(null);
+      toast({ message: t.list.some((x) => x.userId === m.userId) ? "Le serveur n'a pas retiré la personne : rechargez la page" : `${m.name} ne fait plus partie de l'équipe` });
+    },
+  });
   const invitations = useQuery({ queryKey: ["team-invitations", id], queryFn: () => api.teamInvitations(id), enabled: manage });
   const refreshInv = () => qc.invalidateQueries({ queryKey: ["team-invitations", id] });
   const invite = useMutation({
@@ -140,14 +167,6 @@ export function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: n
         {t.list.some((m) => m.userId === meId) && (
           <Link to={`/equipes/${id}`} className="btn-secondary"><CalendarDays aria-hidden />Ouvrir l'espace de l'équipe</Link>
         )}
-        {admin && !confirmDelete && <button className="btn-danger" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Supprimer l'équipe</button>}
-        {confirmDelete && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 p-2 text-sm">
-            Les tâches de l'équipe reviendront à leurs auteurs.
-            <button className="btn-danger h-8" onClick={() => del.mutate()}><Trash2 aria-hidden />Confirmer</button>
-            <button className="btn-ghost h-8" onClick={() => setConfirmDelete(false)}><X aria-hidden />Annuler</button>
-          </div>
-        )}
       </div>
       {manage && (
         <AddMember existing={[...t.list.map((m) => m.userId), ...(invitations.data ?? []).map((i) => i.userId)]} admin={admin} grantable={mine}
@@ -189,8 +208,10 @@ export function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: n
               const locked = !manage || m.role === "responsable" || (!chief && m.userId === meId); // sous-admin : pas ses propres droits ; simple membre : lecture seule
               const perms = permsOf(m);
               const dirty = perms !== m.perms;
+              const asking = ask?.m.userId === m.userId ? ask.kind : null;
               return (
-                <tr key={m.userId} className={`border-b hairline last:border-0 ${dirty ? "bg-accent-soft/30" : ""}`}>
+                <Fragment key={m.userId}>
+                <tr className={`border-b hairline last:border-0 ${dirty ? "bg-accent-soft/30" : ""}`}>
                   <td className="px-5 py-2.5">
                     <span className="flex items-center gap-2">
                       {m.role === "responsable" && <Crown aria-label="Responsable" className="size-4 text-accent" strokeWidth={1.5} />}
@@ -211,17 +232,31 @@ export function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: n
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
                     {admin && (
                       <button className="btn-icon" title={m.role === "responsable" ? "Repasser membre" : "Nommer responsable"} aria-label={m.role === "responsable" ? `Repasser ${m.displayName} membre` : `Nommer ${m.displayName} responsable`}
-                        onClick={() => member.mutate({ userId: m.userId, role: m.role === "responsable" ? "membre" : "responsable", perms: m.role === "responsable" ? DEFAULT_PERMS : ALL_PERMS })}>
-                        <Crown aria-hidden />
+                        aria-expanded={asking === "chef" || asking === "membre"}
+                        onClick={() => { member.reset(); setAsk({ kind: m.role === "responsable" ? "membre" : "chef", m }); }}>
+                        {m.role === "responsable" ? <UserRound aria-hidden /> : <Crown aria-hidden />}
                       </button>
                     )}
                     {manage && (admin || m.role !== "responsable") && (
-                      <button className="btn-icon hover:text-danger" title="Retirer de l'équipe" aria-label={`Retirer ${m.displayName}`} onClick={() => remove.mutate(m.userId)}>
+                      <button className="btn-icon hover:text-danger" title="Retirer de l'équipe" aria-label={`Retirer ${m.displayName}`} aria-expanded={asking === "retirer"}
+                        onClick={() => { remove.reset(); setAsk({ kind: "retirer", m }); }}>
                         <UserMinus aria-hidden />
                       </button>
                     )}
                   </td>
                 </tr>
+                {asking && (
+                  <tr className="border-b hairline">
+                    <td colSpan={TEAM_PERMS.length + 2} className="px-5 py-3">
+                      <RoleConfirm key={asking} ask={{ kind: asking, m }} team={t.name} pending={member.isPending || remove.isPending}
+                        onCancel={() => setAsk(null)}
+                        onConfirm={() => asking === "retirer"
+                          ? remove.mutate({ userId: m.userId, name: m.displayName })
+                          : member.mutate({ userId: m.userId, role: asking === "chef" ? "responsable" : "membre", perms: asking === "chef" ? ALL_PERMS : DEFAULT_PERMS, name: m.displayName })} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
             {t.list.length === 0 && <tr><td colSpan={TEAM_PERMS.length + 2} className="px-5 py-8 text-center text-ink-3">Aucun membre : invitez-en ci-dessus</td></tr>}
@@ -247,7 +282,43 @@ export function TeamPanel({ id, admin, manage, chief, meId, onDeleted }: { id: n
         {manage && <>Cochez ou décochez les droits, puis « Enregistrer les droits » : rien n'est envoyé avant votre confirmation. </>}
         Une personne invitée rejoint l'équipe quand elle accepte (sur son tableau de bord). Les droits portent sur le <strong className="font-medium text-ink-2">calendrier de l'équipe</strong>. Les tâches personnelles restent privées : ni l'administrateur ni le responsable ne les voient.
       </p>
+      {admin && (
+        <div className="flex flex-col items-end gap-2 border-t hairline px-5 py-4">
+          {confirmDelete && (
+            <ConfirmCountdown className="w-full max-w-xl" danger seconds={DANGER_DELAY} title={`Supprimer l'équipe « ${t.name} » ?`}
+              confirmLabel="Supprimer" confirmIcon={Trash2} pending={del.isPending}
+              onCancel={() => setConfirmDelete(false)} onConfirm={() => del.mutate()}>
+              <p>{t.members > 1 ? `Ses ${t.members} membres perdent` : t.members === 1 ? "Son membre perd" : "Personne ne perd"} l'accès à son calendrier ; les tâches de l'équipe reviennent à leurs auteurs. Cette action est définitive.</p>
+            </ConfirmCountdown>
+          )}
+          <button type="button" className="btn-danger" aria-expanded={confirmDelete} onClick={() => { del.reset(); setConfirmDelete(true); }}>
+            <Trash2 aria-hidden />Supprimer l'équipe
+          </button>
+        </div>
+      )}
     </section>
+  );
+}
+
+/** Récapitulatif avant un changement de rôle ou un retrait (retrait : compte à rebours, comme une suppression). */
+function RoleConfirm({ ask, team, pending, onConfirm, onCancel }: { ask: RoleAsk; team: string; pending: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const { m } = ask;
+  if (ask.kind === "retirer") {
+    return (
+      <ConfirmCountdown danger seconds={DANGER_DELAY} title={`Retirer ${m.displayName} de l'équipe « ${team} » ?`} confirmLabel="Retirer" confirmIcon={UserMinus}
+        pending={pending} onConfirm={onConfirm} onCancel={onCancel}>
+        <p>{m.displayName} ne verra plus le calendrier de l'équipe. Pour revenir, il faudra une nouvelle invitation.</p>
+      </ConfirmCountdown>
+    );
+  }
+  const chef = ask.kind === "chef";
+  return (
+    <ConfirmCountdown title={chef ? `Nommer ${m.displayName} responsable de l'équipe « ${team} » ?` : `Repasser ${m.displayName} membre de l'équipe « ${team} » ?`}
+      confirmLabel={chef ? "Nommer responsable" : "Repasser membre"} confirmIcon={chef ? Crown : UserRound} pending={pending} onConfirm={onConfirm} onCancel={onCancel}>
+      <p>{chef ? `${m.displayName} aura tous les droits sur le calendrier de l'équipe, y compris gérer ses membres.` : `${m.displayName} perd le rôle de responsable et garde des droits de membre, modifiables ensuite.`}</p>
+      <DiffText before={chef ? m.perms : ALL_PERMS} after={chef ? ALL_PERMS : DEFAULT_PERMS} defs={TEAM_PERMS} />
+      <p className="mt-1">La personne sera prévenue.</p>
+    </ConfirmCountdown>
   );
 }
 

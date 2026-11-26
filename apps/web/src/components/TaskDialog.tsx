@@ -7,6 +7,7 @@ import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
 import { Assignments } from "./AssignBox";
 import { ChecklistCounter, ChecklistEditor, checklistPayload } from "./ChecklistEditor";
+import { EveryoneCheckbox } from "./EveryoneCheckbox";
 import { ErrorText, Field } from "./Form";
 import { InfoTip } from "./InfoTip";
 import { LabelBadge } from "./LabelBadge";
@@ -359,6 +360,13 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
       info={<><p>{MAX_ASSIGNEES} personnes au plus, parmi les membres de l'équipe.</p><p>Chacune accepte, met en attente ou propose une autre date ; le jour indiqué lui est proposé.</p></>}>
       <input type="search" className="input h-9" placeholder="Rechercher un membre" aria-label="Rechercher un membre de l'équipe" value={who} disabled={!members.data} onChange={(e) => setWho(e.target.value)} />
       <ul className="max-h-44 space-y-0.5 overflow-y-auto rounded-md border hairline p-1.5" aria-label="Membres de l'équipe">
+        {/* « Tout le monde » : tous les membres attribuables (droit « voir »), quelle que soit la recherche. */}
+        {members.data && (
+          <li>
+            <EveryoneCheckbox eligible={members.data.list.filter((m) => hasPerm(m.perms, "voir")).map((m) => m.userId)} selected={f.assigneeIds}
+              onChange={(assigneeIds) => set({ assigneeIds })} />
+          </li>
+        )}
         {members.data?.list.filter((m) => hasPerm(m.perms, "voir") && (f.assigneeIds.includes(m.userId) || fold(m.displayName).includes(fold(who)))).map((m) => {
           const on = f.assigneeIds.includes(m.userId);
           const full = !on && f.assigneeIds.length >= MAX_ASSIGNEES;
