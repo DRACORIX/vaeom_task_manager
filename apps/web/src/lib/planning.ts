@@ -71,3 +71,15 @@ export function warningsFor(slot: Slot, ctx: {
   if (ctx.today && slot.date < ctx.today) out.push({ kind: "passe", text: "Date passée" });
   return out;
 }
+
+/**
+ * Créneau d'arrivée d'un déplacement (glisser-déposer, « caler ») : `start` absent = un jour seulement (vues mois, les
+ * heures actuelles sont conservées) ; `null` = la journée (heures retirées) ; une heure = posée là, durée conservée.
+ */
+export function moveSlot(task: Pick<Task, "startTime" | "endTime" | "estimateMinutes">, date: string, start?: string | null): Slot {
+  if (start === undefined) return { date, startTime: task.startTime, endTime: task.endTime };
+  return placeAt(date, start, task);
+}
+
+/** Même créneau (déposer une tâche là où elle est déjà ne fait rien). */
+export const sameSlot = (a: Slot, b: Slot) => a.date === b.date && a.startTime === b.startTime && a.endTime === b.endTime;
