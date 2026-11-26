@@ -1,12 +1,14 @@
 import type { ChecklistItem, ChecklistItemInput, MyTeam, RecurrenceInput, ReminderInput, Task } from "@vaeom/shared";
 import { MAX_ASSIGNEES, MAX_CHECKLIST, REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, Check, CircleStop, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
+import { Bell, CalendarRange, Check, ChevronDown, CircleStop, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
 import { Assignments } from "./AssignBox";
+import type { Slot } from "../lib/planning";
 import { ChecklistCounter, ChecklistEditor, checklistPayload } from "./ChecklistEditor";
+import { DayPlanner } from "./DayPlanner";
 import { EveryoneCheckbox } from "./EveryoneCheckbox";
 import { ErrorText, Field } from "./Form";
 import { InfoTip } from "./InfoTip";
@@ -120,6 +122,7 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   const [scope, setScope] = useState<"enregistrer" | "supprimer" | null>(null);
   const [stopAsk, setStopAsk] = useState(false);
   const [who, setWho] = useState(""); // recherche parmi les membres de l'équipe
+  const [showPlan, setShowPlan] = useState(false); // planning déplié (écran étroit ; toujours visible sur grand écran)
   // Étiquettes du calendrier de la tâche : celles de l'équipe, ou les miennes (le serveur refuse tout mélange).
   const labels = useQuery({ queryKey: ["labels", f.teamId ?? "moi"], queryFn: () => api.labels(f.teamId ?? undefined) });
   // Étiquettes modifiables : tâche d'équipe avec « Modifier », ou tâche personnelle dont je suis le propriétaire (décidé par le serveur).
@@ -264,6 +267,11 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
     setOpen((s) => { const n = new Set(s); n.delete(k); return n; });
     setJustOpened(null);
     setRefocus({ key: k });
+  };
+  // Clic dans le planning : jour, début et fin remplis (durée conservée) ; la section Date s'ouvre si elle était masquée.
+  const place = (sl: Slot) => {
+    set({ date: sl.date, startTime: sl.startTime ?? "", endTime: sl.endTime ?? "" });
+    setOpen((o) => (o.has("date") ? o : new Set(o).add("date")));
   };
   const removable = (k: Key) => (can[k] ? () => remove(k) : undefined);
   const chipList = CHIPS.filter((c) => can[c.key] && !open.has(c.key));
@@ -478,12 +486,14 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
   return (
     <dialog ref={ref} onCancel={(e) => { e.preventDefault(); requestClose(); }}
       // Chrome ignore parfois preventDefault sur Échap (sans interaction récente) : on rouvre et on demande.
-      onClose={() => { if (guard) { ref.current?.showModal(); setLeave(() => onClose); } else onClose(); }} className="m-auto max-h-[calc(100dvh-1rem)] w-[min(640px,calc(100vw-1rem))] rounded-xl border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25 sm:max-h-[92dvh]">
+      onClose={() => { if (guard) { ref.current?.showModal(); setLeave(() => onClose); } else onClose(); }} className="m-auto max-h-[calc(100dvh-1rem)] w-[min(640px,calc(100vw-1rem))] rounded-xl lg:w-[min(1120px,calc(100vw-2rem))] border hairline bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/25 sm:max-h-[92dvh]">
       <form onSubmit={submit} className="space-y-5 p-4 sm:p-6" noValidate>
         <div className="flex items-start justify-between gap-4">
           <h2>{task ? (readOnly ? "Tâche" : "Modifier la tâche") : isList ? "Nouvelle liste" : "Nouvelle tâche"}</h2>
           <button type="button" className="btn-icon" onClick={requestClose} aria-label="Fermer" title="Fermer"><X aria-hidden /></button>
         </div>
+        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-6">
+        <div className="min-w-0 space-y-5">
         {task && <p className="-mt-3 text-sm text-ink-2">Par {task.ownerName}</p>}
         {task && <Assignments task={task} meId={meId} />}
         <Field label="Titre" required maxLength={200} autoFocus value={f.title} disabled={readOnly} onChange={(e) => set({ title: e.target.value })} />
@@ -534,6 +544,19 @@ export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task;
         </div>
         {problem && <ErrorText error={new Error(problem)} />}
         <ErrorText error={save.error ?? del.error ?? following.error ?? delFollowing.error ?? stop.error} />
+        </div>
+        {/* Planning : à droite sur grand écran (reste visible en faisant défiler le formulaire), replié dessous sinon. */}
+        <aside aria-label="Planning" className="mt-5 min-w-0 border-t hairline pt-4 lg:sticky lg:top-0 lg:mt-0 lg:self-start lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+          <button type="button" className="btn-ghost mb-2 h-8 w-full justify-between px-2 text-sm lg:hidden" aria-expanded={showPlan} onClick={() => setShowPlan((v) => !v)}>
+            <span className="flex items-center gap-1.5"><CalendarRange aria-hidden />{showPlan ? "Masquer le planning" : "Voir le planning"}</span>
+            <ChevronDown aria-hidden className={`transition-transform duration-200 ${showPlan ? "rotate-180" : ""}`} />
+          </button>
+          <h3 className="mb-2 hidden text-sm font-medium text-ink-2 lg:block">Planning</h3>
+          <DayPlanner value={{ title: f.title, date: f.date, startTime: f.startTime, endTime: f.endTime, estimate: f.estimate }} taskId={task?.id}
+            teamId={f.teamId} meId={meId} ownerId={task?.ownerId ?? meId} people={f.teamId && f.assigneeIds.length ? f.assigneeIds : undefined}
+            readOnly={lockedTime} folded={!showPlan} onPlace={place} />
+        </aside>
+        </div>
         {asking ? (
           <div role="alertdialog" aria-label="Quitter sans enregistrer ?" className="pop sticky bottom-0 -mx-4 -mb-4 space-y-3 border-t-2 border-accent bg-accent-soft px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
             <p className="flex items-center gap-2 font-medium text-ink"><TriangleAlert aria-hidden className="size-5 text-accent" strokeWidth={1.75} />
