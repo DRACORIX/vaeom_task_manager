@@ -17,7 +17,8 @@ const up = createUpdater(cfg, {
   builder: npmBuilder(),
   systemd,
   // Sortie anticipée de l'attente si l'application est tombée en échec (systemctl is-failed).
-  health: httpHealth(cfg.healthUrl, cfg.token, { failed: () => systemd.isFailed(cfg.appUnit) }),
+  // Sortie anticipée aussi si elle redémarre en boucle (migration en échec, plantage au démarrage) : pas 120 s d'attente.
+  health: httpHealth(cfg.healthUrl, cfg.token, { failed: () => systemd.isFailed(cfg.appUnit), crashLoop: () => systemd.crashLooping(cfg.appUnit) }),
 });
 const digest = (s: string) => createHash("sha256").update(s).digest();
 const expected = digest(`Bearer ${cfg.token}`);
@@ -56,7 +57,7 @@ async function cycle() {
   const s = await track(up.check());
   log("vérification", { current: s.current, latest: s.latest, phase: s.phase, message: s.message });
   if (!stopping && cfg.autoUpdate && up.shouldAutoApply()) {
-    const r = await track(up.apply());
+    const r = await track(up.apply({ auto: true }));
     log("maj", { phase: r.phase, message: r.message });
   }
 }

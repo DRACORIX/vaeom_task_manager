@@ -6,7 +6,7 @@ import { type Git, assertVersion } from "./git.js";
 import type { Health } from "./health.js";
 import { PENDING_RELEASE_RE, pendingPath, readPending, removePending, writePending } from "./pending.js";
 import {
-  type Links, assemble, fsLinks, isComplete, prune, readVersion, releaseName, removeRestoreRequest, removeTree, sameDir, writeRestoreRequest,
+  type Links, assemble, fsLinks, isComplete, prune, readDeployVersion, readVersion, releaseName, removeRestoreRequest, removeTree, sameDir, writeRestoreRequest,
 } from "./release.js";
 import { latestAbove } from "./semver.js";
 import type { Systemd } from "./systemd.js";
@@ -150,7 +150,8 @@ export function createUpdater(cfg: Config, deps: Deps) {
     return state;
   }
 
-  async function apply(): Promise<State> {
+  /** `auto` : mise à jour automatique (AUTO_UPDATE), suspendue si la cible demande des fichiers d'installation plus récents. */
+  async function apply(opts: { auto?: boolean } = {}): Promise<State> {
     if (BUSY.includes(state.phase)) return state;
     if (!state.latest) await check();
     const target = state.latest;
@@ -167,6 +168,16 @@ export function createUpdater(cfg: Config, deps: Deps) {
 
       set("verifying", "Contrôle de la version");
       if (!isComplete(releaseDir, target, sha)) throw new Error(`dossier de la version ${target} incomplet ou incohérent`);
+      // Le bouton ne redéploie pas deploy/ (unités systemd, polkit, Caddyfile) : une cible qui attend des fichiers
+      // d'installation plus récents que ceux posés par install.sh (absents = 0) n'est jamais appliquée seule.
+      if (opts.auto) {
+        const wanted = readDeployVersion(join(releaseDir, "DEPLOY_VERSION"));
+        const installed = readDeployVersion(cfg.deployVersionFile) ?? 0;
+        if (wanted !== null && wanted > installed) {
+          set("available", `Version ${target} disponible : mise à jour automatique suspendue, elle demande aussi de relancer install.sh (fichiers d'installation ${wanted}, installés ${installed || "inconnus"}). Lancer la mise à jour depuis l'administration puis relancer « sudo bash install.sh ».`);
+          return state;
+        }
+      }
 
       previous = refreshCurrent();
       from = state.current;

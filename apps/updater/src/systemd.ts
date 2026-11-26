@@ -12,6 +12,12 @@ export type Systemd = {
   restartLater(unit: string): Promise<void>;
   /** `systemctl is-failed --quiet` : code 0 = unité en échec (lecture seule, sans polkit). */
   isFailed(unit: string): Promise<boolean>;
+  /**
+   * Redémarrage en boucle (lecture seule, sans polkit) : au moins 3 arrêts en échec relancés par systemd depuis le
+   * dernier démarrage demandé (NRestarts > 2), ou 2 déjà et de nouveau en attente de relance (sous-état auto-restart).
+   * Le compteur repart de zéro au restart / reset-failed fait par l'updater avant le contrôle de santé.
+   */
+  crashLooping(unit: string): Promise<boolean>;
 };
 
 // Droits accordés par polkit (deploy/polkit) : start, stop, restart, reset-failed de l'application ; restart de l'updater. Rien d'autre.
@@ -26,6 +32,13 @@ export function systemctl(run: Run = defaultRun): Systemd {
   // Échec possible si l'unité n'a jamais été chargée : sans conséquence, le start/restart qui suit dira l'erreur réelle.
   const resetFailed = (unit: string) => ctl(["reset-failed"], unit).catch(() => {});
   return {
+    async crashLooping(u) {
+      check(u);
+      const out = await run("systemctl", ["show", "--property=NRestarts,SubState", u], { label: `systemctl show ${u}`, timeoutMs: 15_000 }).catch(() => "");
+      const props = Object.fromEntries(out.split(/\r?\n/).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+      const n = /^\d{1,9}$/.test(props.NRestarts ?? "") ? Number(props.NRestarts) : 0;
+      return n > 2 || (n >= 2 && props.SubState === "auto-restart");
+    },
     restart: async (u) => {
       check(u);
       await resetFailed(u);

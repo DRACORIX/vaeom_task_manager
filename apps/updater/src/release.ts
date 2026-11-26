@@ -7,7 +7,8 @@ import { compare, parse } from "./semver.js";
 
 // Contenu d'un dossier de version (identique dans deploy/install.sh) :
 // server.mjs, server.mjs.LEGAL.txt, healthcheck.mjs (apps/server/dist/*), updater.mjs (apps/updater/dist/*),
-// web/ (apps/web/dist), VERSION (X.Y.Z), REVISION (sha complet). Tout en lecture seule.
+// web/ (apps/web/dist), VERSION (X.Y.Z), REVISION (sha complet), DEPLOY_VERSION (deploy/DEPLOY_VERSION, absent avant
+// la 0.19.1 : version des fichiers d'installation attendue par cette version). Tout en lecture seule.
 const REQUIRED = ["server.mjs", "healthcheck.mjs", "updater.mjs", "web/index.html", "VERSION", "REVISION"];
 const RELEASE_RE = /^(\d+\.\d+\.\d+)-[0-9a-f]{7}$/;
 const TMP_RE = /^\.\d+\.\d+\.\d+-[0-9a-f]{7}\.tmp$/;
@@ -26,6 +27,17 @@ const readTrim = (file: string) => {
   }
 };
 export const readVersion = (dir: string) => readTrim(join(dir, "VERSION"));
+
+/**
+ * Version des fichiers d'installation (entier) : fichier ordinaire et petit, jamais à travers un lien ;
+ * absent, illisible ou mal formé = null (inconnu).
+ */
+export function readDeployVersion(file: string): number | null {
+  const st = lstatSync(file, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > 32) return null;
+  const m = /^\s*(\d{1,6})\s*$/.exec(readTrim(file) ?? "");
+  return m ? Number(m[1]) : null;
+}
 
 export function isComplete(dir: string, version: string, sha: string) {
   return REQUIRED.every((f) => existsSync(join(dir, f))) && readVersion(dir) === version && readTrim(join(dir, "REVISION")) === sha;
@@ -61,6 +73,9 @@ export function assemble(src: string, dest: string, version: string, sha: string
     cpSync(join(src, "apps/web/dist"), join(tmp, "web"), { recursive: true });
     writeFileSync(join(tmp, "VERSION"), `${version}\n`);
     writeFileSync(join(tmp, "REVISION"), `${sha}\n`);
+    // Facultatif (tags antérieurs à la 0.19.1) : copié tel quel s'il est valide.
+    const deployVersion = readDeployVersion(join(src, "deploy", "DEPLOY_VERSION"));
+    if (deployVersion !== null) writeFileSync(join(tmp, "DEPLOY_VERSION"), `${deployVersion}\n`);
     const missing = REQUIRED.filter((f) => !existsSync(join(tmp, f)));
     if (missing.length) throw new Error(`compilation incomplète (${missing.join(", ")} absent)`);
     readOnly(tmp);
