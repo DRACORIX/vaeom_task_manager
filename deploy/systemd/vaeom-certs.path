@@ -1,0 +1,17 @@
+# Vaeom Task Manager : surveillance de la zone d'attente des certificats (ADR-008), installée par deploy/install.sh.
+# L'application (compte vaeom, sans privilège) écrit fullchain.pem et key.pem, puis demande.json EN DERNIER (renommage
+# atomique) dans /var/lib/vaeom-certs/attente/ (vaeom 0700 ; dossier parent à root : vaeom ne peut ni le renommer ni le
+# remplacer). L'apparition de demande.json démarre vaeom-certs.service, qui efface la zone d'attente.
+[Unit]
+Description=Vaeom Task Manager (certificat déposé depuis l'administration : surveillance)
+Documentation=https://github.com/DRACORIX/vaeom_task_manager/blob/production/docs/adr/008-certificats-administration.md
+
+[Path]
+PathExists=/var/lib/vaeom-certs/attente/demande.json
+Unit=vaeom-certs.service
+# Pas de déclenchement en rafale (une demande restée en place après un échec du service ne boucle pas).
+TriggerLimitIntervalSec=10min
+TriggerLimitBurst=10
+
+[Install]
+WantedBy=paths.target
