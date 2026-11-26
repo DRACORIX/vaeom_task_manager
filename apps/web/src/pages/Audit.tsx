@@ -249,7 +249,7 @@ function Requests({ canExport }: { canExport: boolean }) {
 
 // ── Export CSV / JSON ──────────────────────────────────────
 type ExportQuery = Record<string, string | number | undefined>;
-export type ExportFormat = "csv" | "json";
+type ExportFormat = "csv" | "json";
 const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
   { id: "csv", label: "CSV", hint: "tableur (Excel), séparateur « ; »" },
   { id: "json", label: "JSON", hint: "outils et scripts" },
@@ -269,7 +269,7 @@ function useExport() {
 }
 
 /** Choix du format, à côté du bouton « Exporter » : boutons radio groupés (flèches du clavier entre CSV et JSON). */
-export function FormatChoice({ value, onChange, name }: { value: ExportFormat; onChange: (f: ExportFormat) => void; name: string }) {
+function FormatChoice({ value, onChange, name }: { value: ExportFormat; onChange: (f: ExportFormat) => void; name: string }) {
   return (
     <fieldset className="flex items-center gap-1 rounded-lg border hairline p-0.5">
       <legend className="sr-only">Format du fichier</legend>

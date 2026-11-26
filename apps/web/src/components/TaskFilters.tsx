@@ -6,7 +6,7 @@ import { minutes } from "../lib/dates";
 /** Durée d'une tâche : son créneau s'il en a un, sinon sa durée estimée (0 si rien). */
 export const durationOf = (t: Task) => (t.startTime && t.endTime ? minutes(t.endTime) - minutes(t.startTime) : (t.estimateMinutes ?? 0));
 
-export const SORTS = [
+const SORTS = [
   { id: "importance", label: "Importance" },
   { id: "date", label: "Date" },
   { id: "duree", label: "Durée" },

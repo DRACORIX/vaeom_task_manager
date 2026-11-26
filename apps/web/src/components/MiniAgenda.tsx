@@ -1,6 +1,6 @@
 import { ISO_DAYS } from "@vaeom/shared";
 
-export type MiniAgendaProps = {
+type MiniAgendaProps = {
   nonWorkingDays: readonly number[];
   firstDayOfWeek: number;
   workdaysOnly: boolean;
