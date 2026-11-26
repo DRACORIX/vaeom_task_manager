@@ -40,9 +40,7 @@ Chaque tâche porte le repère de son calendrier, dans les deux dispositions ; l
 
 ## Ajouter une tâche
 - **Nouvelle tâche**, ou la touche `n`.
-- Ou cliquer :
-  - sur un jour en vue Mois (tâche « journée ») ;
-  - sur une heure en vue Semaine ou Jour (créneau d'une heure, modifiable).
+- Ou cliquer sur une case vide (un jour en vue Mois, une heure ou la ligne « Journée » en vue Semaine ou Jour) : un petit menu propose **Nouvelle tâche ici** (date et heure déjà remplies) ou **Caler une tâche existante…** (liste des tâches de votre calendrier, celles à planifier d'abord, avec recherche ; une confirmation suit).
 
 La fenêtre montre d'abord le **titre** (obligatoire, 200 caractères au plus) et les **notes** (facultatives, 10 000 caractères au plus), puis le **calendrier** (le vôtre, privé, ou celui d'une équipe où vous avez « Ajouter »). Le reste s'ajoute par des boutons :
 
@@ -63,6 +61,8 @@ La fenêtre montre d'abord le **titre** (obligatoire, 200 caractères au plus) e
 
 **Annuler** (ou `Échap`) ferme la fenêtre sans rien enregistrer.
 
+**Planning à côté du formulaire** : sur grand écran, un planning de 1, 2 ou 3 jours s'affiche à droite (sur petit écran : **Voir le planning**). Il commence au jour de la tâche, sinon à aujourd'hui, et suit la date saisie ; flèches, **Aujourd'hui** et choix de date pour naviguer. La tâche saisie y apparaît en pointillés et chaque jour montre sa charge (« 5 h 30 prévues sur 8 h »). Un clic sur un créneau remplit jour, début et fin en gardant la durée ; **+ Sans heure** la pose sur la journée. Les chevauchements, absences, jours fériés et dates passées sont signalés sous la grille, sans empêcher d'enregistrer. Sans le droit de replanifier, le planning se consulte seulement.
+
 ## Modifier, terminer, supprimer
 Cliquer sur une tâche. Selon vos droits :
 - les champs sont modifiables ou grisés ;
@@ -70,6 +70,8 @@ Cliquer sur une tâche. Selon vos droits :
 - **Supprimer** apparaît si vous avez le droit.
 
 Une **tâche récurrente** porte une icône de répétition ; le survol donne la règle. La modifier ou la supprimer demande : **cette occurrence seulement**, ou **cette occurrence et les suivantes** (les suivantes non commencées sont recréées ; celles déjà commencées ne bougent pas). Chaque occurrence est une vraie tâche, créée jusqu'à 90 jours à l'avance. Détails : [ADR-009](../adr/009-taches-recurrentes.md).
+
+**Déplacer par glisser-déposer** : glisser une tâche prévue vers un autre jour (heures gardées), un autre créneau (au quart d'heure, durée gardée) ou la ligne « Journée » (heures retirées). Une confirmation rappelle l'ancienne et la nouvelle place et signale les chevauchements ; **Annuler l'action** dans le message qui suit la remet en place. En côte à côte, déposer dans la moitié de l'autre calendrier ne change pas le calendrier de la tâche. Il faut le droit de replanifier.
 
 Les changements faits par d'autres (tâches, absences, membres d'une équipe) apparaissent sans recharger la page.
 
@@ -154,3 +156,10 @@ Détails techniques : ADR-005 (`docs/adr/005-temps-et-fuseaux.md`).
 - **Navigateur** (`apps/web/src/lib/live.ts`) : `tasks` invalide aussi les rappels (`reminders-due`, `reminders-today`) ; `teams` invalide les équipes et les étiquettes ; `absences` les absences. Anti-rebond : relecture 300 ms après le dernier signal (`LIVE_DEBOUNCE_MS`), 2 s au plus après le premier (`LIVE_MAX_WAIT_MS`), signaux relayés par un autre onglet compris.
 - **Pages Tâches** : **Archives** et **Nouvelle tâche** à droite de la ligne de recherche ; icône de répétition sur les cartes ; bouton Annuler selon `canCancel`, Restaurer selon `canRestore`.
 - **Vérifier** : `npm run verify` (`recurrence-rules.test.ts`, `recurrence.test.ts`, `droits-temps-reel.test.ts`, `archive.test.ts`, `apps/web/test/recurrence-editor.test.tsx`, `live.test.tsx`).
+
+## Version 0.19.0 : planning du formulaire, glisser-déposer, case vide
+- **Aide au placement** (`apps/web/src/lib/planning.ts`) : `durationOf` (créneau actuel, sinon estimation, sinon 60 min), `placeAt` (durée conservée, bornée à 23:59), `snap` (pas de 15 min), `moveSlot` / `sameSlot` (déplacement de l'agenda), `warningsFor` (chevauchements avec les tâches minutées non faites ni annulées, absences filtrées sur les personnes attribuées, férié, jour non travaillé, date passée). Purement indicatif : le serveur revérifie à l'enregistrement.
+- **Planning du formulaire** (`apps/web/src/components/DayPlanner.tsx`, dans `TaskDialog.tsx`) : 1 à 3 jours (choix mémorisé dans `localStorage`, clé `vaeom.planif.jours`), départ au jour de la tâche sinon aujourd'hui (fuseau de l'instance), suit la date saisie. Lit le calendrier du champ « Calendrier » (équipe, sinon calendrier personnel du propriétaire), ses absences et les fériés avec les mêmes clés de requête que l'agenda (`["tasks", du, au, calendrier]`, `["absences", …]`, `["holidays", …]`) : les signaux `tasks` et `absences` le rafraîchissent en direct. Un bouton par heure et par jour (souris : quart d'heure ; clavier : début de l'heure), « + Sans heure » par jour ; bloc fantôme pour la tâche saisie, sans doublon avec sa version enregistrée ; charge par jour d'après les heures de travail ; avertissements en `aria-live="polite"`. Lecture seule sans `canReschedule`.
+- **Agenda** (`apps/web/src/components/AgendaMove.tsx`, `Agenda.tsx`) : `SlotMenu` (menu de case vide, navigation au clavier, Échap), `PickTask` (`GET /api/tasks?owner|team` sans période ; tâches non archivées, non faites ni annulées, avec `canReschedule` ; « À planifier » d'abord, 100 affichées au plus), `MoveDialog` (confirmation, `PATCH /api/tasks/:id` avec `date`/`startTime`/`endTime`, erreur 403/409 affichée sans fermer, toast avec « Annuler l'action »). Glisser-déposer HTML5 natif (type `text/x-vaeom-task`) sur les blocs « prévue » avec `canReschedule` ; cibles déclarées par `dnd.zone(clé, case)` ; la ligne « Journée » apparaît pendant un glisser. Le serveur revérifie « replanifier » et refuse une tâche archivée (409). Un changement de date garde l'occurrence dans sa série (seul un changement de calendrier l'en sort).
+- **Droits** : `canRestoreOf` (`apps/server/src/task-rights.ts`) = même règle qu'archiver, sur une tâche archivée ; route `POST /api/tasks/:id/restaurer` et indicateur `canRestore`.
+- **Vérifier** : `npm run verify` (`apps/web/test/planning.test.ts`, `day-planner.test.tsx`, `agenda-dnd.test.tsx`, `apps/server/test/archive.test.ts`, `droits-temps-reel.test.ts`).

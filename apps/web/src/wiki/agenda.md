@@ -56,7 +56,7 @@ Tous ces réglages tiennent dans une seule boîte, **Calendriers affichés**. Le
 
 ## Ajouter une tâche
 - Bouton **Nouvelle tâche** ou touche `n`.
-- Cliquer sur un jour (vue Mois) ou sur une heure (vues Semaine et Jour) : la date et l'heure sont déjà remplies.
+- Cliquer sur une case vide (un jour en vue Mois, une heure en vues Semaine et Jour) : choisir **Nouvelle tâche ici** (la date et l'heure sont déjà remplies) ou **Caler une tâche existante…** (choisir une tâche de votre calendrier, celles « à planifier » d'abord, puis confirmer).
 
 | Champ | Bon à savoir |
 |---|---|
@@ -70,6 +70,8 @@ Tous ces réglages tiennent dans une seule boîte, **Calendriers affichés**. Le
 Le **(i)** d'une section affiche son aide. Détails, et listes de contrôle : [Les tâches](taches.md).
 
 **Annuler** ou `Échap` : rien n'est enregistré.
+
+**Le planning à côté** : à droite de la fenêtre (en dessous sur petit écran, bouton **Voir le planning**), 1, 2 ou 3 jours de votre calendrier ou de celui de l'équipe. Vous y voyez la tâche en pointillés et la charge de chaque journée. Cliquez sur un créneau pour y poser la tâche : jour, début et fin se remplissent tout seuls, la durée est gardée. Les chevauchements, absences et jours fériés sont signalés, sans vous empêcher d'enregistrer.
 
 ## Tâches récurrentes
 Une tâche qui se répète porte une petite icône de **répétition** (deux flèches en boucle) ; le survol donne la règle (« Tous les jours ouvrés »). Chaque occurrence se déplace, se termine ou s'annule comme une tâche ordinaire. Voir [Les tâches](taches.md).
@@ -104,6 +106,8 @@ Si vous fermez la fenêtre d'une tâche (Échap, croix, Annuler), changez de pag
 
 ## Modifier, déplacer, terminer
 Cliquer sur la tâche, changer la date ou les heures, puis **Enregistrer**. Cocher **Faite** quand c'est terminé.
+
+Plus rapide : **glisser la tâche** vers un autre jour, une autre heure ou la ligne « Journée ». Une confirmation montre l'ancienne et la nouvelle place et prévient d'un chevauchement ; **Annuler l'action** la remet en place. Il faut le droit de replanifier.
 
 ## Absences et temps bloqué
 Bouton **Absence** (ou touche `a`) : choisir le motif (Congé, RTT, Arrêt maladie, Congé maternité, Congé paternité, Formation, Déplacement, Temps bloqué), la durée (**Journée**, **Matin** ou **Après-midi**) et les dates. Une demi-journée porte sur un seul jour ; une période dure un an au plus.

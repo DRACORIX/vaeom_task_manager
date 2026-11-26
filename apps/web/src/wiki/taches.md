@@ -31,6 +31,8 @@ En haut : le **titre**, puis les **notes** (facultatives) et, si vous pouvez cho
 
 La **croix** d'une section la retire et **vide ses valeurs** (par exemple, retirer la date rend la tâche « à planifier »). Un trait sépare chaque catégorie. Le petit **(i)** à côté d'un titre de section affiche une aide. Quand vous rouvrez une tâche, les sections déjà remplies sont ouvertes d'office. En bas : **Importante** et, pour une tâche existante, **Faite**.
 
+À côté du formulaire, un **planning** de 1 à 3 jours montre la journée où la tâche est posée (ou aujourd'hui) et sa charge ; un clic sur un créneau y pose la tâche. Voir [L'agenda](agenda.md).
+
 Le lien **Gérer** (créer ou modifier les étiquettes) n'apparaît que si vous en avez le droit : pour une tâche d'équipe, le droit « Gérer les étiquettes ».
 
 ## Listes de contrôle

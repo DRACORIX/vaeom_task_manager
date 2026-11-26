@@ -2,6 +2,23 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.19.0f — 2026-11-26
+**Planning à côté du formulaire de tâche, glisser-déposer dans l'agenda, case vide « créer ou caler », droit de restauration, ménage**
+- **Les v0.17.0 et v0.18.0 n'ont jamais été publiées** : cette version les inclut. Depuis la v0.16.0, appliquer aussi leurs notes ci-dessous (migrations 20 à 22, **relancer `sudo bash install.sh`** une fois pour le composant du certificat).
+- Aucune migration propre à cette version.
+
+**Ajouté**
+- **Planning dans le formulaire de tâche** : en ajoutant ou en modifiant une tâche, un planning de 1, 2 ou 3 jours s'affiche à côté du formulaire (replié dessous sur petit écran). On y navigue de jour en jour ou à une date choisie, on voit la tâche posée en pointillés et la charge de chaque journée, et un clic sur un créneau remplit jour, début et fin en gardant la durée. Les chevauchements, absences, jours fériés et dates passées sont signalés en direct, sans bloquer l'enregistrement. Le planning se met à jour en temps réel et reste en lecture seule sans le droit de replanifier.
+- **Agenda, case vide** : un clic propose « Nouvelle tâche ici » ou « Caler une tâche existante… » (liste des tâches du calendrier, celles à planifier d'abord, avec recherche).
+- **Agenda, glisser-déposer** : une tâche prévue se glisse vers un autre jour (heures gardées), un autre créneau (au quart d'heure, durée gardée) ou la ligne « Journée » (heures retirées). Chaque déplacement demande une confirmation qui rappelle l'ancienne et la nouvelle place et signale chevauchements, absences, fériés, jours non travaillés et dates passées ; « Annuler l'action » remet la tâche à sa place. Une occurrence de tâche récurrente déplacée reste dans sa série ; les autres dates ne bougent pas.
+
+**Modifié**
+- **Restaurer une tâche archivée** demande désormais le même droit que l'archiver : sa propre tâche d'équipe avec « Ajouter » (ou « Supprimer »), celle d'un autre avec « Supprimer, annuler, archiver » ; « Modifier » ne suffit plus ([ADR-004](docs/adr/004-modele-de-droits.md)). Un auteur réduit à « voir » ou sorti de l'équipe ne supprime, n'annule, n'archive ni ne restaure plus ses anciennes tâches d'équipe.
+- [ADR-009](docs/adr/009-taches-recurrentes.md) (tâches récurrentes) acceptée.
+
+**Ménage**
+- Sans changement de comportement : 51 exports inutilisés rendus locaux (serveur, updater, interface) ; deux fonctions recopiées remplacées par un import (réglages dans `bootstrap.ts`, `minutes()` dans le mini-agenda) ; documentation périmée corrigée (tags signés toujours prévus, lien `releases/courante`, état réel de l'ADR-005).
+
 ## v0.18.0f — 2026-11-26
 **Tâches récurrentes, droits fins dans les tâches d'équipe, temps réel partout, certificat HTTPS changé depuis l'administration, export JSON du journal**
 - **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour. Il installe le composant root du certificat ([ADR-008](docs/adr/008-certificats-administration.md)) : programme `/usr/local/libexec/vaeom-certs/` (`vaeom-certs.mjs`, `verif.mjs`, `root:root`), unités `vaeom-certs.service` (oneshot root durci) et `vaeom-certs.path` (surveillance de la zone d'attente), zone `/var/lib/vaeom-certs` (`root:vaeom` 0750, `attente/` `vaeom` 0700, `travail/` root 0700) et `/etc/caddy/certs` toujours créé (`root:caddy` 0750). Il met aussi à jour `vaeom.service` (écriture dans `/var/lib/vaeom-certs/attente` seulement ; `/var/lib/vaeom-certs/travail` et `/etc/caddy/certs` inaccessibles) et la commande `vaeom` (`vaeom journaux certs`, `vaeom statut` avec `vaeom-certs.path`). Sans cette relance, tout fonctionne sauf *Administration → Certificat*, qui affiche « Composant d'installation absent ».
