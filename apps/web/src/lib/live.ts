@@ -46,7 +46,7 @@ export const END_SPREAD_MS = 10_000;
 /** 403 (mot de passe temporaire à changer…) : nouvel essai, mais espacé. */
 export const FORBIDDEN_RETRY_MS = 60_000;
 /** Battement de l'onglet qui lit le flux, relayé aux autres : sans battement pendant SILENCE_MS, un autre onglet reprend le verrou. */
-export const LEADER_BEAT_MS = 25_000;
+const LEADER_BEAT_MS = 25_000;
 // Un seul flux par navigateur : l'onglet qui tient le verrou (Web Locks) le lit et relaie les signaux aux autres onglets.
 const LOCK = "vaeom-temps-reel";
 const CHANNEL = "vaeom-temps-reel";

@@ -12,7 +12,7 @@ import { latestAbove } from "./semver.js";
 import type { Systemd } from "./systemd.js";
 
 export type Phase = "idle" | "checking" | "available" | "pulling" | "verifying" | "applying" | "healthcheck" | "done" | "rolled_back" | "error";
-export type State = {
+type State = {
   current: string;
   latest: string | null;
   available: boolean;

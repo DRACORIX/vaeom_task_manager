@@ -22,7 +22,7 @@ import { HttpError } from "./http.js";
  * - Battement (« event: ping ») toutes les HEARTBEAT_MS : garde la connexion ouverte à travers les mandataires.
  */
 
-export const HEARTBEAT_MS = 25_000;
+const HEARTBEAT_MS = 25_000;
 const CHECK_MS = 10_000;
 const MAX_BUFFER = 16 * 1024;
 

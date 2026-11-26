@@ -7,7 +7,7 @@ import { Markdown } from "../components/Markdown";
 // Wiki embarqué : chaque page commence par <!-- titre: … | public: tous|admin | ordre: N -->.
 const RAW = import.meta.glob("../wiki/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
-export type WikiPage = { slug: string; title: string; audience: "tous" | "admin"; order: number; body: string };
+type WikiPage = { slug: string; title: string; audience: "tous" | "admin"; order: number; body: string };
 export const WIKI: WikiPage[] = Object.entries(RAW)
   .map(([path, body]) => {
     const meta = /<!--\s*titre:\s*([^|]+)\|\s*public:\s*(tous|admin)\s*\|\s*ordre:\s*(\d+)\s*-->/.exec(body);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Db, now, tx } from "./db.js";
 import { isStrongPassword } from "@vaeom/shared";
 import { hashPassword, verifyPassword } from "./passwords.js";
+import { getSetting as setting, setSetting } from "./settings.js";
 
 // Alphabets sans caractères ambigus (i, l, o, 0, 1, I, O).
 export const ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz";
@@ -22,7 +23,7 @@ export function generatePassword(): string {
     if (isStrongPassword(p)) return p;
   }
 }
-export const generateRecoveryKey = () => groups(pick(KEY_ALPHABET, 30)); // ~148 bits
+const generateRecoveryKey = () => groups(pick(KEY_ALPHABET, 30)); // ~148 bits
 const normalizeKey = (k: string) => k.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 export const FIRST_ACCESS_FILE = "premier-acces.txt";
@@ -43,9 +44,6 @@ function render(title: string, s: Secrets) {
   ].join("\n");
 }
 
-const setting = (db: Db, key: string) => (db.prepare("SELECT value FROM settings WHERE key=?").get(key) as { value: string } | undefined)?.value;
-const setSetting = (db: Db, key: string, value: string) =>
-  db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, value);
 const auditCli = (db: Db, action: string, actor: string) =>
   db.prepare("INSERT INTO audit(at,actor,action,ip,detail) VALUES(?,?,?,?,?)").run(now(), actor, action, "local", "console serveur");
 
@@ -122,7 +120,7 @@ export async function resetAdmin(db: Db, key: string): Promise<string | null> {
   return render("Accès administrateur réinitialisé. L'ancienne clé de récupération est désormais invalide.", s);
 }
 
-export type ResetUserResult = { ok: true; text: string } | { ok: false; error: string };
+type ResetUserResult = { ok: true; text: string } | { ok: false; error: string };
 
 /** Console serveur : nouveau mot de passe temporaire pour un compte (hors admin local, qui passe par reset-admin). */
 export async function resetUserPassword(db: Db, username: string): Promise<ResetUserResult> {

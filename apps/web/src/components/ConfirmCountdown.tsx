@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
  * Compte à rebours en secondes : part de `seconds` au montage, descend d'une unité par seconde jusqu'à 0.
  * Un seul minuteur, arrêté à 0 et au démontage. Pour repartir de zéro, remonter le composant.
  */
-export function useCountdown(seconds: number) {
+function useCountdown(seconds: number) {
   const [left, setLeft] = useState(Math.max(0, seconds));
   const done = left <= 0;
   useEffect(() => {

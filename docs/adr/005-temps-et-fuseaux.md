@@ -3,6 +3,8 @@
 ## Statut
 Acceptée (2026-11-19), validée par l'humain le 2026-11-19. Mise en œuvre : `apps/server/src/time.ts`, migration 4, tests `calendar.test.ts`.
 
+**État au 2026-11-26 (v0.18.0)**, écarts avec la décision ci-dessous : le fuseau n'est pas demandé par `install.sh` (`Europe/Paris` par défaut, modifiable par l'administrateur dans *Paramètres*) ; aucun fuseau par utilisateur (pas de colonne `user_profile.timezone`) ; l'interface n'utilise ni `Temporal` ni polyfill (dates civiles et heures murales en texte, `Intl.DateTimeFormat`) ; pas d'export ICS.
+
 ## Contexte
 CDC §3-5 : échéances, blocs de temps, récurrence, curseur « maintenant ». L'instance utilise le fuseau de son pays, avec les changements d'heure. Les erreurs classiques à éviter :
 - une réunion de 9 h qui passe à 8 h après le changement d'heure ;

@@ -19,7 +19,7 @@ import { displayName } from "./users.js";
  * et les réponses 429 répétées d'une même adresse sont regroupées (une ligne, puis un décompte par minute).
  */
 
-export const QUEUE_MAX = 10_000;
+const QUEUE_MAX = 10_000;
 const BATCH = 500;
 const FLUSH_MS = 1000;
 const PRUNE_MS = 10 * 60e3;
@@ -27,7 +27,7 @@ const PRUNE_CHUNK = 5000; // lignes par instruction DELETE (plage d'identifiants
 const FULL_RATIO = 0.9; // au-delà de 90 % de la taille maximale : les plus anciennes lignes partent
 const FULL_DROP = 0.2; // … à raison de 20 % de chaque table
 const WAL_LIMIT = 64 * 1024 * 1024; // fichier -wal ramené à 64 Mio après chaque point de contrôle
-export const RATE_WINDOW_MS = 60_000; // 429 : une ligne par adresse et par minute, les suivantes comptées
+const RATE_WINDOW_MS = 60_000; // 429 : une ligne par adresse et par minute, les suivantes comptées
 const RATE_MAX_IPS = 1000; // adresses suivies par fenêtre ; au-delà, un seul compteur global
 
 // Schéma versionné à part (PRAGMA user_version), append-only comme celui de la base métier.
@@ -69,8 +69,8 @@ export const JOURNAL_SCHEMA = SCHEMA.length;
 
 type ReqEntry = { k: "r"; at: string; method: string; route: string; status: number; ms: number; userId: number | null; ip: string | null; size: number | null };
 type EvtEntry = { k: "e"; at: string; action: string; userId: number | null; actor: string | null; ip: string | null; detail: string };
-export type JournalOptions = { days: number; maxRows: number; maxBytes?: number; queueMax?: number };
-export const JOURNAL_MAX_BYTES = 512 * 1024 * 1024;
+type JournalOptions = { days: number; maxRows: number; maxBytes?: number; queueMax?: number };
+const JOURNAL_MAX_BYTES = 512 * 1024 * 1024;
 
 function openFile(file: string, maxBytes: number): DatabaseSync {
   const db = new DatabaseSync(file);
@@ -448,14 +448,14 @@ export function eventsWhere(f: z.infer<typeof EventFilters>, user: number | null
 const REQ_COLS = "id, at, method, route, status, ms, user_id, ip, size";
 const EVT_COLS = "id, at, action, user_id, actor, ip, detail";
 
-/** Requêtes filtrées, une page. Conçu pour être réutilisé tel quel par un export CSV (parcours page à page). */
-export function queryRequests(jdb: DatabaseSync, f: z.infer<typeof RequestFilters>, user: number | null) {
+/** Requêtes filtrées, une page. L'export (journal-export.ts) reprend les mêmes filtres (requestsWhere, pageSql). */
+function queryRequests(jdb: DatabaseSync, f: z.infer<typeof RequestFilters>, user: number | null) {
   return page<{ id: number; at: string; method: string; route: string; status: number; ms: number; user_id: number | null; ip: string | null; size: number | null }>(
     jdb, requestsWhere(f, user), REQ_COLS, f.avant, f.limite,
   );
 }
 
-export function queryEvents(jdb: DatabaseSync, f: z.infer<typeof EventFilters>, user: number | null, username: string | null) {
+function queryEvents(jdb: DatabaseSync, f: z.infer<typeof EventFilters>, user: number | null, username: string | null) {
   const { w, arms } = eventsWhere(f, user, username);
   return page<{ id: number; at: string; action: string; user_id: number | null; actor: string | null; ip: string | null; detail: string }>(
     jdb, w, EVT_COLS, f.avant, f.limite, arms,

@@ -2,7 +2,7 @@ import { Check, Copy } from "lucide-react";
 import { useRef, useState } from "react";
 
 export const DOC_REPO = "https://github.com/DRACORIX/vaeom_task_manager";
-export const DOC_FOLDER = `${DOC_REPO}/tree/production/docs`;
+const DOC_FOLDER = `${DOC_REPO}/tree/production/docs`;
 
 /** Aide : copier le lien de la documentation, à coller dans un assistant IA avec sa question.
  *  navigator.clipboard peut être refusé (contexte non sécurisé, permission) : le lien est alors sélectionné pour Ctrl+C. */

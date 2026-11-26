@@ -8,7 +8,7 @@ import { VERSION_RE } from "./git.js";
  * interrompu entre les deux (arrêt, coupure), elle permet au démarrage suivant de vérifier la version basculée
  * et, au besoin, de faire le retour arrière.
  */
-export type Pending = { from: string; target: string; previous: string; at: string };
+type Pending = { from: string; target: string; previous: string; at: string };
 
 export const PENDING_FILE = "en-cours.json";
 export const PENDING_RELEASE_RE = /^\d+\.\d+\.\d+-[0-9a-f]{7}$/;
@@ -49,7 +49,7 @@ export function writePending(file: string, p: Pending) {
   }
 }
 
-export type PendingRead = { status: "absent" } | { status: "invalid"; reason: string } | { status: "ok"; pending: Pending };
+type PendingRead = { status: "absent" } | { status: "invalid"; reason: string } | { status: "ok"; pending: Pending };
 
 /** Lecture sûre : fichier ordinaire uniquement (O_NOFOLLOW + fstat), taille bornée, JSON validé. */
 export function readPending(file: string): PendingRead {

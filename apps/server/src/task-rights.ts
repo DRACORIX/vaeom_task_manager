@@ -5,12 +5,12 @@ import { HttpError } from "./http.js";
  * Droits sur une tâche (ADR-004), calculés par le serveur seul. `perms` = droits de la personne dans l'équipe de la tâche
  * (tâche d'équipe) ou du partage accepté (tâche personnelle d'un autre), tels que lus par la requête de visibilité.
  */
-export type RightsRow = { owner_id: number; team_id: number | null; perms: number | null; archived_at: string | null };
+type RightsRow = { owner_id: number; team_id: number | null; perms: number | null; archived_at: string | null };
 
 /** Droits effectifs : l'auteur a tout ; sinon ceux de son rôle dans l'équipe, ou ceux du partage de calendrier. */
 export const permsOf = (r: RightsRow, uid: number) => (r.owner_id === uid ? ALL_PERMS : (r.perms ?? 0));
 
-export const ARCHIVED = "Tâche archivée : restaurez-la d'abord";
+const ARCHIVED = "Tâche archivée : restaurez-la d'abord";
 /** Tâche archivée = lecture seule : toute modification est refusée tant qu'elle n'est pas restaurée (409). */
 export function notArchived(r: RightsRow) {
   if (r.archived_at) throw new HttpError(409, ARCHIVED);

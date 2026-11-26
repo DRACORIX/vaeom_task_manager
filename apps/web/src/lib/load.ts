@@ -1,7 +1,7 @@
 // Charge d'une journée : temps prévu rapporté à la journée habituelle (préférence dayStart → dayEnd).
 // Échelle : vert (léger) → jaune → orange → rouge → bordeaux (au-delà de 90 %). Toujours doublée d'un texte.
 
-export const OVERLOAD_MINUTES = 8 * 60;
+const OVERLOAD_MINUTES = 8 * 60;
 
 const LEVELS = [
   { max: 0.4, color: "#4E8A4A", label: "léger" },

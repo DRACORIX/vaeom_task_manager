@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 
-export type RunOptions = { label?: string; cwd?: string; timeoutMs?: number; maxBytes?: number; env?: Record<string, string> };
+type RunOptions = { label?: string; cwd?: string; timeoutMs?: number; maxBytes?: number; env?: Record<string, string> };
 export type Run = (cmd: string, args: string[], opts?: RunOptions) => Promise<string>;
 
 // Seules ces variables passent aux commandes : ni jeton ni configuration de l'updater.
