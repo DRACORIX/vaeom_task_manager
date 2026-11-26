@@ -1,10 +1,11 @@
 import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Columns2, Flag, Flame, Layers, Plus, Repeat, SquareSplitHorizontal, UserRound, Users, X } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { AbsenceDialog, absenceText } from "../components/AbsenceDialog";
+import { MoveDialog, PickTask, SlotMenu } from "../components/AgendaMove";
 import { namesOf } from "../components/AssignBox";
 import { AvatarStack } from "../components/Avatar";
 import { DisplayMenu } from "../components/DisplayMenu";
@@ -14,10 +15,12 @@ import { ErrorText } from "../components/Form";
 import { LabelBadge, taskSurface } from "../components/LabelBadge";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
 import { useTaskHover } from "../components/TaskHover";
+import { useToast } from "../components/Toast";
 import {
   type View, addDays, addMonths, dayName, dayNum, hhmm, isOffDay, isShown, lanes, longDate, minutes, monthGrid, monthTitle, monthsOf, nowTime, periodLabel, shift,
   startOfMonth, visibleDays, spanLabel, weekDays,
 } from "../lib/dates";
+import { type Slot, type Warning, durationOf, moveSlot, sameSlot, snap, warningsFor } from "../lib/planning";
 import { usePrefs } from "../lib/prefs";
 
 const VIEWS: { id: View; label: string; key: string }[] = [
@@ -51,7 +54,36 @@ type Src = 0 | 1;
 type Entry = { task: Task; kind: "prevue" | "echeance"; src: Src };
 type Abs = Absence & { src: Src };
 /** `cals` : noms des deux calendriers affichés (vide en vue seule) ; chaque tâche porte alors le repère de son calendrier. */
-type Ctx = { teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; cals: [string, string] | null; isOff: (x: string) => boolean };
+type Ctx = {
+  teamName: (id: number | null) => string | undefined; onOpen: (t: Task) => void; meId: number; onAbsence: (a: Absence) => void; today: string; cals: [string, string] | null; isOff: (x: string) => boolean;
+  /** Clic sur une case vide : menu « nouvelle tâche ici » / « caler une tâche existante ». */
+  onSlot: (ev: MouseEvent<HTMLElement>, t: Target) => void;
+  dnd: Dnd;
+};
+/**
+ * Case visée (clic ou dépôt) : un jour ; `start` absent = le jour seul (vues mois : heures conservées), `null` = la
+ * journée (heures retirées), « HH:MM » = un créneau (durée conservée). `src` : moitié visée quand les calendriers sont côte à côte.
+ */
+type Target = { date: string; start?: string | null; src: Src };
+type Zone = { onDragOver: (ev: DragEvent<HTMLElement>) => void; onDragLeave: (ev: DragEvent<HTMLElement>) => void; onDrop: (ev: DragEvent<HTMLElement>) => void };
+/**
+ * Glisser-déposer (HTML5 natif) : `active` = tâche en cours de déplacement, `over` = case survolée (retour visuel),
+ * `offset()` = minutes entre le haut du bloc saisi et le pointeur (le bloc garde sa position sous le pointeur),
+ * `zone(clé, case)` = gestionnaires d'une cible de dépôt.
+ */
+type Dnd = {
+  active: Entry | null; over: { key: string; target: Target } | null; offset: () => number;
+  begin: (e: Entry, offsetMin: number) => void; end: () => void; zone: (key: string, at: (ev: DragEvent<HTMLElement>) => Target) => Zone;
+};
+const MIME = "text/x-vaeom-task";
+/** Moitié visée d'une case coupée en deux (côte à côte) : selon la position horizontale du pointeur. */
+const halfOf = (ev: { clientX: number; currentTarget: HTMLElement }, split: boolean): Src => {
+  if (!split) return 0;
+  const r = ev.currentTarget.getBoundingClientRect();
+  return Number.isFinite(ev.clientX) && ev.clientX - r.left > r.width / 2 ? 1 : 0;
+};
+/** Retour visuel de la case survolée pendant un glisser. */
+const DROP_HINT = "bg-accent-soft/50 shadow-[inset_0_0_0_2px_var(--color-accent)]";
 /** `split` : côte à côte (chaque jour coupé en deux, A | B) ; sinon tout est superposé dans le même jour. */
 type Days = { byDay: Map<string, Entry[]>; holidayOf: Map<string, Holiday>; absOf: Map<string, Abs[]>; split: boolean };
 /** Un calendrier affichable : le mien, celui d'une équipe, ou celui qu'une personne m'a partagé. */
@@ -89,13 +121,20 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
   const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [absence, setAbsence] = useState<{ absence?: Absence; date: string } | null>(null);
+  const [menu, setMenu] = useState<(Target & { x: number; y: number }) | null>(null);
+  const [picking, setPicking] = useState<Target | null>(null);
+  const [moving, setMoving] = useState<{ task: Task; to: Slot; warnings: Warning[]; notes: string[] } | null>(null);
+  const dragRef = useRef<{ e: Entry; offset: number } | null>(null);
+  const [drag, setDrag] = useState<Entry | null>(null);
+  const [over, setOver] = useState<Dnd["over"]>(null);
+  const toast = useToast();
   // Ouverture directe d'une tâche (depuis un rappel, une notification ou le tableau de bord) : /agenda?tache=ID
   const wanted = Number(params.get("tache"));
   const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: !!wanted });
   const linked = wanted ? all.data?.find((x) => x.id === wanted) : undefined;
   const day = cursor ?? linked?.date ?? linked?.deadlineDate ?? today;
   const current = dialog ?? (linked ? { task: linked } : null);
-  const isOpen = current !== null || absence !== null;
+  const isOpen = current !== null || absence !== null || menu !== null || picking !== null || moving !== null;
   const closeDialog = () => {
     if (linked) {
       setCursor(day);
@@ -184,7 +223,85 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
     return { byDay, absOf, holidayOf: new Map((holidays.data ?? []).map((h) => [h.date, h])), split: sideBySide };
   })();
   const teamName = (id: number | null) => teams.data?.find((t) => t.id === id)?.name;
-  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, cals: calB ? [calA.label, calB.label] : null, isOff: (x) => isOffDay(x, prefs) };
+  const cals: [string, string] | null = calB ? [calA.label, calB.label] : null;
+  const isOff = (x: string) => isOffDay(x, prefs);
+
+  /**
+   * Demande de déplacement (dépôt ou « caler ») : créneau d'arrivée, avertissements indicatifs et remarques, puis
+   * confirmation. Même place : rien (renvoie false). `from` : calendrier d'où vient la tâche (repère affiché).
+   */
+  const requestMove = (task: Task, t: Target, from: Src) => {
+    const to = moveSlot(task, t.date, t.start);
+    if (sameSlot(to, { date: task.date ?? "", startTime: task.startTime, endTime: task.endTime })) return false;
+    const seen = new Set<number>();
+    const shownTasks = [...(tasksA.data ?? []), ...(dual ? (tasksB.data ?? []) : [])].filter((x) => !seen.has(x.id) && !!seen.add(x.id));
+    const people = task.assignees.length ? task.assignees.map((a) => a.assigneeId) : task.teamId ? undefined : [task.ownerId];
+    const warnings = warningsFor(to, {
+      tasks: shownTasks, absences: [...(absA.data ?? []), ...(dual ? (absB.data ?? []) : [])], holidays: holidays.data ?? [],
+      exceptId: task.id, people, isOff, today,
+    });
+    const notes: string[] = [];
+    if (sideBySide && cals && t.src !== from) notes.push(`La tâche reste dans son calendrier (${calName(from, cals[from])}) : seuls le jour et l'heure changent.`);
+    if (task.seriesId) notes.push("Tâche récurrente : seule cette occurrence change de place, les autres dates de la série restent.");
+    if (task.assignees.some((a) => a.assigneeId !== me.id)) notes.push("La nouvelle date sera proposée aux personnes attribuées.");
+    setMoving({ task, to, warnings, notes });
+    return true;
+  };
+  // Tâche glissée : celle saisie dans cet onglet (référence), sinon retrouvée par son identifiant parmi les tâches affichées.
+  const dragged = (ev: DragEvent<HTMLElement>): { e: Entry; offset: number } | null => {
+    const id = Number(ev.dataTransfer?.getData(MIME));
+    const cur = dragRef.current;
+    if (cur && (!id || cur.e.task.id === id)) return cur;
+    const find = (list: Task[] | undefined, src: Src) => list?.find((x) => x.id === id) && { e: { task: list.find((x) => x.id === id)!, kind: "prevue" as const, src }, offset: 0 };
+    return (id && (find(tasksA.data, 0) || (dual ? find(tasksB.data, 1) : null))) || null;
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDrag(null);
+    setOver(null);
+  };
+  const dnd: Dnd = {
+    active: drag, over, offset: () => dragRef.current?.offset ?? 0,
+    begin: (e, offset) => {
+      dragRef.current = { e, offset };
+      // Rendu différé : modifier la page dans « dragstart » même peut interrompre le glisser dans certains navigateurs.
+      setTimeout(() => dragRef.current?.e === e && setDrag(e), 0);
+    },
+    end: endDrag,
+    zone: (key, at) => ({
+      onDragOver: (ev) => {
+        if (!dragRef.current && !ev.dataTransfer?.types?.includes(MIME)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+        const target = at(ev);
+        setOver((o) => (o && o.key === key && o.target.start === target.start && o.target.src === target.src ? o : { key, target }));
+      },
+      onDragLeave: (ev) => {
+        if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setOver((o) => (o?.key === key ? null : o));
+      },
+      onDrop: (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const d = dragged(ev);
+        const target = at(ev);
+        endDrag();
+        if (d?.e.task.canReschedule && d.e.kind === "prevue") requestMove(d.e.task, target, d.e.src);
+      },
+    }),
+  };
+  const onSlot = (ev: MouseEvent<HTMLElement>, t: Target) => {
+    let { clientX: x, clientY: y } = ev;
+    // Activation au clavier : menu sous la case.
+    if (ev.detail === 0 || (!x && !y)) {
+      const r = ev.currentTarget.getBoundingClientRect();
+      x = r.left;
+      y = r.bottom;
+    }
+    setMenu({ ...t, x, y });
+  };
+  const c: Ctx = { teamName, onOpen: (t) => setDialog({ task: t }), meId: me.id, onAbsence: (a) => setAbsence({ absence: a, date: a.startDate }), today, cals, isOff, onSlot, dnd };
+  const slotLabel = (t: Target) => `${longDate(t.date).replace(/^./, (x) => x.toLowerCase())}${t.start ? `, ${t.start}` : t.start === null ? " (journée)" : ""}`;
 
   // Raccourcis : touches simples hors champ de saisie, jamais de conflit avec le navigateur.
   useEffect(() => {
@@ -211,7 +328,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
     setCursor(x);
     setView("jour");
   };
-  const grid = { today, shown: (x: string) => isShown(x, prefs), first: prefs.firstDayOfWeek, d, c, onDay: openDay, onCreate: (x: string) => create({ date: x }) };
+  const grid = { today, shown: (x: string) => isShown(x, prefs), first: prefs.firstDayOfWeek, d, c, onDay: openDay };
   const timed = view === "semaine" || view === "jour";
   const multi = view === "trimestre" || view === "cinq";
   const loading = !prefsReady || tasksA.isPending || absA.isPending;
@@ -284,13 +401,34 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
       {!loading && view === "mois" && <MonthView day={day} {...grid} />}
       {!loading && timed && (
         <TimeGrid days={view === "jour" ? [day] : week}
-          today={today} tz={tz} d={d} c={c} onDay={openDay} hours={prefs.workHoursOnly ? [prefs.dayStart, prefs.dayEnd] : null} work={[prefs.dayStart, prefs.dayEnd]}
-          onCreate={(x, start) => create({ date: x, startTime: start, endTime: start ? hhmm(minutes(start) + 60) : null })} />
+          today={today} tz={tz} d={d} c={c} onDay={openDay} hours={prefs.workHoursOnly ? [prefs.dayStart, prefs.dayEnd] : null} work={[prefs.dayStart, prefs.dayEnd]} />
       )}
 
       <p className="meta mt-4">
-        Raccourcis : <Kbd>5</Kbd> <Kbd>1</Kbd>–<Kbd>4</Kbd> vues · <Kbd>t</Kbd> aujourd'hui · <Kbd>←</Kbd> <Kbd>→</Kbd> naviguer · <Kbd>n</Kbd> nouvelle tâche · <Kbd>a</Kbd> absence · fuseau {tz}
+        Raccourcis : <Kbd>5</Kbd> <Kbd>1</Kbd>–<Kbd>4</Kbd> vues · <Kbd>t</Kbd> aujourd'hui · <Kbd>←</Kbd> <Kbd>→</Kbd> naviguer · <Kbd>n</Kbd> nouvelle tâche · <Kbd>a</Kbd> absence ·
+        clic sur une case vide : nouvelle tâche ou tâche existante à caler · glisser une tâche pour la déplacer · fuseau {tz}
       </p>
+
+      {menu && (
+        <SlotMenu x={menu.x} y={menu.y} label={slotLabel(menu)} onClose={() => setMenu(null)}
+          onNew={() => {
+            setMenu(null);
+            create(menu.start === undefined ? { date: menu.date } : { date: menu.date, startTime: menu.start, endTime: menu.start ? hhmm(minutes(menu.start) + 60) : null });
+          }}
+          onPlace={() => {
+            setMenu(null);
+            setPicking({ date: menu.date, start: menu.start, src: menu.src });
+          }} />
+      )}
+      {picking && (
+        <PickTask cal={{ key: calA.key, team: calA.team, owner: calA.team ? undefined : (calA.owner ?? me.id) }} calLabel={calA.key === "moi" ? "votre calendrier" : calA.label}
+          label={slotLabel(picking)} onClose={() => setPicking(null)}
+          onPick={(t) => {
+            setPicking(null);
+            if (!requestMove(t, picking, 0)) toast({ message: <>« {t.title} » est déjà à cette place</> });
+          }} />
+      )}
+      {moving && <MoveDialog key={`${moving.task.id}-${moving.to.date}-${moving.to.startTime}`} {...moving} onClose={() => setMoving(null)} />}
 
       {current && <TaskDialog key={current.task?.id ?? "new"} {...current} teams={(teams.data ?? []) as MyTeam[]} meId={me.id} onClose={closeDialog} />}
       {absence && <AbsenceDialog key={absence.absence?.id ?? "new"} {...absence} onClose={() => setAbsence(null)} />}
@@ -323,14 +461,26 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
   const dl = e.kind === "echeance";
   const off = t.status === "fait" || t.cancelled;
   const hover = useTaskHover({ task: t, team, meId: c.meId, onOpen: () => c.onOpen(t) });
+  // Seule la tâche prévue se déplace (pas son marqueur d'échéance), avec le droit « replanifier » (revérifié par le serveur).
+  const movable = !dl && t.canReschedule && !t.archivedAt;
+  const lifted = c.dnd.active?.task.id === t.id && c.dnd.active.src === e.src && !dl;
   return (
     <>
         <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }}
+          draggable={movable}
+          onDragStart={movable ? (ev) => {
+            ev.stopPropagation();
+            ev.dataTransfer.setData(MIME, String(t.id));
+            ev.dataTransfer.effectAllowed = "move";
+            hover.bind.onMouseLeave();
+            c.dnd.begin(e, 0);
+          } : undefined}
+          onDragEnd={movable ? () => c.dnd.end() : undefined}
           aria-label={`${dl ? "Échéance : " : ""}${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
           style={dl ? undefined : taskSurface(t.labels)}
           className={`legible flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
             ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
-            ${t.important && !dl ? "important" : ""} ${off ? "line-through opacity-55" : ""}`}>
+            ${t.important && !dl ? "important" : ""} ${off ? "line-through opacity-55" : ""} ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${lifted ? "opacity-40" : ""}`}>
           {c.cals && <Mark src={e.src} label={c.cals[e.src]} />}
           {dl && <Flag aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
           {t.status === "fait" && <Check aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />}
@@ -409,7 +559,7 @@ function DayItems({ d, x, c, limit, compact = false, absences = true, onMore }: 
   );
 }
 
-type GridProps = { today: string; shown: (x: string) => boolean; first: number; d: Days; c: Ctx; onDay: (x: string) => void; onCreate: (x: string) => void };
+type GridProps = { today: string; shown: (x: string) => boolean; first: number; d: Days; c: Ctx; onDay: (x: string) => void };
 
 /**
  * 3 ou 5 mois en colonnes, hauteur adaptée au contenu. « Jours avec tâches » : un jour vide tient sur une ligne fine,
@@ -424,7 +574,10 @@ function Months({ n, day, allDays, ...p }: GridProps & { n: number; day: string;
   );
 }
 
-function MonthColumn({ month, allDays, today, shown, d, c, onDay, onCreate }: GridProps & { month: string; allDays: boolean }) {
+function MonthColumn({ month, allDays, today, shown, d, c, onDay }: GridProps & { month: string; allDays: boolean }) {
+  // Case d'un jour (dépôt : le jour change, les heures restent) ; plage de jours vides repliée : son premier jour.
+  const dayZone = (x: string) => c.dnd.zone(`m:${x}`, (ev) => ({ date: x, src: halfOf(ev, d.split) }));
+  const hint = (x: string) => (c.dnd.over?.key === `m:${x}` ? DROP_HINT : "");
   const days = visibleDays("trimestre", month).filter((x) => x.slice(0, 7) === month.slice(0, 7) && shown(x));
   const rows: ({ kind: "jour"; d: string } | { kind: "vide"; from: string; to: string; n: number })[] = [];
   for (const x of days) {
@@ -445,19 +598,19 @@ function MonthColumn({ month, allDays, today, shown, d, c, onDay, onCreate }: Gr
         {rows.map((r) =>
           r.kind === "vide" ? (
             <li key={r.from}>
-              <button onClick={() => onCreate(r.from)} title="Ajouter une tâche"
-                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : c.isOff(r.from) && r.n === 1 ? "bg-surface-2/30" : ""}`}>
+              <button onClick={(ev) => c.onSlot(ev, { date: r.from, src: 0 })} title={r.n === 1 ? "Ajouter ou caler une tâche" : `Ajouter ou caler une tâche (le ${dayNum(r.from)})`} {...dayZone(r.from)}
+                className={`flex h-7 w-full items-center gap-2 border-b hairline px-4 text-left text-xs text-ink-3 transition-colors duration-200 hover:bg-surface-2/40 ${r.to < today ? "past-hatch" : c.isOff(r.from) && r.n === 1 ? "bg-surface-2/30" : ""} ${hint(r.from)}`}>
                 <span className="tabular-nums">{r.n === 1 ? `${dayName(r.from)} ${dayNum(r.from)}` : `${dayNum(r.from)} – ${dayNum(r.to)}`}</span>
                 <span>· {r.to < today ? "passé" : "libre"}</span>
               </button>
             </li>
           ) : (
-            <li key={r.d} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]" : r.d < today ? "past-hatch" : c.isOff(r.d) || d.holidayOf.has(r.d) ? "bg-surface-2/30" : ""}`}>
+            <li key={r.d} {...dayZone(r.d)} className={`flex gap-3 border-b hairline px-3 py-2 ${r.d === today ? "bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]" : r.d < today ? "past-hatch" : c.isOff(r.d) || d.holidayOf.has(r.d) ? "bg-surface-2/30" : ""} ${hint(r.d)}`}>
               <button onClick={() => onDay(r.d)} aria-label={`Voir le ${longDate(r.d)}`} className="w-12 shrink-0 text-left">
                 <span className={`block text-xs ${r.d === today ? "font-medium text-accent" : "text-ink-3"}`}>{r.d === today ? "Auj." : dayName(r.d)}</span>
                 <span className={`grid size-7 place-items-center rounded-full tabular-nums ${r.d === today ? "bg-accent text-on-accent" : r.d < today ? "text-ink-3" : "text-ink"}`}>{dayNum(r.d)}</span>
               </button>
-              <div className="min-w-0 flex-1 space-y-1 pt-0.5" onClick={() => onCreate(r.d)}>
+              <div className="min-w-0 flex-1 space-y-1 pt-0.5" onClick={(ev) => c.onSlot(ev, { date: r.d, src: halfOf(ev, d.split) })}>
                 {d.holidayOf.get(r.d) && <HolidayTag h={d.holidayOf.get(r.d)!} />}
                 <DayItems d={d} x={r.d} c={c} />
                 {r.d === today && !d.byDay.get(r.d)?.length && <p className="text-xs text-ink-3">Aujourd'hui · rien de prévu</p>}
@@ -470,7 +623,7 @@ function MonthColumn({ month, allDays, today, shown, d, c, onDay, onCreate }: Gr
   );
 }
 
-function MonthView({ day, today, shown, first, d, c, onDay, onCreate }: GridProps & { day: string }) {
+function MonthView({ day, today, shown, first, d, c, onDay }: GridProps & { day: string }) {
   const weeks = monthGrid(day, first).map((w) => w.filter(shown));
   const cols = weeks[0]!.length;
   const month = day.slice(0, 7);
@@ -486,9 +639,11 @@ function MonthView({ day, today, shown, first, d, c, onDay, onCreate }: GridProp
             const off = x.slice(0, 7) !== month;
             const isToday = x === today;
             return (
-              <div key={x} onClick={() => onCreate(x)} title="Cliquer pour ajouter une tâche ce jour-là"
+              <div key={x} onClick={(ev) => c.onSlot(ev, { date: x, src: halfOf(ev, d.split) })} title="Cliquer pour ajouter ou caler une tâche ce jour-là"
+                {...c.dnd.zone(`m:${x}`, (ev) => ({ date: x, src: halfOf(ev, d.split) }))}
                 className={`group flex min-h-28 cursor-pointer flex-col gap-1 border-r hairline p-1.5 transition-colors duration-200 last:border-r-0 hover:bg-surface-2/40
-                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]" : x < today ? "past-hatch" : c.isOff(x) || h ? "bg-surface-2/35" : ""}`}>
+                  ${isToday ? "bg-accent-soft/30 shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]" : x < today ? "past-hatch" : c.isOff(x) || h ? "bg-surface-2/35" : ""}
+                  ${c.dnd.over?.key === `m:${x}` ? DROP_HINT : ""}`}>
                 <div className="flex items-center justify-between gap-1 px-1">
                   <button onClick={(e) => { e.stopPropagation(); onDay(x); }} aria-label={`Voir le ${longDate(x)}`}
                     className={`grid size-7 place-items-center rounded-full text-sm tabular-nums transition-colors duration-200
@@ -513,9 +668,8 @@ function MonthView({ day, today, shown, first, d, c, onDay, onCreate }: GridProp
 const halfSpan = (a: Absence, work: [string, string]): [number, number] =>
   a.period === "matin" ? [minutes(work[0]), 12 * 60] : a.period === "apres_midi" ? [12 * 60, minutes(work[1])] : [minutes(work[0]), minutes(work[1])];
 
-function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
-  days: string[]; today: string; tz: string; d: Days; c: Ctx; hours: [string, string] | null; work: [string, string];
-  onCreate: (x: string, start: string | null) => void; onDay: (x: string) => void;
+function TimeGrid({ days, today, tz, d, c, onDay, hours, work }: {
+  days: string[]; today: string; tz: string; d: Days; c: Ctx; hours: [string, string] | null; work: [string, string]; onDay: (x: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => nowTime(tz));
@@ -558,7 +712,16 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
   const allDayOf = (x: string) => (d.byDay.get(x) ?? []).filter((e) => e.kind === "echeance" || !e.task.startTime);
   const fullAbs = (x: string) => (d.absOf.get(x) ?? []).filter((a) => a.period === "journee");
   // La ligne « Journée » n'apparaît que si elle a quelque chose à montrer.
-  const showAllDay = days.some((x) => d.holidayOf.has(x) || allDayOf(x).length > 0 || fullAbs(x).length > 0);
+  // Pendant un glisser, elle apparaît toujours : y déposer une tâche retire ses heures.
+  const showAllDay = !!c.dnd.active || days.some((x) => d.holidayOf.has(x) || allDayOf(x).length > 0 || fullAbs(x).length > 0);
+  /** Dépôt dans une colonne : heure = position verticale (moins l'écart saisi dans le bloc), arrondie à 15 min, dans la grille. */
+  const timeAt = (x: string) => (ev: DragEvent<HTMLElement>): Target => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    const dy = Number.isFinite(ev.clientY) ? ev.clientY - r.top : 0;
+    const m = Math.min(h1 * 60 - 15, Math.max(h0 * 60, snap(h0 * 60 + (dy / px) * 60 - c.dnd.offset())));
+    return { date: x, start: hhmm(m), src: halfOf(ev, d.split) };
+  };
+  const ghostMin = c.dnd.active ? durationOf(c.dnd.active.task) : 60;
   // Côte à côte : chaque colonne de jour est coupée en deux moitiés (A, B) ; superposé : une seule.
   const halves: Src[] = d.split ? [0, 1] : [0];
   const half = (src: Src) => (d.split ? { left: `${src * 50}%`, width: "50%" } : { left: 0, width: "100%" });
@@ -581,7 +744,9 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
             const h = d.holidayOf.get(x);
             const sub: Days = { ...d, byDay: new Map([[x, allDayOf(x)]]), absOf: new Map([[x, fullAbs(x)]]) };
             return (
-              <div key={x} onClick={() => onCreate(x, null)} className={`flex min-h-8 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${x === today ? "bg-accent-soft/20" : c.isOff(x) ? "bg-surface-2/35" : ""}`}>
+              <div key={x} onClick={(ev) => c.onSlot(ev, { date: x, start: null, src: halfOf(ev, d.split) })} {...c.dnd.zone(`j:${x}`, (ev) => ({ date: x, start: null, src: halfOf(ev, d.split) }))}
+                title="Journée (sans heure) : ajouter ou caler une tâche"
+                className={`flex min-h-8 cursor-pointer flex-col gap-1 border-l hairline p-1 hover:bg-surface-2/40 ${x === today ? "bg-accent-soft/20" : c.isOff(x) ? "bg-surface-2/35" : ""} ${c.dnd.over?.key === `j:${x}` ? DROP_HINT : ""}`}>
                 {h && <HolidayTag h={h} />}
                 <DayItems d={sub} x={x} c={c} />
               </div>
@@ -598,14 +763,15 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
           </div>
           {days.map((x) => {
             const isToday = x === today;
+            const hit = c.dnd.over?.key === `h:${x}` ? c.dnd.over.target : null;
             return (
-              <div key={x} className={`relative border-l hairline ${isToday ? "bg-accent-soft/[0.14]" : c.isOff(x) || d.holidayOf.has(x) ? "bg-surface-2/35" : ""}`}>
+              <div key={x} data-jour={x} {...c.dnd.zone(`h:${x}`, timeAt(x))} className={`relative border-l hairline ${isToday ? "bg-accent-soft/[0.14]" : c.isOff(x) || d.holidayOf.has(x) ? "bg-surface-2/35" : ""}`}>
                 {d.split && halves.map((s) => <div key={s} aria-hidden className={`pointer-events-none absolute inset-y-0 cal-tint-${s}`} style={half(s)} />)}
                 {Array.from({ length: n }, (_, i) => {
                   const hr = i + h0;
                   const offHours = !hours && (hr * 60 < minutes(work[0]) || hr * 60 >= minutes(work[1]));
                   return (
-                    <div key={hr} onClick={() => onCreate(x, `${String(hr).padStart(2, "0")}:00`)} title={`Ajouter à ${hr}:00`} style={{ height: px }}
+                    <div key={hr} onClick={(ev) => c.onSlot(ev, { date: x, start: `${String(hr).padStart(2, "0")}:00`, src: halfOf(ev, d.split) })} title={`Ajouter ou caler une tâche à ${hr}:00`} style={{ height: px }}
                       className={`relative cursor-pointer border-b hairline transition-colors duration-200 hover:bg-surface-2/50 ${offHours ? "bg-surface-2/25" : ""}`} />
                   );
                 })}
@@ -622,6 +788,13 @@ function TimeGrid({ days, today, tz, d, c, onCreate, onDay, hours, work }: {
                 {halves.map((s) =>
                   lanes(timedOf(x).filter((e) => !d.split || e.src === s).map((e) => ({ e, start: minutes(e.task.startTime!), end: minutes(e.task.endTime!) })))
                     .map(({ e, start, end, lane, lanes: k }) => <Timed key={`${e.src}-${e.task.id}`} e={e} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} split={d.split} />),
+                )}
+                {/* Emplacement d'arrivée pendant un glisser : créneau arrondi à 15 min, durée de la tâche conservée. */}
+                {hit?.start && (
+                  <div aria-hidden className="pointer-events-none absolute z-[15] rounded-md border-2 border-dashed border-accent bg-accent-soft/60 px-1.5 text-xs text-ink tabular-nums"
+                    style={{ top: y(minutes(hit.start)), height: Math.max(18, (Math.min(ghostMin, 24 * 60 - minutes(hit.start)) / 60) * px - 2), ...half(d.split ? hit.src : 0) }}>
+                    {hit.start}
+                  </div>
                 )}
                 {isToday && nowMin >= h0 * 60 && nowMin <= h1 * 60 && (
                   <div aria-label={`Maintenant, ${now}`} className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-accent shadow-[0_-1.5px_0_var(--color-surface),0_1.5px_0_var(--color-surface)]" style={{ top: y(nowMin) }}>
@@ -648,12 +821,25 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
   const span = split ? 50 : 100;
   const base = split ? e.src * 50 : 0;
   const dot: ReactNode = c.cals && <Mark src={e.src} label={c.cals[e.src]} />;
+  const movable = t.canReschedule && !t.archivedAt;
+  const lifted = c.dnd.active?.task.id === t.id && c.dnd.active.src === e.src;
   return (
     <>
-      <button {...hover.bind} onClick={() => c.onOpen(t)} aria-label={`${t.startTime}–${t.endTime} ${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+      <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }} aria-label={`${t.startTime}–${t.endTime} ${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+        draggable={movable}
+        onDragStart={movable ? (ev) => {
+          ev.stopPropagation();
+          ev.dataTransfer.setData(MIME, String(t.id));
+          ev.dataTransfer.effectAllowed = "move";
+          hover.bind.onMouseLeave();
+          // Écart entre le haut du bloc et le pointeur : le bloc arrive là où on le voit, pas son haut sous le pointeur.
+          const r = ev.currentTarget.getBoundingClientRect();
+          c.dnd.begin(e, Number.isFinite(ev.clientY) && px > 0 ? Math.max(0, ((ev.clientY - r.top) / px) * 60) : 0);
+        } : undefined}
+        onDragEnd={movable ? () => c.dnd.end() : undefined}
         style={{ top, height: h, left: `calc(${base + (lane / k) * span}% + 2px)`, width: `calc(${span / k}% - 4px)`, ...taskSurface(t.labels) }}
-        className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter] duration-200 hover:z-20 hover:brightness-95
-          ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""}`}>
+        className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter,opacity] duration-200 hover:z-20 hover:brightness-95
+          ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""} ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${lifted ? "opacity-40" : ""}`}>
         {h < 40 ? (
           <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}</span>
         ) : (
