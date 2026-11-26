@@ -5,9 +5,12 @@ import { RouterProvider, createBrowserRouter } from "react-router";
 import { App } from "./App";
 import { ToastProvider } from "./components/Toast";
 import "./styles.css";
+import { installPreloadReload } from "./lib/reload";
 import { restoreTheme } from "./lib/theme";
 
 restoreTheme();
+// Interface d'avant une mise à jour (fichier de page disparu) : un rechargement unique, sans boucle.
+installPreloadReload();
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 

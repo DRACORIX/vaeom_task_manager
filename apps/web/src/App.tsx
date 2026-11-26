@@ -2,9 +2,10 @@ import { isStaff } from "@vaeom/shared";
 import type { Me } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, Suspense, lazy, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { api, onUnauthorized, setCsrf } from "./api";
 import { Layout } from "./components/Layout";
+import { PageError } from "./components/PageError";
 import { Skeleton } from "./components/Skeleton";
 import { Dashboard } from "./pages/Dashboard";
 import { ForcePassword } from "./pages/ForcePassword";
@@ -32,6 +33,8 @@ const Shares = page(() => import("./pages/Shares"), "Shares");
 export function App() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // Filet des pages chargées à la demande : remis à zéro à chaque changement de page.
+  const { pathname } = useLocation();
   const me = useQuery({
     queryKey: ["me"],
     queryFn: async () => {
@@ -61,6 +64,7 @@ export function App() {
   if (me.isLoading) return <div className="p-8"><Skeleton variant="page" /></div>;
   if (!me.data)
     return (
+      <PageError key={pathname}>
       <Suspense fallback={null}>
         <Routes>
           {/* Une seule page de connexion, à « / » : toute autre adresse (ex. /admin/utilisateurs) y redirige. */}
@@ -69,6 +73,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      </PageError>
     );
 
   // Mot de passe temporaire : rien d'autre tant qu'il n'est pas changé (le serveur l'impose de son côté).
@@ -79,6 +84,7 @@ export function App() {
   const staff = isStaff(me.data.role); // sous-admin : comptes utilisateurs, équipes, journal (le serveur l'impose)
   return (
     <Layout me={me.data}>
+      <PageError key={pathname}>
       <Suspense fallback={<Skeleton variant="page" />}>
       <Routes>
         <Route path="/" element={<Dashboard me={me.data} />} />
@@ -99,6 +105,7 @@ export function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>
+      </PageError>
     </Layout>
   );
 }
