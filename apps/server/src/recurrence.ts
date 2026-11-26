@@ -27,7 +27,7 @@ export const HORIZON_DAYS = 90;
 /** Une série commence au plus tant de jours dans le passé ; un retard du balayage (serveur arrêté) n'est pas rattrapé au-delà. */
 export const MAX_PAST_DAYS = 31;
 /** Occurrences créées au plus par série et par passage (une série quotidienne remplit son horizon en un passage). */
-export const MAX_PER_PASS = 150;
+const MAX_PER_PASS = 150;
 const SWEEP_BATCH = 100; // séries par lot
 const SWEEP_MAX_BATCHES = 10; // au plus 1 000 séries par passage ; le reste au passage suivant
 /** Séries actives au plus : par personne (séries personnelles), par équipe. Au-delà : 409. */
@@ -36,7 +36,7 @@ export const MAX_SERIES_TEAM = 200;
 /** Créations de série et « et les suivantes » : au plus SERIES_RATE.max par personne et par fenêtre glissante. */
 export const SERIES_RATE = { max: 20, windowMs: 10 * 60_000 };
 /** Jours non travaillés d'une série d'équipe : samedi et dimanche (les préférences sont personnelles). */
-export const TEAM_OFF_DAYS = [6, 7];
+const TEAM_OFF_DAYS = [6, 7];
 
 type In = z.output<typeof TaskInput>;
 type TplReminder = { userId: number; anchor: "debut" | "echeance"; offsetMinutes: number; urgency: "info" | "normal" | "urgent" };
@@ -78,7 +78,7 @@ function templateOfRow(s: Pick<SeriesRow, "template">): Template | null {
  * d'équipe ; plus les jours fériés de l'instance. Fériés calculés par année, à la demande (une fin « après N fois » peut
  * parcourir des années).
  */
-export function offDays(db: Db, ownerId: number, teamId: number | null): OffDay {
+function offDays(db: Db, ownerId: number, teamId: number | null): OffDay {
   const week = new Set(teamId ? TEAM_OFF_DAYS : prefsOf(db, ownerId).nonWorkingDays);
   const cfg = holidayConfig(db);
   const years = new Map<number, Set<number>>();
@@ -137,7 +137,7 @@ export function prepareSeries(db: Db, b: In, ownerId: number): Recurrence {
 // MAX_PER_PASS tâches, la limite globale par adresse ne suffit pas.
 const seriesHits = new WeakMap<Db, Map<number, number[]>>();
 /** Limite de débit propre aux séries (création, « et les suivantes ») : 429 au-delà. */
-export function seriesRate(db: Db, uid: number, at = Date.now()) {
+function seriesRate(db: Db, uid: number, at = Date.now()) {
   let m = seriesHits.get(db);
   if (!m) seriesHits.set(db, (m = new Map()));
   const recent = (m.get(uid) ?? []).filter((t) => t > at - SERIES_RATE.windowMs);
@@ -210,7 +210,7 @@ function contextOf(db: Db, s: SeriesRow, tpl: Template) {
  * Prolonge une série jusqu'à min(fin, aujourd'hui + HORIZON_DAYS), au plus MAX_PER_PASS occurrences, sans recréer une date
  * déjà présente ni une occurrence supprimée seule. À appeler dans une transaction. Renvoie les tâches créées.
  */
-export function extendSeries(db: Db, s: SeriesRow, tz: string, today: string, ts = now()): number[] {
+function extendSeries(db: Db, s: SeriesRow, tz: string, today: string, ts = now()): number[] {
   const rule = ruleOf(s);
   const tpl = templateOfRow(s);
   if (!rule || !tpl) {

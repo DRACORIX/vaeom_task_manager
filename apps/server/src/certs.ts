@@ -95,7 +95,7 @@ function lireBorne(p: string): Buffer | null {
   }
 }
 
-export function lireEtatCertificat(dir: string): EtatFichier | null {
+function lireEtatCertificat(dir: string): EtatFichier | null {
   const b = lireBorne(join(dir, "etat.json"));
   if (!b) return null;
   try {

@@ -7,10 +7,10 @@ import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { LOCAL_ADMIN_NAME, displayName } from "./users.js";
 
 /** Colonnes nécessaires pour présenter une personne (pastille) : nom, initiales, couleur attribuée, photo. */
-export const PERSON_COLS = "id, username, first_name, last_name, color_index, avatar_at, disabled_at";
+const PERSON_COLS = "id, username, first_name, last_name, color_index, avatar_at, disabled_at";
 type PersonRow = { id: number; username: string; first_name: string; last_name: string; color_index: number | null; avatar_at: string | null; disabled_at: string | null };
 
-export const toPerson = (r: PersonRow): Person => {
+const toPerson = (r: PersonRow): Person => {
   const name = displayName(r);
   const named = !!`${r.first_name}${r.last_name}`.trim();
   return {
@@ -72,7 +72,7 @@ export function sniffImage(b: Buffer): { type: "image/png" | "image/jpeg" | "ima
 }
 
 /** Vrai si le fichier s'arrête à la fin de l'image (PNG : bloc IEND ; JPEG : FFD9 ; WebP : taille RIFF exacte). */
-export function endsCleanly(b: Buffer, type: string) {
+function endsCleanly(b: Buffer, type: string) {
   if (type === "image/png") return b.length >= 12 && b.toString("latin1", b.length - 8, b.length - 4) === "IEND";
   if (type === "image/jpeg") return b.length >= 2 && b[b.length - 2] === 0xff && b[b.length - 1] === 0xd9;
   return b.length >= 12 && b.readUInt32LE(4) + 8 === b.length;

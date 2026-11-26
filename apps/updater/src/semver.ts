@@ -1,4 +1,4 @@
-export type SemVer = [number, number, number];
+type SemVer = [number, number, number];
 
 export function parse(v: string): SemVer | null {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());

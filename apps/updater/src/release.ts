@@ -8,7 +8,7 @@ import { compare, parse } from "./semver.js";
 // Contenu d'un dossier de version (identique dans deploy/install.sh) :
 // server.mjs, server.mjs.LEGAL.txt, healthcheck.mjs (apps/server/dist/*), updater.mjs (apps/updater/dist/*),
 // web/ (apps/web/dist), VERSION (X.Y.Z), REVISION (sha complet). Tout en lecture seule.
-export const REQUIRED = ["server.mjs", "healthcheck.mjs", "updater.mjs", "web/index.html", "VERSION", "REVISION"];
+const REQUIRED = ["server.mjs", "healthcheck.mjs", "updater.mjs", "web/index.html", "VERSION", "REVISION"];
 const RELEASE_RE = /^(\d+\.\d+\.\d+)-[0-9a-f]{7}$/;
 const TMP_RE = /^\.\d+\.\d+\.\d+-[0-9a-f]{7}\.tmp$/;
 /** Lien temporaire de bascule laissé par un arrêt brutal (`.courante.tmp-<pid>`). */

@@ -6,7 +6,7 @@ export const VERSION_RE = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})
 const TAG_RE = /^v((?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5}))$/;
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** Dépôt suivi : HTTPS uniquement, hôte/propriétaire/dépôt, rien d'autre (ni identifiant, ni port, ni option). */
-export const REPO_URL_RE = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\.git)?$/;
+const REPO_URL_RE = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\.git)?$/;
 
 export function assertVersion(v: string) {
   if (!VERSION_RE.test(v)) throw new Error(`version invalide : ${v.slice(0, 40)}`);

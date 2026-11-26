@@ -11,7 +11,7 @@ import { createSession, destroySession, dropBrowserSession, sha256, roleOf } fro
 import { displayName } from "./users.js";
 
 const MAX_FAILS = 10;
-export const UNKNOWN_ACTOR = "(inconnu)";
+const UNKNOWN_ACTOR = "(inconnu)";
 const LOCK_MINUTES = 15;
 const loginLimit = { max: 10, timeWindow: "5 minutes", keyGenerator: (req: { ip: string }) => `login:${req.ip}` };
 

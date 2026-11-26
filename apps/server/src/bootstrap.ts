@@ -22,7 +22,7 @@ export function generatePassword(): string {
     if (isStrongPassword(p)) return p;
   }
 }
-export const generateRecoveryKey = () => groups(pick(KEY_ALPHABET, 30)); // ~148 bits
+const generateRecoveryKey = () => groups(pick(KEY_ALPHABET, 30)); // ~148 bits
 const normalizeKey = (k: string) => k.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 export const FIRST_ACCESS_FILE = "premier-acces.txt";
@@ -122,7 +122,7 @@ export async function resetAdmin(db: Db, key: string): Promise<string | null> {
   return render("Accès administrateur réinitialisé. L'ancienne clé de récupération est désormais invalide.", s);
 }
 
-export type ResetUserResult = { ok: true; text: string } | { ok: false; error: string };
+type ResetUserResult = { ok: true; text: string } | { ok: false; error: string };
 
 /** Console serveur : nouveau mot de passe temporaire pour un compte (hors admin local, qui passe par reset-admin). */
 export async function resetUserPassword(db: Db, username: string): Promise<ResetUserResult> {

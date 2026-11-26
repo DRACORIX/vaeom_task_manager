@@ -15,8 +15,8 @@ const VERSION_RE = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const BACKUP_RE = /^pre-\d+-[\w.-]+\.db$/;
 const SQLITE_HEADER = "SQLite format 3\0";
 
-export type RestoreResult = { status: "aucune" | "restauree" | "ignoree"; detail: string };
-export type RestoreOptions = {
+type RestoreResult = { status: "aucune" | "restauree" | "ignoree"; detail: string };
+type RestoreOptions = {
   /** Fichier de demande (RESTORE_REQUEST_FILE) ; non défini = fonction désactivée (développement). */
   requestFile: string | undefined;
   dataDir: string;

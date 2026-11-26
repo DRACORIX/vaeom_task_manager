@@ -26,14 +26,14 @@ import { displayName } from "./users.js";
  * - L'export est lui-même journalisé (audit « journal.export », recopié dans journal.db).
  */
 
-export const EXPORT_MAX_ROWS = 100_000;
-export const EXPORT_MAX_MS = 120_000;
+const EXPORT_MAX_ROWS = 100_000;
+const EXPORT_MAX_MS = 120_000;
 const PAGE = 1000;
 const BOM = String.fromCharCode(0xfeff); // UTF-8 avec BOM : Excel reconnaît l'encodage
 const MIN_DATE = "2000-01-01T00:00:00.000Z";
 
 const iso = z.iso.datetime({ offset: true }).transform((s) => new Date(s).toISOString());
-export const ExportFilters = z.object({
+const ExportFilters = z.object({
   source: z.enum(["requetes", "evenements"]).default("requetes"),
   format: z.enum(["csv", "json"]).default("csv"),
   du: iso.optional(),
@@ -49,7 +49,7 @@ export const ExportFilters = z.object({
   if (f.source === "evenements" && reqOnly.length) ctx.addIssue({ code: "custom", message: `Filtre réservé aux requêtes : ${reqOnly.join(", ")}` });
   if (f.source === "requetes" && f.action !== undefined) ctx.addIssue({ code: "custom", message: "Filtre réservé aux événements : action" });
 });
-export type ExportFilters = z.infer<typeof ExportFilters>;
+type ExportFilters = z.infer<typeof ExportFilters>;
 
 /**
  * Cellule CSV. Nombre : écrit tel quel. Texte : TOUJOURS entre guillemets (RFC 4180, guillemets doublés), même sans

@@ -22,7 +22,7 @@ const slug = (s: string) =>
   s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
 
 /** Identifiant lisible « prenom.nom », suffixé (2, 3…) s'il est déjà pris. */
-export function makeUsername(db: Db, firstName: string, lastName: string): string {
+function makeUsername(db: Db, firstName: string, lastName: string): string {
   const base = [slug(firstName), slug(lastName)].filter(Boolean).join(".") || "utilisateur";
   const taken = (u: string) => !!db.prepare("SELECT 1 FROM users WHERE username=?").get(u);
   if (!taken(base)) return base;

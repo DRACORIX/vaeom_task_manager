@@ -28,7 +28,7 @@ import { journalExportRoutes } from "./journal-export.js";
 import { liveSignals } from "./signals.js";
 import { certRoutes } from "./certs.js";
 
-export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
+type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
 /** `journal` : fourni par index.ts (DATA_DIR/journal.db) ; à défaut (tests), journal en mémoire. */
 export async function buildApp(cfg: Config, db: Db, journal?: Journal) {

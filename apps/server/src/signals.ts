@@ -26,7 +26,7 @@ const ids = (v: unknown) => {
 };
 
 /** Qui voit une absence de `uid` : elle-même, les membres (avec « voir ») de ses équipes, ses partages acceptés avec « voir ». */
-export function absenceAudience(db: Db, uid: number): number[] {
+function absenceAudience(db: Db, uid: number): number[] {
   return (db.prepare(`SELECT ?1 u
     UNION SELECT m.user_id FROM team_members me JOIN team_members m ON m.team_id = me.team_id WHERE me.user_id = ?1 AND (m.perms & 1) = 1
     UNION SELECT grantee_id FROM calendar_shares WHERE owner_id = ?1 AND accepted_at IS NOT NULL AND (perms & 1) = 1`).all(uid) as { u: number }[]).map((r) => r.u);
@@ -36,7 +36,7 @@ export function absenceAudience(db: Db, uid: number): number[] {
  * Membres d'une équipe : tous (page de l'équipe, droits) et ceux qui voient ses tâches ; `state` résume l'équipe (nom,
  * membres, rôles, droits) pour savoir si une écriture a réellement changé quelque chose. Index : clé primaire (team_id, user_id).
  */
-export function teamAudience(db: Db, teamId: number): { all: number[]; viewers: number[]; state: string } {
+function teamAudience(db: Db, teamId: number): { all: number[]; viewers: number[]; state: string } {
   const rows = db.prepare("SELECT user_id u, role r, perms p FROM team_members WHERE team_id = ? ORDER BY user_id").all(teamId) as { u: number; r: string; p: number }[];
   const team = db.prepare("SELECT name, description FROM teams WHERE id = ?").get(teamId);
   return { all: rows.map((r) => r.u), viewers: rows.filter((r) => r.p & 1).map((r) => r.u), state: JSON.stringify([team ?? null, rows]) };

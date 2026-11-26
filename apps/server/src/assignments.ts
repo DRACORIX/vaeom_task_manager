@@ -5,7 +5,7 @@ const ACTIVE_MEMBER = (who: string) => `EXISTS (SELECT 1 FROM team_members m JOI
   WHERE m.team_id = t.team_id AND m.user_id = ${who} AND (m.perms & 1) = 1 AND u.disabled_at IS NULL)`;
 
 /** Limite du balayage : une tâche, des tâches, ou les tâches d'une équipe ; sans limite, toutes les attributions. */
-export type SweepScope = { taskId?: number; taskIds?: number[]; teamId?: number };
+type SweepScope = { taskId?: number; taskIds?: number[]; teamId?: number };
 
 /**
  * Tâches attribuées où `userId` est une partie : personne attribuée, qui a attribué, ou auteur (partie par défaut).

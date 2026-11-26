@@ -9,10 +9,10 @@ import { HttpError } from "./http.js";
 import { hubOf } from "./events.js";
 import { displayName } from "./users.js";
 
-export const COOKIE = "__Host-vaeom_sid";
+const COOKIE = "__Host-vaeom_sid";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export type SessionUser = { id: number; username: string; displayName: string; role: Role; csrfToken: string; mustChangePassword: boolean; sid: string };
+type SessionUser = { id: number; username: string; displayName: string; role: Role; csrfToken: string; mustChangePassword: boolean; sid: string };
 // Seules routes permises avec un mot de passe temporaire : se voir, le changer, se déconnecter.
 // Flux temps réel : ses (re)connexions automatiques ne sont pas une activité de la personne.
 const EVENTS_ROUTE = "/api/events";
@@ -30,7 +30,7 @@ declare module "fastify" {
 }
 
 /** Rôle d'instance calculé en SQL (users.role + users.sub_admin). */
-export const roleSql = (u = "u") => `CASE WHEN ${u}.role='admin' THEN 'admin' WHEN ${u}.sub_admin=1 THEN 'sous_admin' ELSE 'user' END`;
+const roleSql = (u = "u") => `CASE WHEN ${u}.role='admin' THEN 'admin' WHEN ${u}.sub_admin=1 THEN 'sous_admin' ELSE 'user' END`;
 export const roleOf = (u: { role: string; sub_admin: number }): Role => (u.role === "admin" ? "admin" : u.sub_admin === 1 ? "sous_admin" : "user");
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");

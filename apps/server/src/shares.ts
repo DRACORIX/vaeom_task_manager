@@ -14,7 +14,7 @@ const SEL = `SELECT s.*, o.username o_username, o.first_name o_first, o.last_nam
   FROM calendar_shares s JOIN users o ON o.id=s.owner_id JOIN users g ON g.id=s.grantee_id`;
 
 /** Droits d'un partage : seulement voir, modifier, replanifier, supprimer ; « voir » toujours inclus. */
-export const sharePerms = (p: number) => (p & SHARE_MASK) | PERM.voir;
+const sharePerms = (p: number) => (p & SHARE_MASK) | PERM.voir;
 
 /** Partage accepté de `ownerId` vers `userId` (ou undefined). */
 export const shareOf = (db: Db, ownerId: number, userId: number) =>
