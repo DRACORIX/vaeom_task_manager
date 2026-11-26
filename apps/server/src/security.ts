@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import helmet from "@fastify/helmet";
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Role } from "@vaeom/shared";
 import type { Config } from "./config.js";
@@ -113,7 +113,16 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
     reply.header("Cache-Control", reply.getHeader("Cache-Control") ?? "no-store");
   });
 
-  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
+  /*
+   * Limite de débit : 300 requêtes par minute et par COMPTE quand la requête porte une session valide, sinon par adresse IP.
+   * Le contrôle de @fastify/rate-limit est un crochet de route : il s'exécute APRÈS le crochet d'accès ci-dessous, qui a
+   * déjà résolu la session en base (req.user n'existe que pour une session réelle, non expirée, compte actif). Un cookie
+   * forgé, inconnu ou expiré ne donne donc pas de nouvelle clé : la requête reste comptée sur l'IP. Clé = identifiant du
+   * compte (et non la session) : ouvrir plusieurs sessions ne multiplie pas le quota ; plusieurs collègues derrière la même
+   * adresse (NAT, mandataire d'entreprise) ne se partagent plus 300 requêtes. Les limites propres à certaines routes
+   * (connexion, inscription) gardent leur clé par IP. IP : regroupement IPv6 par /64, comme la clé par défaut du module.
+   */
+  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute", keyGenerator: (req) => (req.user ? `compte:${req.user.id}` : normalizeIP(req.ip)) });
 
   // Contrôle d'accès refusé par défaut : toute route /api exige une session, sauf config.public.
   // Décision sur le motif de route résolu par le routeur (après décodage), jamais sur l'URL brute : /%61pi/... = /api/...

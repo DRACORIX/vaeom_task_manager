@@ -36,8 +36,11 @@ export async function updateRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return call("/apply", "POST");
   });
 
-  app.get("/api/version", async () => ({ version: devVersion(cfg.DEV_VERSION_FILE) ?? cfg.APP_VERSION }));
+  app.get("/api/version", async () => ({ version: appVersion(cfg) }));
 }
+
+/** Version servie par ce processus (APP_VERSION ; en développement, celle du package.json relu). */
+export const appVersion = (cfg: Pick<Config, "APP_VERSION" | "DEV_VERSION_FILE">) => devVersion(cfg.DEV_VERSION_FILE) ?? cfg.APP_VERSION;
 
 function logWarn(app: FastifyInstance, e: unknown) {
   app.log.warn({ err: e instanceof Error ? e.message : String(e) }, "updater injoignable");

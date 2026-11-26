@@ -74,9 +74,9 @@ describe("temps réel : GET /api/events (SSE)", () => {
     await sa.until('data: {"type":"invitations"}');
     await sa.until('data: {"type":"notifications"}');
     await tick();
-    expect(sb.text()).not.toContain("data:");
-    // Rien que le type : ni nom d'équipe, ni identifiant.
-    for (const line of sa.text().split("\n").filter((l) => l.startsWith("data:"))) expect(line).toMatch(/^data: \{"type":"(notifications|invitations|tasks)"\}$/);
+    expect(sb.text()).not.toContain('data: {"type"'); // seulement « hello » (version de l'application)
+    // Rien que le type : ni nom d'équipe, ni identifiant (et la version, en tête de flux).
+    for (const line of sa.text().split("\n").filter((l) => l.startsWith("data:"))) expect(line).toMatch(/^data: (\{"type":"(notifications|invitations|tasks)"\}|\{"version":"1\.0\.0"\})$/);
     expect(sa.text()).not.toContain("Juridique");
   });
 
@@ -92,7 +92,7 @@ describe("temps réel : GET /api/events (SSE)", () => {
     app.events.publish([id], { type: "inconnu" as never });
     await s.until('{"type":"tasks"}');
     await tick();
-    expect(s.text().match(/data: /g)).toHaveLength(1);
+    expect(s.text().match(/data: \{"type"/g)).toHaveLength(1);
     app.events.heartbeat();
     await s.until("event: ping\ndata: {}\n\n");
   });
@@ -262,5 +262,60 @@ describe("temps réel : GET /api/events (SSE)", () => {
     await app.close();
     opened.splice(0);
     await s.ended;
+  });
+});
+
+describe("temps réel complet (v0.19.1b) : version annoncée, fin voulue, limite de débit", () => {
+  it("« hello » en tête de flux : la version servie par ce processus, rien d'autre", async () => {
+    const { app, port } = await live({ APP_VERSION: "9.8.7" });
+    const admin = await setupAdmin(app);
+    const s = await stream(port, admin);
+    await s.until('event: hello\ndata: {"version":"9.8.7"}\n\n');
+    s.close();
+  });
+
+  it("« event: fin » avant la fermeture voulue (déconnexion, compte désactivé) ; pas avant l'arrêt du serveur", async () => {
+    const { app, db, port } = await live();
+    const admin = await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    const bob = await createUser(app, db, "bob");
+    const sa = await stream(port, alice);
+    const sb = await stream(port, bob);
+    await Promise.all([sa.until(": connecte"), sb.until(": connecte")]);
+    expect((await app.inject({ method: "POST", url: "/api/auth/logout", headers: auth(alice) })).statusCode).toBe(204);
+    await sa.ended;
+    expect(sa.text()).toContain("event: fin\ndata: {}\n\n");
+    const bobId = (db.prepare("SELECT id FROM users WHERE username='bob'").get() as { id: number }).id;
+    expect((await app.inject({ method: "POST", url: `/api/admin/users/${bobId}/desactiver`, headers: auth(admin) })).statusCode).toBe(200);
+    await sb.ended;
+    expect(sb.text()).toContain("event: fin\ndata: {}\n\n");
+    const sc = await stream(port, admin);
+    await sc.until(": connecte");
+    await app.close();
+    opened.splice(0);
+    await sc.ended;
+    expect(sc.text()).not.toContain("event: fin");
+  });
+
+  it("limite de débit : par compte pour une session valide (même adresse IP, quotas distincts) ; cookie forgé : compté sur l'IP", async () => {
+    const { app, db } = await makeApp();
+    opened.push(app);
+    await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    const bob = await createUser(app, db, "bob");
+    const get = (cookie?: string, url = "/api/notifications") => app.inject({ url, headers: cookie ? { cookie } : {} });
+    let last = 0;
+    for (let i = 0; i < 301; i++) last = (await get(alice.cookie)).statusCode;
+    expect(last).toBe(429);
+    // Même adresse (127.0.0.1), autre compte : son propre quota.
+    expect((await get(bob.cookie)).statusCode).toBe(200);
+    // Cookies forgés, tous différents, sur une route publique : comptés ensemble sur l'IP (pas de contournement).
+    const forged = (i: number) => `__Host-vaeom_sid=${"f".repeat(40)}${i}`;
+    for (let i = 0; i < 300; i++) last = (await get(forged(i), "/api/auth/registration")).statusCode;
+    expect(last).toBe(200);
+    expect((await get(forged(999), "/api/auth/registration")).statusCode).toBe(429);
+    expect((await get(undefined, "/api/auth/registration")).statusCode).toBe(429);
+    // Le compte, lui, garde son quota malgré l'IP saturée.
+    expect((await get(bob.cookie)).statusCode).toBe(200);
   });
 });

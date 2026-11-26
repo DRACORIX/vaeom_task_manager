@@ -215,3 +215,172 @@ describe("temps réel partout : qui reçoit, qui ne reçoit pas", () => {
     expect(bus.got("absences")).toEqual(viewers);
   });
 });
+
+describe("temps réel complet (v0.19.1b) : partages, comptes, équipes, réglages, support, séries", () => {
+  const TODAY = Temporal.Now.plainDateISO("Europe/Paris").toString();
+
+  it("partage de calendrier : la page Partages des deux personnes, même non accepté ; acceptée : tâches et absences aussi", async () => {
+    const { app, carl, sam, zed, id } = await setup();
+    const bus = spyBus(app);
+    const pair = new Set([id("carl"), id("sam")]);
+    const sh = (await call(app, carl, "POST", "/api/shares", { userId: id("sam"), perms: PERM.voir })).json() as { id: number };
+    expect(bus.got("shares")).toEqual(pair);
+    bus.spy.mockClear();
+    expect((await call(app, carl, "PATCH", `/api/shares/${sh.id}`, { perms: PERM.voir | PERM.modifier })).statusCode).toBe(200);
+    expect(bus.got("shares")).toEqual(pair);
+    expect(bus.got("tasks").size).toBe(0); // pas encore acceptée : rien à relire côté tâches
+    bus.spy.mockClear();
+    expect((await call(app, sam, "POST", `/api/shares/${sh.id}/accepter`)).statusCode).toBe(200);
+    expect(bus.got("shares")).toEqual(pair);
+    expect(bus.got("tasks")).toEqual(pair);
+    expect(bus.got("absences")).toEqual(pair);
+    // Un tiers : 404, aucun signal.
+    bus.spy.mockClear();
+    expect((await call(app, zed, "DELETE", `/api/shares/${sh.id}`)).statusCode).toBe(404);
+    expect(bus.spy).not.toHaveBeenCalled();
+    expect((await call(app, sam, "DELETE", `/api/shares/${sh.id}`)).statusCode).toBe(204);
+    expect(bus.got("shares")).toEqual(pair);
+    expect(bus.got("tasks")).toEqual(pair);
+  });
+
+  it("compte désactivé ou supprimé : qui voyait ses tâches, ses co-membres, qui voyait ses absences (relevés avant la cascade)", async () => {
+    const { app, admin, carl, anne, sam, team, id } = await setup();
+    // Anne : attribuée à une tâche de Carl, autrice d'une tâche personnelle partagée avec Sam, une absence.
+    await call(app, carl, "POST", "/api/tasks", { title: "Pour Anne", teamId: team.id, assigneeIds: [id("anne")] });
+    await call(app, anne, "POST", "/api/tasks", { title: "Perso d'Anne" });
+    const sh = (await call(app, anne, "POST", "/api/shares", { userId: id("sam"), perms: PERM.voir })).json() as { id: number };
+    await call(app, sam, "POST", `/api/shares/${sh.id}/accepter`);
+    await call(app, anne, "POST", "/api/absences", { type: "conge", startDate: "2026-12-01", endDate: "2026-12-02", period: "journee" });
+    const bus = spyBus(app);
+    expect((await call(app, admin, "POST", `/api/admin/users/${id("anne")}/desactiver`)).statusCode).toBe(200);
+    const viewers = ["carl", "anne", "bea", "dora"].map(id);
+    expect(bus.got("tasks")).toEqual(new Set([...viewers, id("sam")]));
+    expect(bus.got("teams")).toEqual(new Set(["carl", "anne", "bea", "dora", "nora"].map(id)));
+    expect(bus.got("absences")).toEqual(new Set([...viewers, id("sam")]));
+    expect(bus.got("tasks")).not.toContain(id("zed"));
+    // Réactivée puis supprimée : mêmes audiences, relevées avant la suppression.
+    await call(app, admin, "POST", `/api/admin/users/${id("anne")}/reactiver`);
+    const anneId = id("anne");
+    bus.spy.mockClear();
+    expect((await app.inject({ method: "DELETE", url: `/api/admin/users/${id("anne")}`, headers: auth(admin), payload: { confirm: "anne" } })).statusCode).toBe(204);
+    // Son attribution est déjà tombée à la désactivation : restent sa tâche personnelle et son partage.
+    expect(bus.got("tasks")).toEqual(new Set([anneId, id("sam")]));
+    expect(bus.got("teams")).toEqual(new Set([...["carl", "bea", "dora", "nora"].map(id), anneId]));
+    expect(bus.got("shares")).toContain(id("sam"));
+    // Refus (son propre compte) : aucun signal.
+    bus.spy.mockClear();
+    expect((await call(app, admin, "POST", `/api/admin/users/${id("admin")}/desactiver`)).statusCode).toBe(400);
+    expect(bus.spy).not.toHaveBeenCalled();
+  });
+
+  it("membre retiré : les lecteurs de ses tâches attribuées relisent ; entrée ou sortie de l'équipe : absences chez ses lecteurs", async () => {
+    const { app, admin, carl, team, id, put } = await setup();
+    await call(app, carl, "POST", "/api/tasks", { title: "Pour Dora", teamId: team.id, assigneeIds: [id("dora")] });
+    const bus = spyBus(app);
+    expect((await call(app, admin, "DELETE", `/api/teams/${team.id}/members/${id("dora")}`)).statusCode).toBe(200);
+    expect(bus.got("tasks")).toEqual(new Set(["carl", "anne", "bea", "dora"].map(id)));
+    expect(bus.got("absences")).toEqual(new Set(["carl", "anne", "bea", "dora"].map(id)));
+    // Ajout de Zed : les membres qui voient l'équipe relisent les absences (les siennes leur apparaissent).
+    bus.spy.mockClear();
+    await put("zed", DEFAULT_MEMBER_PERMS);
+    expect(bus.got("absences")).toEqual(new Set(["carl", "anne", "bea", "zed"].map(id)));
+    expect(bus.got("absences")).not.toContain(id("nora"));
+    // Droits changés sans entrée ni sortie : absences chez lui seul.
+    bus.spy.mockClear();
+    await put("zed", DEFAULT_MEMBER_PERMS | PERM.replanifier);
+    expect(bus.got("absences")).toEqual(new Set([id("zed")]));
+  });
+
+  it("invitations d'équipe : envoi, retrait, réponse (acceptée ou refusée) → page de l'équipe chez ses gestionnaires", async () => {
+    const { app, admin, zed, sam, team, id, put } = await setup();
+    await put("carl", 127, "responsable");
+    const bus = spyBus(app);
+    const inv = (await call(app, admin, "POST", `/api/teams/${team.id}/invitations`, { userId: id("zed"), role: "membre", perms: 1 })).json() as { id: number };
+    const managers = new Set([id("carl"), id("admin")]);
+    expect(bus.got("teams")).toEqual(managers);
+    expect(bus.got("invitations")).toEqual(new Set([id("zed")]));
+    bus.spy.mockClear();
+    expect((await call(app, zed, "POST", `/api/invitations/${inv.id}/refuser`)).statusCode).toBe(204);
+    expect(bus.got("teams")).toEqual(new Set([id("carl")]));
+    expect(bus.got("invitations")).toEqual(new Set([id("zed")]));
+    bus.spy.mockClear();
+    const inv2 = (await call(app, admin, "POST", `/api/teams/${team.id}/invitations`, { userId: id("sam"), role: "membre", perms: 1 })).json() as { id: number };
+    expect((await call(app, admin, "DELETE", `/api/teams/${team.id}/invitations/${inv2.id}`)).statusCode).toBe(204);
+    expect(bus.got("teams")).toEqual(managers);
+    const inv3 = (await call(app, admin, "POST", `/api/teams/${team.id}/invitations`, { userId: id("sam"), role: "membre", perms: 1 })).json() as { id: number };
+    bus.spy.mockClear();
+    expect((await call(app, sam, "POST", `/api/invitations/${inv3.id}/accepter`)).statusCode).toBe(204);
+    expect(bus.got("teams")).toEqual(new Set(["carl", "anne", "bea", "dora", "nora", "sam"].map(id)));
+  });
+
+  it("jours fériés et fuseau : tous les navigateurs connectés ; refusé (400) : rien", async () => {
+    const { app, admin, id } = await setup();
+    const bus = spyBus(app);
+    app.events.open(id("anne"), "s-anne");
+    app.events.open(id("zed"), "s-zed");
+    const everyone = new Set([-1, id("anne"), id("zed")]);
+    const cfg = (await call(app, admin, "GET", "/api/admin/holidays")).json().config;
+    expect((await call(app, admin, "PUT", "/api/admin/holidays", cfg)).statusCode).toBe(200);
+    expect(bus.got("calendrier")).toEqual(everyone);
+    expect(bus.got("tasks").size).toBe(0);
+    bus.spy.mockClear();
+    expect((await call(app, admin, "PUT", "/api/admin/timezone", { timezone: "Europe/Brussels" })).statusCode).toBe(200);
+    expect(bus.got("calendrier")).toEqual(everyone);
+    expect(bus.got("tasks")).toEqual(everyone);
+    expect(bus.got("absences")).toEqual(everyone);
+    bus.spy.mockClear();
+    expect((await call(app, admin, "PUT", "/api/admin/timezone", { timezone: "Mars/Olympus" })).statusCode).toBe(400);
+    expect(bus.spy).not.toHaveBeenCalled();
+  });
+
+  it("support : l'auteur du ticket et les administrateurs actifs, personne d'autre", async () => {
+    const { app, admin, anne, carl, id } = await setup();
+    const bus = spyBus(app);
+    const adminId = id("admin");
+    const t = (await call(app, anne, "POST", "/api/support/tickets", { subject: "Souci", category: "question", body: "Bonjour" }));
+    expect(t.statusCode).toBe(201);
+    expect(bus.got("support")).toEqual(new Set([id("anne"), adminId]));
+    bus.spy.mockClear();
+    expect((await call(app, admin, "POST", `/api/support/tickets/${t.json().id}/messages`, { body: "Réponse" })).statusCode).toBe(200);
+    expect(bus.got("support")).toEqual(new Set([id("anne"), adminId]));
+    bus.spy.mockClear();
+    expect((await call(app, admin, "PATCH", `/api/support/tickets/${t.json().id}`, { status: "resolu" })).statusCode).toBe(200);
+    expect(bus.got("support")).toEqual(new Set([id("anne"), adminId]));
+    bus.spy.mockClear();
+    expect((await call(app, carl, "POST", `/api/support/tickets/${t.json().id}/messages`, { body: "Intrus" })).statusCode).toBe(404);
+    expect(bus.spy).not.toHaveBeenCalled();
+  });
+
+  it("série arrêtée sans occurrence retirée : ses lecteurs relisent quand même", async () => {
+    const { app, carl, team, id } = await setup();
+    const t = (await call(app, carl, "POST", "/api/tasks", { title: "Unique", teamId: team.id, date: TODAY, recurrence: { freq: "jour", interval: 1, end: { type: "date", until: TODAY } } })).json() as { seriesId: number };
+    const bus = spyBus(app);
+    expect((await call(app, carl, "POST", `/api/series/${t.seriesId}/arreter`)).statusCode).toBe(204);
+    expect(bus.got("tasks")).toEqual(new Set(["carl", "anne", "bea", "dora"].map(id)));
+  });
+
+  it("compte : rôle (la personne visée), profil et photo (soi, ses co-membres), préférences (soi seul), notifications lues (soi)", async () => {
+    const { app, admin, anne, id } = await setup();
+    const bus = spyBus(app);
+    expect((await call(app, admin, "POST", `/api/admin/users/${id("zed")}/role`, { role: "sous_admin" })).statusCode).toBe(200);
+    expect(bus.got("compte")).toEqual(new Set([id("zed")]));
+    bus.spy.mockClear();
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "" })).statusCode).toBe(200);
+    expect(bus.got("compte")).toEqual(new Set([id("anne")]));
+    expect(bus.got("teams")).toEqual(new Set(["carl", "anne", "bea", "dora", "nora"].map(id)));
+    expect(bus.got("tasks")).toEqual(new Set(["carl", "anne", "bea", "dora"].map(id))); // pas Nora, sans « voir »
+    bus.spy.mockClear();
+    expect((await call(app, anne, "DELETE", "/api/auth/avatar")).statusCode).toBe(204);
+    expect(bus.got("compte")).toEqual(new Set([id("anne")]));
+    bus.spy.mockClear();
+    expect((await call(app, anne, "PATCH", "/api/auth/preferences", { theme: "sable", archiveAfter: "1j" })).statusCode).toBe(200);
+    expect(bus.got("compte")).toEqual(new Set([id("anne")]));
+    expect(bus.got("teams").size).toBe(0);
+    bus.spy.mockClear();
+    expect((await call(app, anne, "POST", "/api/notifications/lu")).statusCode).toBe(204);
+    expect(bus.got("notifications")).toEqual(new Set([id("anne")]));
+    bus.spy.mockClear();
+    expect((await call(app, anne, "POST", "/api/notifications/999999/lu")).statusCode).toBe(404);
+    expect(bus.spy).not.toHaveBeenCalled();
+  });
+});

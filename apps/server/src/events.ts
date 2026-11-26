@@ -79,9 +79,19 @@ export class EventHub {
     }
   }
 
-  private drop(c: Conn) {
+  /**
+   * Ferme une connexion. `fin` : le serveur y met fin exprès (déconnexion, compte désactivé, session invalide) ; le
+   * navigateur, prévenu par « event: fin », retente aussitôt (et tombe sur 401 → page de connexion) au lieu d'attendre.
+   */
+  private drop(c: Conn, fin = false) {
     this.forget(c);
+    if (fin && c.stream.writableLength <= MAX_BUFFER) c.stream.write("event: fin\ndata: {}\n\n");
     c.stream.end();
+  }
+
+  /** Personnes ayant au moins un flux ouvert (réglage d'instance changé : tout le monde relit). */
+  connected(): number[] {
+    return [...this.byUser.keys()];
   }
 
   private send(c: Conn, chunk: string) {
@@ -121,12 +131,12 @@ export class EventHub {
   closeSession(sid: string) {
     const h = hashSid(sid);
     if (!this.count) return;
-    for (const set of [...this.byUser.values()]) for (const c of [...set]) if (c.sidHash === h) this.drop(c);
+    for (const set of [...this.byUser.values()]) for (const c of [...set]) if (c.sidHash === h) this.drop(c, true);
   }
 
   /** Ferme tous les flux d'une personne (compte désactivé, supprimé, mot de passe réinitialisé). */
   closeUser(userId: number) {
-    for (const c of [...(this.byUser.get(userId) ?? [])]) this.drop(c);
+    for (const c of [...(this.byUser.get(userId) ?? [])]) this.drop(c, true);
   }
 
   /** Une seule requête pour toutes les connexions : ferme celles dont la session n'est plus valide. */
@@ -145,7 +155,7 @@ export class EventHub {
     } catch {
       return; // base momentanément indisponible : nouvel essai au prochain tour
     }
-    for (const c of all) if (!ok.has(c.sidHash)) this.drop(c);
+    for (const c of all) if (!ok.has(c.sidHash)) this.drop(c, true);
   }
 
   close() {
@@ -162,12 +172,17 @@ export const hubOf = (db: Db) => registry.get(db);
 /** Bus interne : signale un événement aux personnes concernées (sans effet si aucune n'est connectée). */
 export const publish = (db: Db, userIds: Iterable<number>, event: LiveEvent) => registry.get(db)?.publish(userIds, event);
 
-export async function eventRoutes(app: FastifyInstance, hub: EventHub) {
+/**
+ * `version` : version de l'application servie par ce processus, annoncée en tête de flux (« event: hello ») ; le
+ * navigateur la compare à celle de la page chargée et propose de recharger après une mise à jour (bandeau).
+ */
+export async function eventRoutes(app: FastifyInstance, hub: EventHub, version: () => string) {
   app.get("/api/events", async (req, reply) => {
     const u = req.user!;
     const stream = hub.open(u.id, u.sid);
     if (stream === "personne") throw new HttpError(429, "Trop de connexions en temps réel pour ce compte");
     if (stream === "instance") throw new HttpError(503, "Trop de connexions en temps réel : réessayez plus tard");
+    stream.write(`event: hello\ndata: ${JSON.stringify({ version: version() })}\n\n`);
     req.raw.on("close", () => stream.destroy());
     return reply
       .header("Content-Type", "text/event-stream; charset=utf-8")

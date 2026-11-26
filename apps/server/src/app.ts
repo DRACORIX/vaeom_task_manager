@@ -12,7 +12,7 @@ import type { Db } from "./db.js";
 import { safeEqual, security } from "./security.js";
 import { taskRoutes } from "./tasks.js";
 import { seriesRoutes } from "./recurrence.js";
-import { updateRoutes } from "./update.js";
+import { appVersion, updateRoutes } from "./update.js";
 import { userRoutes } from "./users.js";
 import { teamRoutes } from "./teams.js";
 import { calendarRoutes } from "./calendar.js";
@@ -87,7 +87,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   await journalRoutes(app, db, jr);
   await journalExportRoutes(app, db, jr);
   await certRoutes(app, db, cfg);
-  await eventRoutes(app, hub);
+  await eventRoutes(app, hub, () => appVersion(cfg));
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });
