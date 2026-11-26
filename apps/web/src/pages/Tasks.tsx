@@ -2,6 +2,7 @@ import { type Label, type Me, type MyTeam, type Task, formatDuration } from "@va
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, SquareCheckBig, Trash2, UserRound, Users, X } from "lucide-react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { api } from "../api";
 import { Archives } from "../components/Archives";
 import { ErrorText, PageHeader } from "../components/Form";
@@ -47,7 +48,12 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   const [dialog, setDialog] = useState<{ task?: Task; draft?: Draft } | null>(null);
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
   // Vue « Archives » : tâches terminées archivées (délai réglé dans Compte), avec « Restaurer ».
-  const [archives, setArchives] = useState(false);
+  // ?vue=archives (lien des notifications « tâche archivée ») ouvre directement la vue.
+  const [params] = useSearchParams();
+  const [archives, setArchives] = useState(() => params.get("vue") === "archives");
+  const vue = params.get("vue");
+  const [seenVue, setSeenVue] = useState(vue);
+  if (vue !== seenVue) { setSeenVue(vue); if (vue === "archives") setArchives(true); }
   // Recherche et filtres (mêmes que le tableau de bord) : côté client, sur la liste déjà chargée.
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>(() => storedSort("taches.tri"));

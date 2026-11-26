@@ -1,4 +1,4 @@
-import { ALL_PERMS, type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
+import { ALL_PERMS, DEFAULT_MEMBER_PERMS, type Me, PERM, TEAM_PERMS, type TeamDetail, type TeamMember, hasPerm, isStaff } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Check, Crown, MailPlus, Plus, Search, Send, Tags, Trash2, UserMinus, UserPlus, UserRound, Users as UsersIcon, X } from "lucide-react";
 import { Link } from "react-router";
@@ -15,7 +15,7 @@ import { InvitationsBanner } from "./Dashboard";
  * modifier (modifiables ensuite). Une personne qui invite ne peut pas donner un droit qu'elle n'a pas : le masque est
  * croisé avec ses propres droits, et le serveur revérifie.
  */
-const DEFAULT_PERMS = PERM.voir | PERM.ajouter | PERM.modifier;
+const DEFAULT_PERMS = DEFAULT_MEMBER_PERMS; // voir + ajouter + modifier (défini dans @vaeom/shared)
 
 /** Délai avant de pouvoir confirmer une action qui retire l'accès (suppression d'équipe, retrait d'un membre). */
 const DANGER_DELAY = 5;
