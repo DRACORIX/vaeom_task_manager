@@ -45,7 +45,25 @@ export const LABELS: Record<string, string> = {
   "compte.profil": "Profil modifié",
   "support.ticket_ouvert": "Demande de support ouverte",
   "support.statut": "Statut de demande modifié",
-  "journal.export": "Export du journal (CSV)",
+  "journal.export": "Export du journal",
+  "journal.pertes": "Entrées du journal perdues",
+  "admin.compte_supprime": "Compte supprimé",
+  "admin.compte_exporte": "Données d'un compte exportées",
+  "admin.mdp_reinitialise": "Mot de passe réinitialisé par un admin",
+  "admin.sous_admin_nomme": "Sous-administrateur nommé",
+  "admin.sous_admin_revoque": "Sous-administrateur révoqué",
+  "compte.export": "Export de ses données",
+  "profil.photo": "Photo de profil changée",
+  "profil.photo.retiree": "Photo de profil retirée",
+  "absence.motif_partage": "Motif d'absence partagé",
+  "partage.invitation": "Partage de calendrier proposé",
+  "partage.accepte": "Partage de calendrier accepté",
+  "partage.refuse": "Partage de calendrier refusé",
+  "partage.droits": "Droits d'un partage modifiés",
+  "partage.retire": "Partage de calendrier retiré",
+  "partage.quitte": "Partage de calendrier quitté",
+  "maj.verification": "Recherche de mise à jour",
+  "maj.lancement": "Mise à jour lancée",
 };
 const ALERT = new Set(["auth.echec", "auth.verrouillage", "installation.reset_refuse"]);
 
@@ -146,10 +164,10 @@ function Requests({ canExport }: { canExport: boolean }) {
   };
   const exp = useExport();
   // Exporter = filtrer avec les mêmes critères, puis télécharger : le fichier correspond à ce qui est affiché.
-  const doExport = () => {
+  const doExport = (format: ExportFormat) => {
     setApplied(draft);
     const { du, au, utilisateur, methode, statut, route, ip } = toQuery(draft);
-    exp.mutate({ source: "requetes", du, au, utilisateur, methode, statut, route, ip });
+    exp.mutate({ source: "requetes", format, du, au, utilisateur, methode, statut, route, ip });
   };
   return (
     <>
@@ -220,8 +238,13 @@ function Requests({ canExport }: { canExport: boolean }) {
   );
 }
 
-// ── Export CSV ─────────────────────────────────────────────
+// ── Export CSV / JSON ──────────────────────────────────────
 type ExportQuery = Record<string, string | number | undefined>;
+export type ExportFormat = "csv" | "json";
+const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
+  { id: "csv", label: "CSV", hint: "tableur (Excel), séparateur « ; »" },
+  { id: "json", label: "JSON", hint: "outils et scripts" },
+];
 
 /** Téléchargement de l'export : nom de fichier horodaté donné par le serveur ; erreur (413 : trop de lignes) affichée. */
 function useExport() {
@@ -229,18 +252,37 @@ function useExport() {
   return useMutation({
     mutationFn: (f: ExportQuery) => api.journalExport(f),
     onSuccess: ({ blob, disposition }, f) => {
-      downloadBlob(blob, fileNameOf(disposition, `vaeom-journal-${String(f.source)}.csv`));
-      toast({ message: "Export CSV enregistré dans vos téléchargements" });
+      const format = f.format === "json" ? "json" : "csv";
+      downloadBlob(blob, fileNameOf(disposition, `vaeom-journal-${String(f.source)}.${format}`));
+      toast({ message: `Export ${format.toUpperCase()} enregistré dans vos téléchargements` });
     },
   });
 }
 
-function ExportAction({ exp, onClick }: { exp: ReturnType<typeof useExport>; onClick: () => void }) {
+/** Choix du format, à côté du bouton « Exporter » : boutons radio groupés (flèches du clavier entre CSV et JSON). */
+export function FormatChoice({ value, onChange, name }: { value: ExportFormat; onChange: (f: ExportFormat) => void; name: string }) {
+  return (
+    <fieldset className="flex items-center gap-1 rounded-lg border hairline p-0.5">
+      <legend className="sr-only">Format du fichier</legend>
+      {FORMATS.map((f) => (
+        <label key={f.id} title={f.hint}
+          className={`flex h-8 cursor-pointer items-center rounded-md px-3 text-sm transition-colors duration-200 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${value === f.id ? "bg-surface-2 font-medium text-ink" : "text-ink-2 hover:text-ink"}`}>
+          <input type="radio" className="sr-only" name={name} value={f.id} checked={value === f.id} onChange={() => onChange(f.id)} />
+          {f.label}<span className="sr-only"> : {f.hint}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function ExportAction({ exp, onClick }: { exp: ReturnType<typeof useExport>; onClick: (format: ExportFormat) => void }) {
+  const [format, setFormat] = useState<ExportFormat>("csv");
   return (
     <div className="space-y-2 sm:col-span-2 lg:col-span-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <button type="button" className="btn-secondary" disabled={exp.isPending} onClick={onClick}><Download aria-hidden />{exp.isPending ? "Export en cours…" : "Exporter en CSV"}</button>
-        <span className="text-sm text-ink-3">Mêmes filtres que l'affichage · 100 000 lignes au plus · séparateur « ; », lisible par Excel</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button type="button" className="btn-secondary" disabled={exp.isPending} onClick={() => onClick(format)}><Download aria-hidden />{exp.isPending ? "Export en cours…" : "Exporter"}</button>
+        <FormatChoice name="format-requetes" value={format} onChange={setFormat} />
+        <span className="text-sm text-ink-3">Mêmes filtres que l'affichage · 100 000 lignes au plus{format === "csv" ? " · séparateur « ; », lisible par Excel" : " · tableau d'objets"}</span>
       </div>
       <ErrorText error={exp.error} />
     </div>
@@ -251,6 +293,8 @@ function ExportAction({ exp, onClick }: { exp: ReturnType<typeof useExport>; onC
 const FAMILIES = [
   ["auth.", "Connexions (toutes)"], ["compte.", "Comptes (toutes)"], ["admin.", "Administration (toutes)"], ["equipe.", "Équipes (toutes)"], ["tache.", "Tâches (toutes)"],
   ["installation.", "Installation (toutes)"], ["support.", "Support (toutes)"], ["journal.", "Journal (toutes)"],
+  ["partage.", "Partages de calendrier (toutes)"], ["profil.", "Photos de profil (toutes)"], ["maj.", "Mises à jour (toutes)"],
+  ["absence.", "Absences (toutes)"],
 ] as const;
 
 type EventFilters = { du: string; au: string; utilisateur: string; action: string; ip: string };
@@ -259,17 +303,18 @@ const NO_EVENT_FILTER: EventFilters = { du: "", au: "", utilisateur: "", action:
 /** Export des événements du journal complet (journal.db), avec ses propres filtres : la liste ci-dessous reste celle des 200 derniers. */
 function EventsExport() {
   const [f, setF] = useState<EventFilters>(NO_EVENT_FILTER);
+  const [format, setFormat] = useState<ExportFormat>("csv");
   const exp = useExport();
   const set = (k: keyof EventFilters) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const v = (x: string) => x.trim() || undefined;
   const at = (x: string) => (x ? new Date(x).toISOString() : undefined);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    exp.mutate({ source: "evenements", du: at(f.du), au: at(f.au), utilisateur: v(f.utilisateur), action: v(f.action), ip: v(f.ip) });
+    exp.mutate({ source: "evenements", format, du: at(f.du), au: at(f.au), utilisateur: v(f.utilisateur), action: v(f.action), ip: v(f.ip) });
   };
   return (
     <details className="card mb-4 p-4">
-      <summary className="cursor-pointer font-medium text-ink">Exporter les événements en CSV</summary>
+      <summary className="cursor-pointer font-medium text-ink">Exporter les événements (CSV ou JSON)</summary>
       <form onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Filtres de l'export des événements">
         <label className="text-sm text-ink-2">Du<input className="input mt-1" type="datetime-local" value={f.du} onChange={set("du")} /></label>
         <label className="text-sm text-ink-2">Au<input className="input mt-1" type="datetime-local" value={f.au} onChange={set("au")} /></label>
@@ -283,7 +328,8 @@ function EventsExport() {
           </select>
         </label>
         <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
-          <button className="btn-secondary" disabled={exp.isPending}><Download aria-hidden />{exp.isPending ? "Export en cours…" : "Exporter en CSV"}</button>
+          <button className="btn-secondary" disabled={exp.isPending}><Download aria-hidden />{exp.isPending ? "Export en cours…" : "Exporter"}</button>
+          <FormatChoice name="format-evenements" value={format} onChange={setFormat} />
           <button type="button" className="btn-ghost" onClick={() => setF(NO_EVENT_FILTER)}><RotateCcw aria-hidden />Effacer</button>
         </div>
         <p className="text-sm text-ink-3 sm:col-span-2 lg:col-span-4">Journal complet (connexions, sécurité, administration), selon sa durée de conservation · 100 000 lignes au plus.</p>
