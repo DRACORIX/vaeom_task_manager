@@ -10,7 +10,7 @@ import { type Journal, EventFilters, RequestFilters, eventsWhere, pageSql, reque
 import { displayName } from "./users.js";
 
 /*
- * Export CSV du journal complet (journal.db), administrateur seulement.
+ * Export du journal complet, en CSV (par défaut) ou en JSON (format=json) (journal.db), administrateur seulement.
  * - Mêmes filtres que l'affichage, validés strictement (zod) ; la route est un texte simple comparé tel quel (jamais une
  *   expression régulière ni un motif LIKE fourni par le client).
  * - Volume borné : au-delà de EXPORT_MAX_ROWS lignes, refus 413 AVANT tout envoi (compte borné, servi par les index).
@@ -20,6 +20,9 @@ import { displayName } from "./users.js";
  *   guillemets ; cellules commençant par = + - @ tabulation ou retour chariot, ou dont un segment après « , » ou « ; »
  *   commence par = + - @, préfixées d'une apostrophe (injection de formules, voir csvCell).
  * - Pas de route HEAD (exposeHeadRoute: false) : HEAD = 404, sans travail, sans audit, sans verrou.
+ * - JSON : un tableau d'objets écrit au fil de l'eau (même pagination, mêmes bornes) ; chaque objet passe par
+ *   JSON.stringify, qui échappe guillemets, barres obliques inverses et caractères de contrôle : le fichier reste valide
+ *   quelles que soient les valeurs enregistrées. Pas de BOM, pas de neutralisation de formules (aucun tableur en jeu).
  * - L'export est lui-même journalisé (audit « journal.export », recopié dans journal.db).
  */
 
@@ -32,6 +35,7 @@ const MIN_DATE = "2000-01-01T00:00:00.000Z";
 const iso = z.iso.datetime({ offset: true }).transform((s) => new Date(s).toISOString());
 export const ExportFilters = z.object({
   source: z.enum(["requetes", "evenements"]).default("requetes"),
+  format: z.enum(["csv", "json"]).default("csv"),
   du: iso.optional(),
   au: iso.optional(),
   utilisateur: z.string().trim().min(1).max(64).optional(),
@@ -62,6 +66,13 @@ export function csvCell(v: string | number | null | undefined): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 export const csvLine = (cells: (string | number | null | undefined)[]) => `${cells.map(csvCell).join(";")}\r\n`;
+
+/**
+ * Lignes d'export JSON : un tableau dont chaque élément est écrit à part (« [ », puis une virgule et un saut de ligne
+ * entre deux objets, puis « ] »).
+ * `row` passe par JSON.stringify : l'échappement des valeurs ne dépend jamais de leur contenu.
+ */
+export const jsonRow = (row: Record<string, string | number | boolean | null>, first: boolean) => `${first ? "" : ",\n"}${JSON.stringify(row)}`;
 
 /** Date lisible par Excel (AAAA-MM-JJ HH:MM:SS, UTC). */
 const day = (at: string) => `${at.slice(0, 10)} ${at.slice(11, 19)}`;
@@ -146,40 +157,51 @@ export async function journalExportRoutes(app: FastifyInstance, db: Db, journal:
 
     const filters = Object.entries({ du: f.du, au: f.au, utilisateur: f.utilisateur, ip: f.ip, methode: f.methode, statut: f.statut, route: f.route, action: f.action })
       .filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).join(", ");
-    audit(db, req, "journal.export", `${f.source} : ${total} ligne(s)${filters ? ` ; filtres : ${filters}` : ""}`);
+    audit(db, req, "journal.export", `${f.source} : ${total} ligne(s) ; format : ${f.format}${filters ? ` ; filtres : ${filters}` : ""}`);
 
     const header = f.source === "requetes"
       ? ["Date (UTC)", "Méthode", "Route", "Statut", "Durée (ms)", "Identifiant", "Nom", "Adresse IP", "Taille (octets)"]
       : ["Date (UTC)", "Événement", "Identifiant", "Nom", "Identifiant saisi", "Adresse IP", "Détail"];
     const cols = f.source === "requetes" ? "id, at, method, route, status, ms, user_id, ip, size" : "id, at, action, user_id, actor, ip, detail";
     const started = Date.now();
+    const json = f.format === "json";
 
     async function* lines() {
-      yield `${BOM}${csvLine(header)}`;
+      yield json ? "[\n" :`${BOM}${csvLine(header)}`;
       let cursor: Cursor | null = null;
       let sent = 0;
       while (sent < total) {
         if (Date.now() - started > maxMs) {
-          yield csvLine([`# Export interrompu : durée maximale atteinte (${sent} ligne(s) écrites sur ${total}). Resserrez les filtres.`]);
+          const msg = `Export interrompu : durée maximale atteinte (${sent} ligne(s) écrites sur ${total}). Resserrez les filtres.`;
+          // JSON : un dernier objet le signale, et le tableau est refermé (fichier toujours valide).
+          yield json ? `${jsonRow({ interrompu: true, message: msg }, sent === 0)}\n]\n` : csvLine([`# ${msg}`]);
           return;
         }
         const { rows, more }: { rows: (ReqRow | EvtRow)[]; more: boolean } = pageAfter<ReqRow | EvtRow>(jdb, build, cols, cursor, Math.min(PAGE, total - sent));
-        if (!rows.length) return;
+        if (!rows.length) break;
         const acc = accounts(db, rows.map((r) => r.user_id));
         let chunk = "";
         for (const r of rows) {
           const a = r.user_id === null ? null : acc.get(r.user_id);
           const who = r.user_id === null ? ["", ""] : [a?.username ?? "", a?.name ?? `compte supprimé (n° ${r.user_id})`];
-          if ("method" in r) chunk += csvLine([day(r.at), r.method, r.route, r.status, r.ms, ...who, r.ip, r.size]);
+          const first = sent === 0 && chunk === "";
+          if (json) {
+            const identifiant = who[0] || null;
+            const nom = who[1] || null;
+            chunk += "method" in r
+              ? jsonRow({ date: r.at, methode: r.method, route: r.route, statut: r.status, dureeMs: r.ms, identifiant, nom, ip: r.ip, taille: r.size }, first)
+              : jsonRow({ date: r.at, evenement: r.action, identifiant, nom, identifiantSaisi: r.actor, ip: r.ip, detail: r.detail }, first);
+          } else if ("method" in r) chunk += csvLine([day(r.at), r.method, r.route, r.status, r.ms, ...who, r.ip, r.size]);
           else chunk += csvLine([day(r.at), r.action, ...who, r.actor, r.ip, r.detail]);
         }
         yield chunk;
         sent += rows.length;
-        if (!more) return;
+        if (!more) break;
         const last: Cursor = rows.at(-1)!;
         cursor = { at: last.at, id: last.id };
         await new Promise((r) => setImmediate(r)); // rend la main entre deux pages
       }
+      if (json) yield "\n]\n";
     }
 
     running = true;
@@ -192,8 +214,8 @@ export async function journalExportRoutes(app: FastifyInstance, db: Db, journal:
     const killer = setTimeout(() => stream.destroy(), maxMs + 30_000).unref();
     stream.once("close", () => clearTimeout(killer));
     return reply
-      .header("Content-Type", "text/csv; charset=utf-8")
-      .header("Content-Disposition", `attachment; filename="vaeom-journal-${f.source}-${stamp()}.csv"`)
+      .header("Content-Type", json ? "application/json; charset=utf-8" : "text/csv; charset=utf-8")
+      .header("Content-Disposition", `attachment; filename="vaeom-journal-${f.source}-${stamp()}.${f.format}"`)
       .header("Cache-Control", "no-store")
       .send(stream);
   });

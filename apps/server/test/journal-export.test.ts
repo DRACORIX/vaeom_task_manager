@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvCell, csvLine } from "../src/journal-export.js";
+import { csvCell, csvLine, jsonRow } from "../src/journal-export.js";
 import { EventFilters, JOURNAL_COLS, eventsWhere, openJournal, pageSql } from "../src/journal.js";
 import { auth, createUser, makeApp, setupAdmin } from "./helpers.js";
 
@@ -180,4 +180,84 @@ describe("export CSV du journal", () => {
     expect(plan).toContain("events_action");
     j.close();
   });
+});
+
+describe("export JSON du journal", () => {
+  it("droits : administrateur seulement, comme le CSV", async () => {
+    const { app, db } = await makeApp();
+    const admin = await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    const sub = await createUser(app, db, "sous");
+    db.prepare("UPDATE users SET sub_admin=1 WHERE username='sous'").run();
+    expect((await app.inject({ method: "GET", url: `${URL}?format=json` })).statusCode).toBe(401);
+    expect((await get(app, alice, "format=json")).statusCode).toBe(403);
+    expect((await get(app, sub, "format=json")).statusCode).toBe(403);
+    expect((await get(app, admin, "format=json")).statusCode).toBe(200);
+  });
+
+  it("format : csv par défaut, json sur demande, toute autre valeur refusée (400)", async () => {
+    const { app, db } = await makeApp();
+    const admin = await setupAdmin(app);
+    expect((await get(app, admin)).headers["content-type"]).toBe("text/csv; charset=utf-8");
+    expect((await get(app, admin, "format=csv")).headers["content-type"]).toBe("text/csv; charset=utf-8");
+    for (const q of ["format=xml", "format=JSON", "format="]) expect((await get(app, admin, q)).statusCode, q).toBe(400);
+    const r = await get(app, admin, "format=json");
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
+    expect(r.headers["content-disposition"]).toMatch(/^attachment; filename="vaeom-journal-requetes-\d{8}-\d{6}\.json"$/);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    expect(r.rawPayload[0]).toBe(0x5b); // « [ » : pas de BOM
+    const rows = JSON.parse(r.payload) as Record<string, unknown>[];
+    expect(Array.isArray(rows)).toBe(true);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(Object.keys(rows[0]!)).toEqual(["date", "methode", "route", "statut", "dureeMs", "identifiant", "nom", "ip", "taille"]);
+    const audits = db.prepare("SELECT detail FROM audit WHERE action='journal.export' ORDER BY id").all() as { detail: string }[];
+    expect(audits.at(-1)!.detail).toMatch(/^requetes : \d+ ligne\(s\) ; format : json/);
+    expect(audits[0]!.detail).toMatch(/format : csv/);
+  });
+
+  it("valeurs hostiles : guillemets, retours à la ligne, caractères de contrôle, séparateurs Unicode : le JSON reste valide et fidèle", async () => {
+    const { app } = await makeApp();
+    const admin = await setupAdmin(app);
+    const hostile = [
+      "a\"b\\c", "ligne\nsuite\r\nfin", "\u0000\u0001\u001f\u007f", "  ", "]}, {\"x\":1", "=HYPERLINK(\"http://x\")", "</script>",
+    ];
+    for (const [i, d] of hostile.entries()) app.journal.event({ action: `test.json${i}`, userId: null, actor: d.slice(0, 32), ip: null, detail: d });
+    const r = await get(app, admin, "source=evenements&action=test.json&format=json");
+    expect(r.statusCode).toBe(200);
+    const rows = JSON.parse(r.payload) as { evenement: string; detail: string; identifiantSaisi: string; identifiant: string | null }[];
+    expect(rows).toHaveLength(hostile.length);
+    const byAction = new Map(rows.map((x) => [x.evenement, x]));
+    for (const [i, d] of hostile.entries()) {
+      expect(byAction.get(`test.json${i}`)!.detail).toBe(d); // pas d'apostrophe ajoutée : aucune formule en JSON
+      expect(byAction.get(`test.json${i}`)!.identifiantSaisi).toBe(d.slice(0, 32));
+    }
+    expect(rows[0]!.identifiant).toBeNull();
+    // Aucun caractère de contrôle brut dans le fichier : tout est échappé.
+    expect([...r.payload].filter((c) => c.charCodeAt(0) < 0x20 && c !== "\n")).toEqual([]);
+  });
+
+  it("aucun résultat : tableau vide valide ; mêmes filtres et validation que le CSV", async () => {
+    const { app } = await makeApp();
+    const admin = await setupAdmin(app);
+    expect(JSON.parse((await get(app, admin, "format=json&ip=10.9.9.9")).payload)).toEqual([]);
+    expect((await get(app, admin, "format=json&source=evenements&methode=GET")).statusCode).toBe(400);
+  });
+
+  it("jsonRow : séparateur entre deux objets seulement", () => {
+    expect(jsonRow({ a: "x\"\n" }, true)).toBe('{"a":"x\\"\\n"}');
+    expect(jsonRow({ a: null }, false)).toBe(',\n{"a":null}');
+  });
+
+  it("plafond de lignes : 413 aussi en JSON", async () => {
+    const { app } = await makeApp();
+    const admin = await setupAdmin(app);
+    const jdb = app.journal.read();
+    const ins = jdb.prepare("INSERT INTO requests(at,method,route,status,ms) VALUES(?,'GET','/masse',200,1)");
+    const at = new Date(Date.now() - 60e3).toISOString();
+    jdb.exec("BEGIN");
+    for (let i = 0; i < 100_001; i++) ins.run(at);
+    jdb.exec("COMMIT");
+    expect((await get(app, admin, "route=/masse&format=json")).statusCode).toBe(413);
+  }, 60_000);
 });
