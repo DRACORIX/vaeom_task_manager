@@ -535,6 +535,43 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
         WHERE role = 'membre' AND perms = 63 AND EXISTS (SELECT 1 FROM mig20_promus p WHERE p.team_id = team_members.team_id AND p.user_id = team_members.user_id);
       DROP TABLE mig20_promus;`,
   },
+  {
+    // Tâches récurrentes (ADR-009) : une série (règle fermée validée par le serveur, tâche modèle) et des occurrences
+    // matérialisées, de vraies tâches liées par series_id + series_date, générées sur un horizon glissant.
+    // Colonnes temporelles (ADR-005) : start_date, until_date, generated_until, series_date = dates civiles ;
+    // ended_at, created_at, updated_at = instants UTC.
+    id: 21,
+    name: "taches-recurrentes",
+    sql: `
+      CREATE TABLE task_series(
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+        rule TEXT NOT NULL CHECK(json_valid(rule) AND length(rule) <= 1000),        -- règle validée (schéma Recurrence)
+        template TEXT NOT NULL CHECK(json_valid(template) AND length(template) <= 65536), -- tâche modèle, sans état
+        start_date TEXT NOT NULL,                                                     -- première occurrence (date civile)
+        until_date TEXT,                                                              -- dernière date possible ; NULL = jamais
+        generated_until TEXT NOT NULL,                                                -- curseur : dates traitées jusqu'ici
+        ended_at TEXT,                                                                -- arrêtée : plus aucune génération
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      -- Balayage : séries actives dont le curseur est en retard sur l'horizon.
+      CREATE INDEX task_series_extend ON task_series(generated_until) WHERE ended_at IS NULL;
+      -- Suppression d'un compte ou d'une équipe (ON DELETE CASCADE) sans balayer la table.
+      CREATE INDEX task_series_owner ON task_series(owner_id);
+      CREATE INDEX task_series_team ON task_series(team_id) WHERE team_id IS NOT NULL;
+      ALTER TABLE tasks ADD COLUMN series_id INTEGER REFERENCES task_series(id) ON DELETE SET NULL;
+      ALTER TABLE tasks ADD COLUMN series_date TEXT;
+      -- Idempotence : une seule occurrence par série et par date de la règle (le balayage ne recrée jamais un doublon).
+      CREATE UNIQUE INDEX tasks_series ON tasks(series_id, series_date) WHERE series_id IS NOT NULL;
+      -- Occurrence supprimée seule : la date est retenue, la série ne la recrée pas.
+      CREATE TABLE task_series_skips(
+        series_id INTEGER NOT NULL REFERENCES task_series(id) ON DELETE CASCADE,
+        series_date TEXT NOT NULL,
+        PRIMARY KEY(series_id, series_date)
+      ) WITHOUT ROWID;`,
+  },
 ];
 
 export class DowngradeError extends Error {}

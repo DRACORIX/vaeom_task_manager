@@ -17,11 +17,13 @@ import { archiveTransition, restoreArchived, signalTasks } from "./archive.js";
 import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
+import { acceptFollowing, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
   estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; archived_at: string | null; created_at: string; updated_at: string;
+  series_id: number | null;
   username: string; first_name: string; last_name: string; perms: number | null;
 };
 /** Une attribution (table task_assignees), avec les noms de la personne attribuée et de celle qui a attribué (à défaut, l'auteur). */
@@ -166,7 +168,7 @@ const addMin = (t: string, m: number) => {
 type Timing = { date: string | null; startTime: string | null; endTime: string | null; deadlineDate: string | null; deadlineTime: string | null; estimateMinutes: number | null };
 
 /** Colonnes temporelles à stocker : instants UTC pour les heures, dates civiles sinon (ADR-005). */
-function columns(t: Timing, tz: string) {
+export function columns(t: Timing, tz: string) {
   const end = t.startTime && !t.endTime ? addMin(t.startTime, t.estimateMinutes ?? 30) : t.endTime;
   return {
     due_date: t.date,
@@ -178,7 +180,7 @@ function columns(t: Timing, tz: string) {
 }
 
 /** Instant de déclenchement d'un rappel, ou null si son ancre (début, échéance) n'existe pas. */
-function fireAt(c: ReturnType<typeof columns>, r: Pick<ReminderData, "anchor" | "offsetMinutes" | "at">, tz: string): string | null {
+export function fireAt(c: ReturnType<typeof columns>, r: Pick<ReminderData, "anchor" | "offsetMinutes" | "at">, tz: string): string | null {
   if (r.anchor === "date" && r.at) return toInstant(r.at.slice(0, 10), r.at.slice(11), tz);
   const base =
     r.anchor === "debut"
@@ -375,6 +377,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const people = peopleByIds(db, rows.flatMap(involved));
     // Listes de contrôle de toutes les tâches en une requête, regroupées par tâche.
     const checks = new Map<number, ChecklistItem[]>();
+    const series = seriesSummaries(db, rows);
     for (const c of checklistsOf(ids)) checks.set(c.task_id, [...(checks.get(c.task_id) ?? []), { id: c.id, text: c.text, done: !!c.done }]);
     return rows.map((r) => {
       const p = permsOf(r, uid);
@@ -402,6 +405,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         assignment: assignees.find((a) => a.assigneeId === uid) ?? assignees.find((a) => a.state !== null) ?? null,
         people: involved(r).flatMap((id) => people.get(id) ?? []),
         mine: assignees.length ? assignees.some((a) => a.assigneeId === uid) : r.owner_id === uid,
+        seriesId: r.series_id ?? null, recurrenceSummary: (r.series_id && series.get(r.series_id)) || null,
       };
     });
   }
@@ -419,6 +423,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const assignees = wantedAssignees(b) ?? [];
     assignable(b.teamId, assignees);
     checkLabels(b.teamId, uid, b.labelIds, uid);
+    // Tâche récurrente : calée sur la première date de la règle (ADR-009).
+    if (b.recurrence) prepareSeries(db, b, uid);
     const tz = timezone(db);
     const c = columns(b, tz);
     const reminders = normalize(b.reminders, tz);
@@ -437,6 +443,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       setAssignees(id, assignees, uid, []);
       writeChecklist(id, b.checklist, uid, ts);
       archiveTransition(db, id, uid, false, b.status === "fait" || b.cancelled, ts);
+      if (b.recurrence) startSeries(db, req, id, b, ts);
       return id;
     });
     if (b.checklist.length) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${b.checklist.length} élément(s)`);
@@ -590,6 +597,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         if (problem) throw new HttpError(400, problem);
         db.prepare(`UPDATE task_assignees SET state='proposee', prop_date=?, prop_start=?, prop_end=?, prop_by=? ${one}`).run(b.date, b.startTime ?? null, b.endTime ?? null, uid, id, e.user_id);
       }
+      if (b.action === "accepter" && r.series_id) acceptFollowing(db, id, e.user_id); // une réponse vaut pour les occurrences suivantes
       db.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(now(), id);
     });
     return present([load(id, uid)!], uid, tz)[0];
@@ -736,6 +744,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
     need(r, uid, "supprimer");
+    rememberSkip(db, id); // occurrence d'une série : la date n'est pas recréée
     db.prepare("DELETE FROM tasks WHERE id=?").run(id);
     return noContent(reply);
   });

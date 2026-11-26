@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { Recurrence } from "./recurrence.js";
+
+export * from "./recurrence.js";
 
 // Politique de mot de passe (décision produit 2026-11-19, écart ASVS documenté dans docs/securite/EXCEPTIONS.md) :
 // 12 à 128 caractères, au moins une minuscule, une majuscule, un chiffre et un symbole.
@@ -385,10 +388,33 @@ export const TaskInput = z
     assigneeId: taskFields.assigneeId.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
     checklist: taskFields.checklist.default([]),
+    /** Tâche récurrente (ADR-009) : crée la série et ses premières occurrences ; exige une date. */
+    recurrence: Recurrence.optional(),
   })
   .strict()
   .superRefine(refineTiming)
-  .superRefine(oneAssigneeForm);
+  .superRefine(oneAssigneeForm)
+  .superRefine((t, ctx) => {
+    if (t.recurrence && !t.date) ctx.addIssue({ code: "custom", message: "Une tâche récurrente demande une date", path: ["recurrence"] });
+  });
+/**
+ * « Cette occurrence et les suivantes » (PUT /api/series/:id/suivantes) : `from` = l'occurrence modifiée ; `task` = la tâche
+ * modèle complète (mêmes règles qu'une création), avec sa règle de répétition.
+ */
+export const SeriesEdit = z.object({ from: z.number().int().positive(), task: TaskInput }).strict()
+  .refine((b) => !!b.task.recurrence, { message: "Indiquez la répétition", path: ["task", "recurrence"] });
+export type SeriesEdit = z.input<typeof SeriesEdit>;
+/** Aperçu d'une règle (POST /api/series/apercu) : résumé et prochaines dates, calculés par le serveur. */
+export const SeriesPreviewInput = z.object({ recurrence: Recurrence, date: CivilDate, teamId: z.number().int().positive().nullable().default(null) }).strict();
+export type SeriesPreviewInput = z.input<typeof SeriesPreviewInput>;
+export type SeriesPreview = { summary: string; dates: string[]; until: string | null };
+/** Une série vue par moi : règle, bornes, droits (décidés par le serveur). */
+export type SeriesInfo = {
+  id: number; teamId: number | null; ownerId: number; recurrence: Recurrence; summary: string;
+  startDate: string; untilDate: string | null; ended: boolean;
+  canEdit: boolean; // « Cette occurrence et les suivantes »
+  canDelete: boolean; // supprimer les suivantes, arrêter la série
+};
 export const TaskPatch = z.object(taskFields).partial().strict().superRefine(oneAssigneeForm);
 /** Attribution d'une tâche d'équipe : état, contre-proposition en cours, actions permises à moi (décidées par le serveur). */
 export const ASSIGN_STATES = [
@@ -476,6 +502,10 @@ export type Task = {
   /** Autres personnes concernées (auteur, personnes attribuées, qui les a attribuées), hors moi : pastilles. */
   people: Person[];
   mine: boolean; // dans ma charge : attribuée à moi, ou à moi sans attribution
+  /** Occurrence d'une tâche récurrente : sa série (ADR-009), sinon null. */
+  seriesId: number | null;
+  /** Résumé de la règle de la série (« Toutes les semaines le mardi »), null hors série. */
+  recurrenceSummary: string | null;
   createdAt: string;
   updatedAt: string;
 };
