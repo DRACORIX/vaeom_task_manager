@@ -44,7 +44,11 @@ describe("archivage des tâches", () => {
     expect(ids(page.items)).toEqual([t.id]);
     expect(page.items[0]).toMatchObject({ status: "fait", archivedAt: expect.any(String) });
     expect(page.next).toBeNull();
-    // Rouvrir (à faire) : sortie de l'archive, plus de délai en cours.
+    // Archivée = lecture seule : la rouvrir exige de la restaurer d'abord.
+    const ro = await call(app, alice, "PATCH", `/api/tasks/${t.id}`, { status: "a_faire" });
+    expect([ro.statusCode, ro.json().error]).toEqual([409, "Tâche archivée : restaurez-la d'abord"]);
+    expect((await call(app, alice, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(200);
+    // Rouvrir (à faire) : plus de délai en cours.
     const back = (await call(app, alice, "PATCH", `/api/tasks/${t.id}`, { status: "a_faire" })).json();
     expect(back.archivedAt).toBeNull();
     expect(col(db, t.id)).toEqual({ archive_from: null, archived_at: null });
@@ -63,8 +67,10 @@ describe("archivage des tâches", () => {
     expect(ids((await call(app, alice, "GET", "/api/tasks")).json())).not.toContain(u.id);
     const c = (await call(app, alice, "POST", "/api/tasks", { title: "Déjà faite", status: "fait" })).json();
     expect(c.archivedAt).not.toBeNull();
-    // Rétablir une tâche annulée (et non faite) depuis l'archive par PATCH : elle redevient active.
-    expect((await call(app, alice, "PATCH", `/api/tasks/${t.id}`, { cancelled: false })).json().archivedAt).toBeNull();
+    // Rétablir une tâche annulée archivée : refusé tant qu'elle n'est pas restaurée, puis permis.
+    expect((await call(app, alice, "PATCH", `/api/tasks/${t.id}`, { cancelled: false })).statusCode).toBe(409);
+    await call(app, alice, "POST", `/api/tasks/${t.id}/restaurer`);
+    expect((await call(app, alice, "PATCH", `/api/tasks/${t.id}`, { cancelled: false })).json()).toMatchObject({ archivedAt: null, cancelled: false });
     // Passer de « fait » à « annulée » ne relance pas le délai.
     const v = (await call(app, alice, "POST", "/api/tasks", { title: "Deux fois" })).json();
     await call(app, alice, "PATCH", "/api/auth/preferences", { archiveAfter: "1j" });

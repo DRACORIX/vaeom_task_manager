@@ -50,10 +50,10 @@ const permName = (label: string) => label.charAt(0).toLowerCase() + label.slice(
  * Ce qui change entre deux états de droits (rôle facultatif : partage de calendrier), en clair ; null si rien ne change
  * réellement. Exemple : « rôle : responsable ; ajoutés : modifier, supprimer ; retirés : gérer les étiquettes ».
  */
-export function rightsChange(before: { role?: string; perms: number }, after: { role?: string; perms: number }, mask = 127): string | null {
+export function rightsChange(before: { role?: string; perms: number }, after: { role?: string; perms: number }, mask = 127, defs: readonly { bit: number; label: string }[] = TEAM_PERMS): string | null {
   const parts: string[] = [];
   if (before.role !== after.role && after.role) parts.push(`rôle : ${after.role}`);
-  const list = (bits: number) => TEAM_PERMS.filter((p) => (bits & mask & p.bit) === p.bit).map((p) => permName(p.label)).join(", ");
+  const list = (bits: number) => defs.filter((p) => (bits & mask & p.bit) === p.bit).map((p) => permName(p.label)).join(", ");
   const added = list(after.perms & ~before.perms);
   const removed = list(before.perms & ~after.perms);
   if (added) parts.push(`ajoutés : ${added}`);
@@ -116,10 +116,10 @@ function text(r: Row) {
   }
 }
 
-// Tâche archivée : elle n'est plus dans l'agenda, le lien mène à la page Tâches (bouton « Archives »).
+// Tâche archivée : elle n'est plus dans l'agenda, le lien mène à la vue Archives de la page Tâches.
 const link = (r: Row) =>
   r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : r.kind === "droits" ? (r.team_id !== null ? `/equipes/${r.team_id}` : "/partages")
-    : r.kind === "archivee" ? "/taches" : `/agenda?tache=${r.task_id}`;
+    : r.kind === "archivee" ? "/taches?vue=archives" : `/agenda?tache=${r.task_id}`;
 
 /** Notifications de l'utilisateur courant : seulement celles dont la tâche lui est encore visible. */
 export async function notificationRoutes(app: FastifyInstance, db: Db) {

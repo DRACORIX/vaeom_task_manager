@@ -56,8 +56,8 @@ export function Archives({ teamId, teamName }: { teamId?: number; teamName?: (id
                 {t.teamId && teamName?.(t.teamId) && <span className="flex items-center gap-1"><Users aria-hidden className="size-3.5" strokeWidth={1.5} />{teamName(t.teamId)}</span>}
               </p>
             </div>
-            <button className="btn-secondary h-8 px-3 text-sm" disabled={!t.canEdit || restore.isPending} onClick={() => restore.mutate(t)}
-              title={t.canEdit ? "Remettre la tâche dans les listes (son état ne change pas)" : "Droit « Modifier » requis sur ce calendrier"}>
+            <button className="btn-secondary h-8 px-3 text-sm" disabled={!t.canRestore || restore.isPending} onClick={() => restore.mutate(t)}
+              title={t.canRestore ? "Remettre la tâche dans les listes (son état ne change pas)" : "Droit « Modifier » requis sur ce calendrier"}>
               <RotateCcw aria-hidden />Restaurer
             </button>
           </li>

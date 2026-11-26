@@ -8,8 +8,18 @@ import { signalUnauthorized } from "../api";
 export const LIVE_KEYS: Record<LiveType, string[][]> = {
   notifications: [["notifications"]],
   invitations: [["my-invitations"], ["my-teams"]],
-  tasks: [["tasks"], ["a-decider"], ["semaine"], ["archives"]], // archives : archivage par balayage, restauration
+  // Listes de tâches, agenda (["tasks", du, au, calendrier]), tableau de bord, archives, rappels liés aux tâches.
+  tasks: [["tasks"], ["a-decider"], ["semaine"], ["archives"], ["reminders-due"], ["reminders-today"]],
+  teams: [["my-teams"], ["team"], ["teams"], ["labels"]], // membres, droits, étiquettes
+  absences: [["absences"]],
 };
+
+/**
+ * Anti-rebond : les signaux d'une rafale (lot de 50 modifications…) sont regroupés ; les requêtes concernées ne sont
+ * relues qu'une fois, LIVE_DEBOUNCE_MS après le dernier signal, et au plus tard LIVE_MAX_WAIT_MS après le premier.
+ */
+export const LIVE_DEBOUNCE_MS = 300;
+export const LIVE_MAX_WAIT_MS = 2_000;
 
 /** Signal reçu → clés à invalider ; tout message inattendu est ignoré. */
 export function keysFor(data: string): string[][] {
@@ -110,6 +120,24 @@ export function useLiveEvents() {
     const invalidate = (keys: string[][]) => {
       for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
     };
+    // Signaux reçus (flux ou relais d'un autre onglet) : regroupés par clé, relus une fois la rafale passée.
+    const queued = new Map<string, string[]>();
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let firstQueued = 0;
+    const flushQueued = () => {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      const keys = [...queued.values()];
+      queued.clear();
+      if (!stopped) invalidate(keys);
+    };
+    const signal = (keys: string[][]) => {
+      if (!keys.length) return;
+      if (!queued.size) firstQueued = Date.now();
+      for (const k of keys) queued.set(JSON.stringify(k), k);
+      clearTimeout(flushTimer);
+      flushTimer = setTimeout(flushQueued, Math.max(0, Math.min(LIVE_DEBOUNCE_MS, firstQueued + LIVE_MAX_WAIT_MS - Date.now())));
+    };
     // Après une coupure, des signaux ont pu être perdus : tout ce qui peut changer est relu, au plus une fois par REFRESH_GAP_MS.
     const refreshAll = () => {
       const wait = lastAll + REFRESH_GAP_MS - Date.now();
@@ -167,7 +195,7 @@ export function useLiveEvents() {
       stable = setTimeout(() => (attempt = 0), STABLE_MS);
       const parse = sseParser((event, data) => {
         if (event !== "message") return; // « ping » : battement seulement
-        invalidate(keysFor(data));
+        signal(keysFor(data));
         post({ data });
       });
       let ended = false;
@@ -254,7 +282,7 @@ export function useLiveEvents() {
         }
         if (!leading) watchLeader();
         if ("all" in d) refreshAll();
-        else if (typeof d.data === "string") invalidate(keysFor(d.data));
+        else if (typeof d.data === "string") signal(keysFor(d.data));
       };
     }
 
@@ -262,7 +290,8 @@ export function useLiveEvents() {
       stopped = true;
       resign();
       lockWait.abort();
-      for (const t of [pendingAll, followWatch]) clearTimeout(t);
+      for (const t of [pendingAll, followWatch, flushTimer]) clearTimeout(t);
+      queued.clear();
     }
     // Onglet gelé (freeze) ou mis en cache (pagehide) : il rend le verrou ; au retour, il le redemande et relit tout.
     const hide = () => {

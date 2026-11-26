@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { type CalendarShare, PERM, SHARE_MASK, ShareInput, SharePatch, type Shares } from "@vaeom/shared";
+import { type CalendarShare, PERM, SHARE_MASK, SHARE_PERMS, ShareInput, SharePatch, type Shares } from "@vaeom/shared";
 import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
@@ -65,7 +65,7 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     const b = parse(SharePatch, req.body);
     const perms = sharePerms(b.perms);
     // Partage accepté dont les droits changent réellement : la personne est prévenue (une invitation en attente montre déjà ses droits).
-    const change = r.accepted_at ? rightsChange({ perms: r.perms }, { perms }, SHARE_MASK) : null;
+    const change = r.accepted_at ? rightsChange({ perms: r.perms }, { perms }, SHARE_MASK, SHARE_PERMS) : null;
     tx(db, () => {
       db.prepare("UPDATE calendar_shares SET perms=? WHERE id=?").run(perms, id);
       if (change) notify(db, r.grantee_id, "droits", { actor: r.owner_id, detail: change });

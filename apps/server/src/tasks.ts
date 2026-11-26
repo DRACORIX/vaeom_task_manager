@@ -2,7 +2,7 @@ import { sweepAssignments } from "./assignments.js";
 import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -13,10 +13,11 @@ import { toInstant, toLocal, todayIn } from "./time.js";
 import { displayName } from "./users.js";
 import { LABEL_COLS, toLabel } from "./labels.js";
 import { peopleByIds } from "./avatars.js";
-import { archiveTransition, restoreArchived, signalTasks } from "./archive.js";
+import { archiveTransition, restoreArchived } from "./archive.js";
 import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
+import { STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
@@ -99,9 +100,6 @@ export function taskListSql(q: TaskRange, uid: number) {
 }
 
 const nameOf = (u: string | null, f: string | null, l: string | null) => (u ? displayName({ username: u, first_name: f ?? "", last_name: l ?? "" }) : "un compte supprimé");
-
-/** Droits effectifs : l'auteur a tout ; sinon ceux de son rôle dans l'équipe, ou ceux du partage de calendrier. */
-const permsOf = (r: Row, userId: number) => (r.owner_id === userId ? ALL_PERMS : (r.perms ?? 0));
 
 /**
  * Une attribution vue par uid. Parties : la personne attribuée et celle qui a attribué (à défaut, l'auteur). Les actions
@@ -314,9 +312,6 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       else ins.run(taskId, i, w.text, w.done ? 1 : 0, w.done ? ts : null, w.done ? uid : null);
     });
   };
-  /** Peut cocher : qui peut modifier la tâche, ou une personne attribuée (comme pour la marquer « fait »). */
-  const canCheckOf = (r: Row, uid: number, isAssignee: boolean) => hasPerm(permsOf(r, uid), "modifier") || isAssignee;
-
   /** Remplace les étiquettes de la tâche (toutes du même calendrier, vérifiées avant). */
   const setLabels = (taskId: number, ids: number[]) => {
     db.prepare("DELETE FROM task_labels WHERE task_id=?").run(taskId);
@@ -377,7 +372,6 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const checks = new Map<number, ChecklistItem[]>();
     for (const c of checklistsOf(ids)) checks.set(c.task_id, [...(checks.get(c.task_id) ?? []), { id: c.id, text: c.text, done: !!c.done }]);
     return rows.map((r) => {
-      const p = permsOf(r, uid);
       const assignees = (byTask.get(r.id) ?? []).map((e) => assignmentOf(e, r, uid));
       const start = r.start_at ? toLocal(r.start_at, tz) : null;
       const dl = r.deadline_at ? toLocal(r.deadline_at, tz) : null;
@@ -392,10 +386,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
           id: x.id, anchor: x.anchor, offsetMinutes: x.offset_minutes, at: x.at_local, repeat: x.repeat_every, until: x.repeat_until,
           urgency: x.urgency, fireAt: x.fire_at, dismissed: !!x.dismissed_at,
         })),
-        canEdit: hasPerm(p, "modifier"), canReschedule: hasPerm(p, "replanifier"), canDelete: hasPerm(p, "supprimer"),
-        canLabel: r.team_id ? hasPerm(p, "modifier") : r.owner_id === uid,
-        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, checklist: checks.get(r.id) ?? [], canCheck: canCheckOf(r, uid, assignees.some((a) => a.assigneeId === uid)),
-        canArchive: hasPerm(p, "modifier") && !r.archived_at, createdAt: r.created_at, updatedAt: r.updated_at,
+        ...flagsOf(r, uid, assignees.some((a) => a.assigneeId === uid)), // droits (task-rights.ts) ; tâche archivée : lecture seule
+        cancelled: !!r.cancelled_at, doneAt: r.done_at, archivedAt: r.archived_at, checklist: checks.get(r.id) ?? [],
+        createdAt: r.created_at, updatedAt: r.updated_at,
         assignees,
         // Compatibilité (onglets d'avant v0.16.0, qui supposent un état toujours connu) : mon attribution, sinon la
         // première dont l'état m'est montré ; null si je n'en vois aucun (l'ancien onglet n'affiche alors pas d'attribution).
@@ -449,6 +442,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const p = parse(TaskPatch, req.body);
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
+    notArchived(r);
     const tz = timezone(db);
     const cur = present([r], uid, tz)[0]!;
     const before = cur.assignees.map((a) => a.assigneeId);
@@ -462,7 +456,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const checklist = p.checklist ? planChecklist(checklistsOf([id]), p.checklist) : null;
     if (checklist?.content) need(r, uid, "modifier");
     else if (checklist?.done && !canCheckOf(r, uid, isAssignee)) throw new HttpError(403, CHECK_DENIED);
-    if (!assigneeStatus && ["title", "description", "status", "important", "labelIds", "cancelled"].some((k) => k in p)) need(r, uid, "modifier");
+    if (!assigneeStatus && ["title", "description", "status", "important", "labelIds"].some((k) => k in p)) need(r, uid, "modifier");
+    // Annuler ou rétablir (une valeur qui change ; renvoyer la même est permis) : droit propre (task-rights.ts).
+    if (p.cancelled !== undefined && p.cancelled !== !!r.cancelled_at && !canCancelOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
     const nextTeam = p.teamId !== undefined ? p.teamId : r.team_id;
     const wanted = wantedAssignees(p);
     const assigneesChanged = wanted !== undefined && (wanted.length !== before.length || wanted.some((u) => !before.includes(u)));
@@ -535,10 +531,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       if (p.checklist && (checklist?.content || checklist?.done)) writeChecklist(id, p.checklist, uid, ts);
       if ("status" in p || moved) markRead(db, uid, { taskId: id });
     });
-    if (p.checklist && (checklist?.content || checklist?.done)) {
-      audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${p.checklist.length} élément(s)`);
-      signalTasks(db, [id]); // temps réel : chacun relit la tâche
-    }
+    if (p.checklist && (checklist?.content || checklist?.done)) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${p.checklist.length} élément(s)`);
     return present([load(id, uid)!], uid, tz)[0];
   });
 
@@ -550,6 +543,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const b = parse(AssignInput, req.body);
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
+    notArchived(r);
     const entries = r.team_id ? entriesOf([id]) : [];
     if (!entries.length) throw new HttpError(400, "Cette tâche n'est attribuée à personne");
     // L'attribution visée : celle indiquée, sinon la mienne, sinon l'unique attribution de la tâche.
@@ -689,6 +683,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const b = parse(ChecklistToggle, req.body);
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
+    notArchived(r);
     const isAssignee = !!db.prepare("SELECT 1 FROM task_assignees WHERE task_id=? AND user_id=?").get(id, uid);
     if (!canCheckOf(r, uid, isAssignee)) throw new HttpError(403, CHECK_DENIED);
     const item = db.prepare("SELECT done FROM task_checklist_items WHERE id=? AND task_id=?").get(itemId, id) as { done: number } | undefined;
@@ -700,19 +695,19 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         db.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(ts, id);
       });
       audit(db, req, b.done ? "tache.liste_cochee" : "tache.liste_decochee", `tâche #${id}, élément #${itemId}`);
-      signalTasks(db, [id]);
     }
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
 
-  // Archiver maintenant (heure du serveur), terminée ou non : qui peut modifier la tâche (l'auteur a tous les droits).
+  // Archiver maintenant (heure du serveur), terminée ou non : mêmes droits qu'annuler (task-rights.ts).
   // Une tâche archivée ouverte n'a pas de délai d'archivage : restaurée, elle n'est pas réarchivée par le balayage.
   app.post("/api/tasks/:id/archiver", async (req) => {
     const id = IdParam(req.params);
     const uid = req.user!.id;
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
-    need(r, uid, "modifier");
+    if (r.archived_at) throw new HttpError(409, "Cette tâche est déjà archivée");
+    if (!canArchiveOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
     const ts = now();
     const open = r.status !== "fait" && !r.cancelled_at;
     tx(db, () => {
@@ -725,8 +720,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         for (const u of users) notify(db, u.user_id, "archivee", { actor: uid, taskId: id });
       }
     });
-    audit(db, req, "tache.archivee", `tâche #${id}`); // sans le titre
-    signalTasks(db, [id]);
+    audit(db, req, "tache.archivee", `tâche #${id}`); // sans le titre ; temps réel : signals.ts
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
 
@@ -735,7 +729,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const uid = req.user!.id;
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
-    need(r, uid, "supprimer");
+    // Archivée ou non : supprimer une tâche archivée est le ménage des archives, sans la restaurer d'abord.
+    if (!canDeleteOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
     db.prepare("DELETE FROM tasks WHERE id=?").run(id);
     return noContent(reply);
   });

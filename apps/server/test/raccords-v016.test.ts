@@ -145,7 +145,8 @@ describe("A2 × B : signaux temps réel des attributions", () => {
     bus.spy.mockClear();
     // Julie retirée, Julien (soi-même : pas de notification) ajouté, Paul inchangé.
     expect((await call(app, julien, "PATCH", `/api/tasks/${t.id}`, { assigneeIds: [pl, jn] })).statusCode).toBe(200);
-    expect(bus.got("tasks")).toEqual(new Set([je, jn]));
+    // Temps réel partout : toute personne qui voit la tâche relit (dont Julie, retirée, qui la voyait) ; personne d'autre.
+    expect(bus.got("tasks")).toEqual(new Set([je, jn, pl]));
     expect(bus.got("notifications")).toEqual(new Set([je])); // sa cloche perd la notification d'attribution
   });
 });
@@ -232,12 +233,12 @@ describe("migrations 17 puis 18 depuis une base au schéma 16, et base neuve", (
     db.prepare("INSERT INTO teams(name,created_at) VALUES('T',?)").run(ts);
     db.prepare(`INSERT INTO tasks(owner_id,team_id,title,status,done_at,created_at,updated_at,assignee_id,assigned_by,assign_state,assigned_at)
       VALUES(1,1,'Faite et attribuée','fait',?,?,?,2,1,'acceptee',?)`).run(ts, ts, ts, ts);
-    expect(migrate(db, { dataDir: null, appVersion: "0.16.0" }).applied).toEqual([17, 18, 19, 20]);
+    expect(migrate(db, { dataDir: null, appVersion: "0.16.0" }).applied).toEqual([17, 18, 19, 20, 22]);
     expect(db.prepare("SELECT archive_from, archived_at, assignee_id FROM tasks").get()).toEqual({ archive_from: ts, archived_at: null, assignee_id: null });
     expect(db.prepare("SELECT user_id, state FROM task_assignees").all()).toEqual([{ user_id: 2, state: "acceptee" }]);
     expect(sweepArchives(db, new Date(Date.parse(ts) + 8 * DAY))).toBe(1);
 
     const fresh = openDb(":memory:");
-    expect(migrate(fresh, { dataDir: null, appVersion: "0.16.0" }).applied.slice(-4)).toEqual([17, 18, 19, 20]);
+    expect(migrate(fresh, { dataDir: null, appVersion: "0.16.0" }).applied.slice(-5)).toEqual([17, 18, 19, 20, 22]);
   });
 });

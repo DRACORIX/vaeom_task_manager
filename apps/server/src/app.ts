@@ -24,6 +24,7 @@ import { shareRoutes } from "./shares.js";
 import { attachJournal, journalHook, journalRoutes, openJournal, type Journal } from "./journal.js";
 import { attachHub, EventHub, eventRoutes } from "./events.js";
 import { journalExportRoutes } from "./journal-export.js";
+import { liveSignals } from "./signals.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
@@ -60,6 +61,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
 
   await app.register(cookie);
   await security(app, db, cfg);
+  liveSignals(app, db); // temps réel : signal après chaque écriture réussie (signals.ts)
 
   // Version donnée au seul updater (jeton partagé) : contrôle après bascule, rien de public.
   app.get("/healthz", { config: { public: true }, logLevel: "warn" }, async (req) =>

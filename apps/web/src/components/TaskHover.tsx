@@ -199,10 +199,13 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         </button>
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canReschedule || moving} title={t.canReschedule ? "Changer le jour ou l'heure" : "Droit « Replanifier » requis sur ce calendrier"}
           onClick={openMove}><MoveRight aria-hidden />Déplacer</button>
-        <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" disabled={!t.canEdit} title={t.canEdit ? (t.cancelled ? "Rétablir la tâche" : "La garder barrée, ou la supprimer") : "Droit « Modifier » requis sur ce calendrier"}
-          onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, () => "Tâche rétablie") : setCancelAsk(true))}>
-          {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler</>}
-        </button>
+        {/* Annuler / rétablir : seulement si le serveur le permet (canCancel : sa tâche, ou droit « Supprimer, annuler, archiver »). */}
+        {t.canCancel && (
+          <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" title={t.cancelled ? "Rétablir la tâche" : "La garder barrée, ou la supprimer"}
+            onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, () => "Tâche rétablie") : setCancelAsk(true))}>
+            {t.cancelled ? <><RotateCcw aria-hidden />Rétablir</> : <><Ban aria-hidden />Annuler</>}
+          </button>
+        )}
         {extra}
       </div>
     </div>
