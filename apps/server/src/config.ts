@@ -38,6 +38,11 @@ const Env = z.object({
     .string()
     .refine((p) => isAbsolute(p) && !p.includes("\0"), "chemin absolu attendu")
     .optional(),
+  // Certificat déposé depuis l'administration (ADR-008) : état écrit par le composant root, zone d'attente dans attente/.
+  CERTS_DIR: z
+    .string()
+    .default("/var/lib/vaeom-certs")
+    .refine((p) => isAbsolute(p) && !p.includes("\0"), "chemin absolu attendu"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug"]).default("info"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),

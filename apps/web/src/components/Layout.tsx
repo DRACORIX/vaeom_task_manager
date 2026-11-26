@@ -1,7 +1,7 @@
 import { type Me, isStaff } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, Tags, UserRound, Users, X,
+  BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, ShieldCheck, Tags, UserRound, Users, X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
@@ -99,6 +99,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
               {admin && <NavLink to="/admin/parametres" className={link}><Settings2 aria-hidden />Paramètres</NavLink>}
               <NavLink to="/admin/audit" className={link}><ScrollText aria-hidden />Journal</NavLink>
               {admin && <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>}
+              {admin && <NavLink to="/admin/certificat" className={link}><ShieldCheck aria-hidden />Certificat</NavLink>}
             </Section>
           )}
           <Section title="Aide">

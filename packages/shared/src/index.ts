@@ -639,6 +639,37 @@ export const UpdateStatus = z.object({
 });
 export type UpdateStatus = z.infer<typeof UpdateStatus>;
 
+// ── Certificat TLS déposé depuis l'administration (ADR-008) : l'état est écrit par le composant root ──
+export type CertResume = { sujet: string; san: string[]; emetteur: string; debut: string; fin: string; empreinte: string; serie: string };
+export type CertMode = "fichiers" | "internal" | "letsencrypt" | "inconnu";
+export type CertificatEtat = {
+  /** Composant root installé (zone d'attente présente) ; faux en développement ou si install.sh n'a pas été relancé. */
+  composant: boolean;
+  /** Une demande attend sa prise en charge par le composant root. */
+  attente: boolean;
+  attenteDepuis: string | null;
+  domaine: string;
+  etat: {
+    etat: "aucune" | "en_cours" | "installe" | "refuse" | "retour_arriere" | "echec_critique";
+    id: string | null;
+    maj: string;
+    raison: string | null;
+    avertissements: string[];
+    certificat: CertResume | null;
+    actuel: { mode: CertMode; domaine: string; aliases: string[]; certificat: CertResume | null; releve: string } | null;
+  } | null;
+};
+/** Pré-validation par l'application (aide à l'affichage seulement : le composant root revalide tout). */
+export type CertificatAnalyse = {
+  ok: boolean;
+  erreurs: string[];
+  avertissements: string[];
+  resume: CertResume | null;
+  chaine: CertResume[];
+  changementEmetteur: boolean;
+  bascule: boolean;
+};
+
 export const AuditEntry = z.object({
   id: z.number().int(),
   at: z.string(),
