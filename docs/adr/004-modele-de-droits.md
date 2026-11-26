@@ -76,7 +76,8 @@ Le contrôle d'accès est le risque n°1 de l'OWASP (A01). Il doit donc être ce
 - **Tâche personnelle** (calendrier partagé) : règles inchangées : annuler et archiver = « Modifier », supprimer = « Supprimer » ; les libellés d'un partage gardent « Supprimer » (`SHARE_PERMS`).
 - **Tâche archivée = lecture seule** : modifier, cocher, répondre à une attribution, annuler ou rétablir → 409 tant qu'elle n'est pas restaurée ; archiver de nouveau → 409. La **suppression reste permise** (ménage des archives), avec le droit de supprimer ci-dessus.
 - Mise en œuvre : `canDeleteOf`, `canCancelOf`, `canArchiveOf`, `canCheckOf`, `notArchived` et `flagsOf` dans `apps/server/src/task-rights.ts`. Indicateurs envoyés au client : `canEdit`, `canReschedule`, `canLabel`, `canCheck`, `canArchive`, `canCancel` (faux pour une tâche archivée), `canDelete`, `canRestore` (vrai seulement pour une tâche archivée). Le client ne fait qu'afficher ; chaque route revérifie (403 sans le droit, message `STRONG_DENIED`). Tests : `droits-temps-reel.test.ts`.
-- Tâches récurrentes : chaque occurrence suit ces règles ; gérer la série d'une équipe demande « Modifier » et « Ajouter » (modifier les suivantes) ou « Supprimer » (supprimer les suivantes, arrêter), celle d'un calendrier personnel son seul propriétaire ([ADR-009](009-taches-recurrentes.md), § 4).
+- Tâches récurrentes : chaque occurrence suit ces règles ; la série aussi (`seriesRightsOf`) : dans une équipe, l'auteur la gère avec « Ajouter », une autre personne la supprime ou l'arrête avec « Supprimer », et modifie les suivantes avec « Modifier » + « Ajouter » + « Supprimer » (des occurrences peuvent être retirées) ; celle d'un calendrier personnel, son seul propriétaire ([ADR-009](009-taches-recurrentes.md), § 4).
+- Sortir une tâche de son équipe (vers le calendrier personnel ou une autre équipe) exige, en plus de « Ajouter » dans l'équipe cible, le droit de la **supprimer** dans l'équipe source (la sienne : « Ajouter » ; sinon on contournerait « Supprimer » en la sortant puis en la supprimant chez soi).
 
 ### 4. Demande d'accès (responsable → membre)
 `access_requests(id, team_id, requester_id, target_id, perms, status, created_at, decided_at)`, où `status` ∈ {`en_attente`, `acceptee`, `refusee`, `revoquee`}.
@@ -107,7 +108,7 @@ L'audit (table `audit`, recopiée dans `journal.db`) est lu par l'administrateur
 | `tache.serie_creee` (v0.18.0) | `série #<id> : tâche #<id>, <n> occurrence(s)` |
 | `tache.serie_modifiee` | `série #<id> → #<id>, depuis la tâche #<id> : <n> retirée(s), <n> créée(s)` |
 | `tache.serie_supprimee` | `série #<id>, depuis la tâche #<id> : <n> retirée(s)` |
-| `tache.serie_arretee` | `série #<id> : <n> retirée(s)` |
+| `tache.serie_arretee` | `série #<id> : <n> retirée(s)`, ou `série #<id> : <motif>` (arrêt automatique : auteur retiré de l'équipe, sans « Ajouter », compte désactivé) |
 
 Jamais le titre, les notes, le texte d'un élément de liste ni le nom d'une étiquette : l'audit (et son export CSV) ne devient pas un canal de lecture du contenu pour l'administration. L'auteur de l'action, son adresse IP et l'heure sont ceux de toute ligne d'audit. Vérifié par `checklist-archive-rights.test.ts` (« journalisé sans contenu »). Toute nouvelle action d'audit sur une tâche suit la même règle.
 

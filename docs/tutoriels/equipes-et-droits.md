@@ -39,7 +39,9 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 
 Une tâche **archivée** est en lecture seule : on la restaure avant de la modifier, de cocher sa liste ou d'y répondre. On peut en revanche la supprimer directement (ménage des archives). Les boutons Annuler et Archiver n'apparaissent qu'avec le droit ; Restaurer est grisé sans lui.
 
-Une **tâche récurrente** suit les mêmes règles, occurrence par occurrence. Gérer la série elle-même (« et les suivantes », « Arrêter la série ») demande « Modifier » et « Ajouter des tâches » pour la modifier, « Supprimer, annuler, archiver » pour supprimer les suivantes ou l'arrêter.
+Une **tâche récurrente** suit les mêmes règles, occurrence par occurrence. Gérer la série elle-même (« et les suivantes », supprimer les suivantes, « Arrêter la série ») : la vôtre, avec « Ajouter des tâches » ; celle d'une autre personne, avec « Supprimer, annuler, archiver (tâches des autres) » (plus « Modifier » et « Ajouter des tâches » pour « et les suivantes », qui peut retirer des occurrences). Une série s'arrête d'elle-même quand son auteur quitte l'équipe, perd « Ajouter des tâches » ou que son compte est désactivé (les occurrences déjà créées restent). Au plus 50 séries personnelles actives par personne et 200 par équipe.
+
+Sortir **votre** tâche de l'équipe (vers votre calendrier ou une autre équipe) demande « Ajouter des tâches » dans cette équipe, comme la supprimer.
 
 ### « Gérer les étiquettes » ou « Modifier » ?
 Les deux droits portent sur des choses différentes :

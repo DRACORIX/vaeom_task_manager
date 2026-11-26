@@ -32,7 +32,7 @@ En résumé :
 | `vaeom.service` | `vaeom` | Application | `127.0.0.1:8080` | `/var/lib/vaeom`, et la seule zone d'attente du certificat `/var/lib/vaeom-certs/attente` (`/etc/caddy/certs` et `/var/lib/vaeom-certs/travail` lui sont inaccessibles) |
 | `vaeom-maj.service` | `vaeom-maj` | Mises à jour | `127.0.0.1:8081` | `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj` (jamais les données) |
 | `caddy.service` | `caddy` | HTTPS | `443/TCP` | son stockage (`/var/lib/caddy`) |
-| `vaeom-certs.service` (+ `.path`) | root (durci) | Installe un certificat déposé depuis l'interface, à la demande | — (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy.env` |
+| `vaeom-certs.service` (+ `.path`) | root (durci) | Installe un certificat déposé depuis l'interface, à la demande ; au démarrage de la machine, reprend un traitement interrompu (configuration d'avant restaurée) | — (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy.env` |
 
 Les deux comptes n'ont aucun groupe commun : `vaeom-maj` n'accède pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
 
@@ -234,7 +234,7 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 | « Origine refusée » à la connexion | L'adresse dans le navigateur n'est pas exactement `https://<VAEOM_DOMAIN>` (IP au lieu du nom, ou l'inverse) | Utiliser l'adresse officielle, ajouter l'autre en alias (`VAEOM_ALIASES`), ou relancer `install.sh` avec `VAEOM_DOMAIN=…` |
 | Avertissement de certificat | Mode `internal` | Installer l'autorité racine sur les postes (section 1), ou certificat fourni |
 | *Certificat* : « Composant d'installation absent » | `install.sh` pas relancé depuis la mise à jour, ou développement | `sudo bash install.sh` ; vérifier `systemctl status vaeom-certs.path` |
-| *Certificat* : demande « en attente de prise en charge » qui ne bouge pas | `vaeom-certs.path` arrêté, ou limite de démarrages atteinte (5 en 10 min) | `sudo vaeom journaux certs` ; `sudo systemctl reset-failed vaeom-certs.service vaeom-certs.path && sudo systemctl restart vaeom-certs.path` |
+| *Certificat* : demande « en attente de prise en charge » qui ne bouge pas, ou « Traitement interrompu » (plus de 10 minutes sans nouvelle : un nouveau dépôt est alors possible) | `vaeom-certs.path` arrêté, ou limite de démarrages atteinte (5 en 10 min) | `sudo vaeom journaux certs` ; `sudo systemctl reset-failed vaeom-certs.service vaeom-certs.path && sudo systemctl restart vaeom-certs.path` |
 | Let's Encrypt échoue | Nom non public, DNS incorrect, ou 443/TCP fermé depuis Internet | `sudo vaeom journaux caddy` ; vérifier le DNS et le pare-feu |
 | `install.sh` : « l'application ne démarre pas » | Voir les journaux | `sudo vaeom journaux app` |
 | L'application s'arrête avec le code 3 | Base plus récente que l'application | Restaurer la bonne sauvegarde, ou installer la bonne version |
