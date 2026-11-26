@@ -1,6 +1,6 @@
 import { type Label, type Me, type MyTeam, type Task, formatDuration } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, SquareCheckBig, Trash2, UserRound, Users, X } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, Clock, Flag, Flame, GripVertical, Hourglass, Plus, Repeat, SquareCheckBig, Trash2, UserRound, Users, X } from "lucide-react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api";
@@ -238,6 +238,7 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, onArchive, archiving,
         {t.startTime && <span className="flex items-center gap-1 tabular-nums"><Clock aria-hidden className="size-3.5" strokeWidth={1.5} />{t.startTime}–{t.endTime}</span>}
         {t.deadlineDate && <span className="flex items-center gap-1"><Flag aria-hidden className="size-3.5" strokeWidth={1.5} />avant le {short(t.deadlineDate)}{t.deadlineTime && ` ${t.deadlineTime}`}</span>}
         {t.estimateMinutes && <span className="flex items-center gap-1"><Hourglass aria-hidden className="size-3.5" strokeWidth={1.5} />≈ {formatDuration(t.estimateMinutes)}</span>}
+        {t.seriesId && <span className="flex items-center gap-1" title={t.recurrenceSummary ?? "Tâche récurrente"}><Repeat aria-hidden className="size-3.5" strokeWidth={1.5} /><span className="sr-only">{t.recurrenceSummary ?? "Tâche récurrente"}</span></span>}
         {t.checklist.length > 0 && (
           <span className="flex items-center gap-1 tabular-nums" title="Liste de contrôle : éléments cochés">
             <SquareCheckBig aria-hidden className="size-3.5" strokeWidth={1.5} /><span className="sr-only">Liste de contrôle : </span>{checked}/{t.checklist.length}<span className="sr-only"> cochés</span>
