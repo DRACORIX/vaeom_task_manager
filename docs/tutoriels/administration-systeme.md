@@ -10,6 +10,7 @@ Ce guide s'adresse à la personne qui gère le serveur Ubuntu. Toutes les comman
 | Mot de passe d'un utilisateur perdu, utilisateur verrouillé | 3.2 `reset-mdp` |
 | Sauvegarder, restaurer | 5. Sauvegarde |
 | Mettre à jour | 6. Mises à jour |
+| Renouveler ou changer le certificat HTTPS | 1. « Changer le certificat depuis l'interface » |
 | Panne | 8. Dépannage |
 
 La commande d'administration `vaeom` est installée dans `/usr/local/bin/vaeom` (`vaeom aide` liste les commandes). Elle se relance elle-même avec `sudo` si besoin, et exécute l'application sous le compte `vaeom`, avec la même configuration que le service (dans un nouveau pseudo-terminal : le terminal de root n'est jamais transmis au compte `vaeom`).
@@ -31,6 +32,7 @@ En résumé :
 | `vaeom.service` | `vaeom` | Application | `127.0.0.1:8080` | `/var/lib/vaeom` seulement |
 | `vaeom-maj.service` | `vaeom-maj` | Mises à jour | `127.0.0.1:8081` | `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj` (jamais les données) |
 | `caddy.service` | `caddy` | HTTPS | `443/TCP` | son stockage (`/var/lib/caddy`) |
+| `vaeom-certs.service` (+ `.path`) | root (durci) | Installe un certificat déposé depuis l'interface, à la demande | — (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy.env` |
 
 Les deux comptes n'ont aucun groupe commun : `vaeom-maj` n'accède pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
 
@@ -43,6 +45,21 @@ Les navigateurs afficheront un avertissement tant que l'autorité racine de Cadd
 sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt ./vaeom-racine.crt
 ```
 Déployez ensuite `vaeom-racine.crt` sur les postes, par exemple avec une GPO Windows (« Autorités de certification racines de confiance »). Sans rien déployer : certificat fourni ou signé par l'autorité de l'AD ([INSTALLATION.md](../INSTALLATION.md), sections 6 bis et 6 ter).
+
+### Changer le certificat depuis l'interface
+Un **administrateur** (pas un sous-administrateur) peut renouveler le certificat sans SSH : *Administration → Certificat*.
+
+1. **Prérequis, une fois** : le composant root `vaeom-certs` est installé par `install.sh`. Après la mise à jour qui l'apporte, relancer `sudo bash install.sh` ; sinon la page affiche « Composant d'installation absent ». Vérifier : `systemctl status vaeom-certs.path` (actif, « waiting »).
+2. **Déposer** les fichiers PEM (glisser-déposer ou *Choisir des fichiers…*) : certificat, clé privée **non chiffrée**, chaîne intermédiaire (ou une chaîne complète dans un seul fichier). Le rôle de chaque fichier est reconnu à son contenu. PFX / PKCS#12 : pas encore pris en charge, convertir d'abord en PEM (`openssl pkcs12 -in f.pfx -nokeys -out certificat.pem` puis `openssl pkcs12 -in f.pfx -nocerts -nodes -out cle.pem`).
+3. **Aperçu** : sujet, noms couverts (SAN), émetteur, dates, empreinte SHA-256, chaîne, avertissements. Refus immédiat si la clé ne correspond pas, si le SAN ne couvre pas l'adresse officielle, s'il reste moins de 7 jours de validité, si l'algorithme est faible (RSA < 2048, SHA-1, MD5), si le certificat est une autorité ou n'est pas prévu pour un serveur (`serverAuth`). Avertissement sous 30 jours de validité, pour une autre adresse non couverte, ou une autorité inconnue du serveur (normal pour une autorité d'entreprise).
+4. **Confirmer** si l'**émetteur change** (autre autorité que le certificat actuel) ou si l'installation passe du mode `internal` / Let's Encrypt au certificat fourni (il ne sera alors plus renouvelé automatiquement). Le bouton *Installer* s'active après un compte à rebours de 5 s.
+5. **Suivi** : la page suit l'état en direct. Le composant root (déclenché par `vaeom-certs.path`) **revérifie tout**, installe les fichiers (`root:caddy` 0640), recharge Caddy, puis contrôle que `127.0.0.1:443` présente bien la nouvelle empreinte et que `/healthz` répond. Résultats possibles : *installé*, *refusé* (raison affichée, rien n'a changé), *retour arrière* (ancien certificat et ancienne configuration remis automatiquement), *échec critique* (même l'ancienne configuration ne repart pas : intervenir en console).
+
+Le rechargement de Caddy coupe les connexions temps réel quelques secondes ; les navigateurs se reconnectent seuls. Tout est tracé : journal d'audit (`certificat.depose`, puis `certificat.installe`, `.refuse`, `.retour_arriere` ou `.echec_critique`, avec empreinte et dates, jamais la clé) et `sudo vaeom journaux certs`.
+
+**Secours** (échec critique, interface inaccessible) : relancer `sudo VAEOM_TLS=fichiers VAEOM_CERT=… VAEOM_KEY=… VAEOM_CA=… bash install.sh` (INSTALLATION.md, section 6 bis), ou revenir au certificat interne avec `sudo VAEOM_TLS=internal bash install.sh`. État lisible par root : `sudo cat /var/lib/vaeom-certs/etat.json`.
+
+Sécurité ([ADR-008](../adr/008-certificats-administration.md)) : l'application n'a aucun droit sur le TLS ; elle dépose trois fichiers à noms fixes dans `/var/lib/vaeom-certs/attente/`, effacés par root dès qu'il les a copiés. La clé n'est jamais renvoyée au navigateur ni journalisée.
 
 ---
 
@@ -178,7 +195,7 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 | Action | Commande |
 |---|---|
 | État des services, version, santé | `sudo vaeom statut` |
-| Journaux | `sudo vaeom journaux app` (ou `maj`, `caddy`) ; en direct : `sudo vaeom journaux app -f` ; `-n 500` (lignes) ; `--since -1h` ou `--since "2026-11-24 08:00"` |
+| Journaux | `sudo vaeom journaux app` (ou `maj`, `caddy`, `certs`) ; en direct : `sudo vaeom journaux app -f` ; `-n 500` (lignes) ; `--since -1h` ou `--since "2026-11-24 08:00"` |
 | Version installée (et commit) | `sudo vaeom version` |
 | Redémarrer l'application | `sudo systemctl restart vaeom` |
 | Arrêter / démarrer | `sudo systemctl stop vaeom-maj vaeom` / `sudo systemctl start vaeom vaeom-maj` |
@@ -213,6 +230,8 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 |---|---|---|
 | « Origine refusée » à la connexion | L'adresse dans le navigateur n'est pas exactement `https://<VAEOM_DOMAIN>` (IP au lieu du nom, ou l'inverse) | Utiliser l'adresse officielle, ajouter l'autre en alias (`VAEOM_ALIASES`), ou relancer `install.sh` avec `VAEOM_DOMAIN=…` |
 | Avertissement de certificat | Mode `internal` | Installer l'autorité racine sur les postes (section 1), ou certificat fourni |
+| *Certificat* : « Composant d'installation absent » | `install.sh` pas relancé depuis la mise à jour, ou développement | `sudo bash install.sh` ; vérifier `systemctl status vaeom-certs.path` |
+| *Certificat* : demande « en attente de prise en charge » qui ne bouge pas | `vaeom-certs.path` arrêté, ou limite de démarrages atteinte (5 en 10 min) | `sudo vaeom journaux certs` ; `sudo systemctl reset-failed vaeom-certs.service vaeom-certs.path && sudo systemctl restart vaeom-certs.path` |
 | Let's Encrypt échoue | Nom non public, DNS incorrect, ou 443/TCP fermé depuis Internet | `sudo vaeom journaux caddy` ; vérifier le DNS et le pare-feu |
 | `install.sh` : « l'application ne démarre pas » | Voir les journaux | `sudo vaeom journaux app` |
 | L'application s'arrête avec le code 3 | Base plus récente que l'application | Restaurer la bonne sauvegarde, ou installer la bonne version |
@@ -233,8 +252,8 @@ Plus de cas (accès au dépôt, DNS, heure, mémoire) : [INSTALLATION.md, sectio
 | `vaeom premier-acces` | Affiche les identifiants initiaux, une seule fois | oui (création) |
 | `vaeom reset-admin` | Admin local : nouveau mot de passe et nouvelle clé, avec la clé de récupération | oui (réussite et refus) |
 | `vaeom reset-mdp <identifiant>` | Autre compte : mot de passe temporaire, déverrouillage, sessions fermées | oui |
-| `vaeom statut` | Version, état des 3 services, santé de l'application et de l'updater | — |
-| `vaeom journaux [app\|maj\|caddy] [-f] [-n N] [--since QUAND]` | Journal (tous les services par défaut), 200 dernières lignes ou `N` ; `-f` pour suivre ; `--since` : date (`"2026-11-24 08:00"`), durée (`-1h`) ou `today`. Aucune autre option n'est acceptée (liste blanche) | — |
+| `vaeom statut` | Version, état des 3 services et de la surveillance `vaeom-certs.path`, santé de l'application et de l'updater | — |
+| `vaeom journaux [app\|maj\|caddy\|certs] [-f] [-n N] [--since QUAND]` | Journal (tous les services par défaut), 200 dernières lignes ou `N` ; `-f` pour suivre ; `--since` : date (`"2026-11-24 08:00"`), durée (`-1h`) ou `today`. Aucune autre option n'est acceptée (liste blanche) | — |
 | `vaeom version` | Version installée, commit, dossier | — |
 | `vaeom maj-verifier` / `vaeom maj-etat` | Demande une vérification à l'updater / affiche son état (phase, dernière version, historique) | journal de l'updater |
 

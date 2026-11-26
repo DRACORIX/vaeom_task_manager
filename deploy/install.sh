@@ -18,6 +18,8 @@
 #   Certificat fourni (ex. wildcard d'entreprise, autorité de l'AD) : VAEOM_TLS=fichiers VAEOM_CERT=… VAEOM_KEY=… [VAEOM_CA=…]
 #     (certificat, clé privée non chiffrée, chaîne intermédiaire ; PEM) : vérifiés puis copiés dans /etc/caddy/certs.
 #   VAEOM_ALIASES="IP nom-court" : autres adresses redirigées vers l'adresse officielle (certificat interne ou fourni).
+#   Renouvellement ensuite possible depuis l'interface (Administration → Certificat) : composant root vaeom-certs
+#   (ADR-008), installé et mis à jour UNIQUEMENT par ce script.
 #   VAEOM_NTP="ip-dc1 ip-dc2" : serveurs de temps internes (ex. contrôleurs de domaine) si l'heure n'est pas synchronisée.
 #   AUTO_UPDATE=true|false : mise à jour automatique (versions publiées seulement).
 #   VAEOM_REF=publiee : revenir aux versions publiées après une installation de test.
@@ -54,6 +56,10 @@ DATA_DIR=/var/lib/vaeom
 MAJ_HOME=/var/lib/vaeom-maj
 BUILD_DIR=$MAJ_HOME/build
 INSTALL_STATE=/var/lib/vaeom-install
+# Certificat déposé depuis l'administration (ADR-008) : état et zone privée de root, zone d'attente de vaeom ;
+# programme du composant root (copié depuis le miroir de root, jamais exécuté depuis /opt/vaeom).
+CERTS_STATE=/var/lib/vaeom-certs
+CERTS_LIB=/usr/local/libexec/vaeom-certs
 MIRROR=$INSTALL_STATE/depot.git
 CADDY_ORIG=$INSTALL_STATE/Caddyfile.paquet
 ETC=/etc/vaeom
@@ -533,6 +539,8 @@ EOF
 #   /opt/vaeom/releases vaeom-maj:vaeom 2750 (versions, lien « courante », demande restauration.json)
 #   /opt/vaeom/repo vaeom-maj 0700 (dépôt de l'updater) ; /var/lib/vaeom-install root 0700 (miroir de ce script)
 #   /var/lib/vaeom vaeom:vaeom 0750, backups/ 0700 ; /var/lib/vaeom-maj vaeom-maj 0700
+#   /var/lib/vaeom-certs root:vaeom 0750 (etat.json root:vaeom 0640), attente/ vaeom 0700, travail/ root 0700
+#   /etc/caddy/certs root:caddy 0750 (toujours créé : le mode « fichiers » peut être choisi depuis l'interface)
 ensure_users() {
   getent group vaeom >/dev/null || groupadd --system vaeom
   id -u vaeom >/dev/null 2>&1 || useradd --system --gid vaeom --home-dir "$DATA_DIR" --no-create-home \
@@ -554,6 +562,11 @@ ensure_layout() {
   ensure_dir "$MAJ_HOME" vaeom-maj vaeom-maj 0700
   as_maj mkdir -p "$BUILD_DIR" "$MAJ_HOME/npm-cache"
   ensure_dir "$DATA_DIR" vaeom vaeom 0750
+  # Dossier parent à root : vaeom ne peut ni renommer ni remplacer sa zone d'attente (attente/), seulement y déposer.
+  ensure_dir "$CERTS_STATE" root vaeom 0750
+  ensure_dir "$CERTS_STATE/attente" vaeom vaeom 0700
+  ensure_dir "$CERTS_STATE/travail" root root 0700
+  ensure_dir "$CERT_DIR" root caddy 0750
   # Contenu de /var/lib/vaeom : créé par vaeom lui-même.
   as_vaeom /bin/sh -c 'mkdir -p backups && chmod 0700 backups'
   ensure_current_link
@@ -852,6 +865,7 @@ EOF
   [[ -d /etc/polkit-1/rules.d ]] || install -d -m 0755 /etc/polkit-1/rules.d
   deploy_file polkit/50-vaeom-maj.rules /etc/polkit-1/rules.d/50-vaeom-maj.rules 0644
   deploy_file vaeom /usr/local/bin/vaeom 0755
+  install_certs_component
   # Caddyfile d'exemple du paquet mis de côté une fois (remis en place à la désinstallation).
   root_path /etc/caddy/Caddyfile
   if [[ -f /etc/caddy/Caddyfile && ! -e "$CADDY_ORIG" ]] && ! grep -q 'Vaeom Task Manager' /etc/caddy/Caddyfile; then
@@ -860,6 +874,35 @@ EOF
   deploy_file Caddyfile /etc/caddy/Caddyfile 0644
   systemctl daemon-reload
   echo "Fichiers : $ETC (vaeom.env, maj.env, caddy.env, updater-token), unités systemd, règle polkit, /usr/local/bin/vaeom."
+}
+# Composant root du certificat déposé depuis l'administration (ADR-008) : programme (root:root, dossier de root),
+# unités vaeom-certs.service (oneshot durci) et vaeom-certs.path (surveillance de la zone d'attente).
+CERTS_OK=0
+install_certs_component() {
+  if [[ ! -f "$DEPLOY_SRC/deploy/certs/vaeom-certs.mjs" ]]; then
+    warn "la version $VERSION ne contient pas le composant de certificat (ADR-008) : dépôt depuis l'interface indisponible."
+    systemctl disable --now vaeom-certs.path 2>/dev/null || true
+    return 0
+  fi
+  [[ -d /usr/local/libexec ]] || install -d -m 0755 -o root -g root /usr/local/libexec
+  ensure_dir "$CERTS_LIB" root root 0755
+  deploy_file certs/verif.mjs "$CERTS_LIB/verif.mjs" 0644
+  deploy_file certs/vaeom-certs.mjs "$CERTS_LIB/vaeom-certs.mjs" 0755
+  deploy_file systemd/vaeom-certs.service /etc/systemd/system/vaeom-certs.service 0644
+  deploy_file systemd/vaeom-certs.path /etc/systemd/system/vaeom-certs.path 0644
+  CERTS_OK=1
+}
+# Après Caddy : surveillance activée, puis relevé du certificat en place (etat.json lu par l'application).
+start_certs_component() {
+  (( CERTS_OK )) || return 0
+  systemctl enable vaeom-certs.path >/dev/null 2>&1
+  systemctl reset-failed vaeom-certs.service vaeom-certs.path 2>/dev/null || true
+  systemctl restart vaeom-certs.path
+  if systemctl start vaeom-certs.service; then
+    echo "Certificat : dépôt depuis l'interface prêt (Administration → Certificat ; journal : vaeom journaux certs)."
+  else
+    warn "relevé du certificat en place impossible : vaeom journaux certs"
+  fi
 }
 
 # --- 10. Démarrage, contrôle de santé, retour arrière ---------------------------------------------------------------
@@ -1009,11 +1052,14 @@ uninstall() {
   elif [[ $YES -eq 0 ]]; then
     die "confirmation impossible sans terminal : ajouter --yes"
   fi
-  systemctl disable --now vaeom-maj.service vaeom.service 2>/dev/null || true
+  systemctl disable --now vaeom-certs.path vaeom-maj.service vaeom.service 2>/dev/null || true
+  systemctl stop vaeom-certs.service 2>/dev/null || true
   systemctl disable --now caddy.service 2>/dev/null || true
   # Plus aucun processus de ces comptes pendant les suppressions.
   pkill -KILL -u vaeom-maj 2>/dev/null || true
   pkill -KILL -u vaeom 2>/dev/null || true
+  rm -f /etc/systemd/system/vaeom-certs.service /etc/systemd/system/vaeom-certs.path
+  rm -rf "$CERTS_LIB"
   rm -f /etc/systemd/system/vaeom.service /etc/systemd/system/vaeom-maj.service \
     /etc/systemd/system/caddy.service.d/vaeom.conf /etc/polkit-1/rules.d/50-vaeom-maj.rules /usr/local/bin/vaeom
   rmdir /etc/systemd/system/caddy.service.d 2>/dev/null || true
@@ -1032,6 +1078,11 @@ uninstall() {
     rm -f /etc/caddy/Caddyfile
   fi
   rm -rf "$ETC" "$CERT_DIR" "$INSTALL_STATE"
+  # Zone d'attente vidée par vaeom lui-même (une clé déposée n'y reste pas), puis l'état de root supprimé.
+  if [[ -d "$CERTS_STATE" && ! -L "$CERTS_STATE" ]]; then
+    empty_as vaeom "$CERTS_STATE/attente"
+    rm -rf "$CERTS_STATE"
+  fi
   if command -v ufw >/dev/null; then ufw delete allow 443/tcp >/dev/null 2>&1 || true; fi
   if [[ "${VAEOM_PURGE:-}" == oui ]]; then
     empty_as vaeom "$DATA_DIR"
@@ -1098,6 +1149,7 @@ main() {
 
   step "HTTPS (Caddy, 443/TCP)"
   start_caddy
+  start_certs_component
 
   local first
   first=$(/usr/local/bin/vaeom premier-acces 2>&1 </dev/null | tr -cd '[:print:]
@@ -1111,7 +1163,7 @@ $([[ -n "$VAEOM_REF" ]] && echo "Version de test (${VAEOM_REF}) : pas de mise à
 
 ${first}
 
-Administration : vaeom statut | vaeom journaux [app|maj|caddy] [-f] [-n N] [--since X] | vaeom version | vaeom reset-admin | vaeom reset-mdp <identifiant>
+Administration : vaeom statut | vaeom journaux [app|maj|caddy|certs] [-f] [-n N] [--since X] | vaeom version | vaeom reset-admin | vaeom reset-mdp <identifiant>
 Configuration : ${ETC} ; données : ${DATA_DIR} (à sauvegarder) ; versions : ${RELEASES_DIR}
 Guide : docs/INSTALLATION.md et docs/tutoriels/administration-systeme.md dans le dépôt.
 $([[ -f /var/run/reboot-required ]] && echo "

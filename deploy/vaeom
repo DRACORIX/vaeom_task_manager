@@ -4,7 +4,7 @@
 #   vaeom reset-admin            nouvel accès administrateur avec la clé de récupération (saisie masquée)
 #   vaeom reset-mdp <identifiant>  mot de passe temporaire pour un utilisateur
 #   vaeom statut                 état des services, version, santé
-#   vaeom journaux [app|maj|caddy] [-f] [-n N] [--since QUAND]   (ex. --since "2026-11-24 08:00", --since -1h)
+#   vaeom journaux [app|maj|caddy|certs] [-f] [-n N] [--since QUAND]   (ex. --since "2026-11-24 08:00", --since -1h)
 #   vaeom version                version installée (et commit)
 #   vaeom maj-verifier           demande à l'updater de chercher une nouvelle version
 #   vaeom maj-etat               état de l'updater (phase, dernière version connue)
@@ -85,11 +85,12 @@ version() {
 
 # Journaux : liste blanche d'options (aucune autre option de journalctl n'est transmise).
 journaux() {
-  local units=(-u vaeom.service -u vaeom-maj.service -u caddy.service) follow=() since=() lines=200
+  local units=(-u vaeom.service -u vaeom-maj.service -u caddy.service -u vaeom-certs.service) follow=() since=() lines=200
   case "${1:-}" in
     app) units=(-u vaeom.service); shift ;;
     maj) units=(-u vaeom-maj.service); shift ;;
     caddy) units=(-u caddy.service); shift ;;
+    certs) units=(-u vaeom-certs.service -u vaeom-certs.path); shift ;;
   esac
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -100,7 +101,7 @@ journaux() {
       --since)
         [[ $# -ge 2 && "$2" =~ ^[A-Za-z0-9:.+\ -]{1,40}$ ]] || die "--since attend une date (ex. \"2026-11-24 08:00\", -1h, today)"
         since=("--since=$2"); shift ;;
-      *) die "option inconnue : $1 (vaeom journaux [app|maj|caddy] [-f] [-n N] [--since QUAND])" ;;
+      *) die "option inconnue : $1 (vaeom journaux [app|maj|caddy|certs] [-f] [-n N] [--since QUAND])" ;;
     esac
     shift
   done
@@ -139,7 +140,7 @@ main() {
     statut)
       version
       echo
-      systemctl --no-pager --lines=0 status vaeom.service vaeom-maj.service caddy.service || true
+      systemctl --no-pager --lines=0 status vaeom.service vaeom-maj.service caddy.service vaeom-certs.path || true
       echo
       local body
       # Avec le jeton, /healthz annonce aussi la version en service.

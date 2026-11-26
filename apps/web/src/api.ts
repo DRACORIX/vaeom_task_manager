@@ -1,6 +1,6 @@
 import type {
   ArchivePage, NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, JournalEvent, JournalPage, JournalRequest, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
-  TeamDetail, TeamSummary, UpdateStatus,
+  TeamDetail, TeamSummary, UpdateStatus, CertificatEtat, CertificatAnalyse,
 } from "@vaeom/shared";
 
 const qs = (o: Record<string, string | number | undefined>) =>
@@ -78,6 +78,10 @@ export const api = {
   updateStatus: () => req<UpdateStatus>("GET", "/api/admin/update"),
   updateCheck: () => req<UpdateStatus>("POST", "/api/admin/update/check"),
   updateApply: () => req<UpdateStatus>("POST", "/api/admin/update/apply"),
+  // Certificat HTTPS (ADR-008) : aperçu sans écriture, puis dépôt ; l'installation est faite par le composant root.
+  certificate: () => req<CertificatEtat>("GET", "/api/admin/certificat"),
+  analyseCertificate: (b: { certificat: string; chaine?: string; cle: string }) => req<CertificatAnalyse>("POST", "/api/admin/certificat/analyse", b),
+  depositCertificate: (b: { certificat: string; chaine?: string; cle: string; confirmeEmetteur: boolean; confirmeBascule: boolean }) => req<CertificatEtat>("POST", "/api/admin/certificat", b),
   audit: () => req<AuditEntry[]>("GET", "/api/admin/audit?limit=200"),
   // Journal complet (journal.db) : filtres validés par le serveur ; `avant` = curseur de la page suivante.
   journalRequests: (f: Record<string, string | number | undefined>) => req<JournalPage<JournalRequest>>("GET", `/api/admin/journal/requetes?${qs(f)}`),

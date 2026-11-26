@@ -25,6 +25,7 @@ import { attachJournal, journalHook, journalRoutes, openJournal, type Journal } 
 import { attachHub, EventHub, eventRoutes } from "./events.js";
 import { journalExportRoutes } from "./journal-export.js";
 import { liveSignals } from "./signals.js";
+import { certRoutes } from "./certs.js";
 
 export type RouteInfo = { method: string; url: string; public: boolean; role?: string };
 
@@ -83,6 +84,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   await avatarRoutes(app, db);
   await journalRoutes(app, db, jr);
   await journalExportRoutes(app, db, jr);
+  await certRoutes(app, db, cfg);
   await eventRoutes(app, hub);
 
   if (existsSync(join(cfg.WEB_DIR, "index.html"))) {

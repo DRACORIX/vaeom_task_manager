@@ -62,7 +62,9 @@ sudo -u vaeom-maj git -C /opt/vaeom/repo tag -d vX.Y.Z
 ```
 
 ## Ce que l'updater ne change pas
-Unités systemd, `Caddyfile`, règle polkit, commande `/usr/local/bin/vaeom` et fichiers `/etc/vaeom/*.env` ne changent **qu'en relançant `install.sh`** (pris dans la version installée). Une version qui les modifie le signale dans ses notes de version. Node.js et Caddy sont mis à jour par apt, avec le système.
+Unités systemd, `Caddyfile`, règle polkit, commande `/usr/local/bin/vaeom`, fichiers `/etc/vaeom/*.env` et **composant root du certificat** (`/usr/local/libexec/vaeom-certs`, unités `vaeom-certs.service` et `vaeom-certs.path`, [ADR-008](adr/008-certificats-administration.md)) ne changent **qu'en relançant `install.sh`** (pris dans la version installée). C'est voulu : l'updater (`vaeom-maj`) n'écrit jamais de code exécuté par root.
+
+**Certificat depuis l'interface** : la mise à jour qui apporte *Administration → Certificat* exige de **relancer `sudo bash install.sh`** une fois pour installer le composant root ; tant que ce n'est pas fait, la page indique « Composant d'installation absent » et rien ne peut être déposé. Une correction ultérieure du composant demande, elle aussi, de relancer `install.sh`. Une version qui les modifie le signale dans ses notes de version. Node.js et Caddy sont mis à jour par apt, avec le système.
 
 ## Règles pour les développeurs
 1. **Migrations append-only** (`apps/server/src/migrations.ts`) : une migration publiée ne change plus jamais. Nouvelle évolution = nouvel `id`.

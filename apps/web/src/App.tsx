@@ -25,6 +25,7 @@ const Audit = page(() => import("./pages/Audit"), "Audit");
 const Tasks = page(() => import("./pages/Tasks"), "Tasks");
 const Register = page(() => import("./pages/Register"), "Register");
 const Updates = page(() => import("./pages/Updates"), "Updates");
+const Certificate = page(() => import("./pages/Certificate"), "Certificate");
 const Users = page(() => import("./pages/Users"), "Users");
 const Shares = page(() => import("./pages/Shares"), "Shares");
 
@@ -93,6 +94,7 @@ export function App() {
         {staff && <Route path="/admin/utilisateurs" element={<Users me={me.data} />} />}
         {admin && <Route path="/admin/parametres" element={<Settings />} />}
         {admin && <Route path="/admin/mises-a-jour" element={<Updates />} />}
+        {admin && <Route path="/admin/certificat" element={<Certificate />} />}
         {staff && <Route path="/admin/audit" element={<Audit canExport={me.data.role === "admin"} />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
