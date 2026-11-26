@@ -1,4 +1,5 @@
 import { ISO_DAYS } from "@vaeom/shared";
+import { minutes } from "../lib/dates";
 
 type MiniAgendaProps = {
   nonWorkingDays: readonly number[];
@@ -14,8 +15,6 @@ export function weekColumns(p: Pick<MiniAgendaProps, "nonWorkingDays" | "firstDa
   const order = Array.from({ length: 7 }, (_, i) => ((p.firstDayOfWeek - 1 + i) % 7) + 1);
   return order.filter((d) => !(p.workdaysOnly && p.nonWorkingDays.includes(d)));
 }
-
-const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
 /** Plage horaire affichée (heures entières) : la journée habituelle, ou 6 h – 22 h pour l'aperçu complet. */
 export function hourRange(p: Pick<MiniAgendaProps, "workHoursOnly" | "dayStart" | "dayEnd">) {
