@@ -130,6 +130,8 @@ export function restoreIfRequested(opts: RestoreOptions): RestoreResult {
     if (meta.appVersion !== version) throw new Refus(`dernière migration faite par ${typeof meta.appVersion === "string" ? meta.appVersion.slice(0, 40) : "?"}, pas par ${version}`);
     const toSchema = meta.toSchema;
     if (typeof toSchema !== "number" || !Number.isSafeInteger(toSchema) || toSchema < 1) throw new Refus("last-migration.json : toSchema invalide");
+    // fromSchema (schéma de la sauvegarde) : facultatif ; retenu seulement s'il précède toSchema.
+    const fromSchema = typeof meta.fromSchema === "number" && Number.isSafeInteger(meta.fromSchema) && meta.fromSchema >= 0 && meta.fromSchema < toSchema ? meta.fromSchema : null;
     const name = typeof meta.backup === "string" ? (meta.backup.split(/[\\/]/).pop() ?? "") : "";
     if (!BACKUP_RE.test(name)) throw new Refus("last-migration.json : nom de sauvegarde invalide");
 
@@ -151,7 +153,14 @@ export function restoreIfRequested(opts: RestoreOptions): RestoreResult {
       if (readSync(backupFd, head, 0, 16, 0) !== 16 || head.toString("latin1") !== SQLITE_HEADER) throw new Refus("sauvegarde : pas une base SQLite");
 
       const schema = currentSchema(dbFile);
-      if (schema !== toSchema) throw new Refus(`base au schéma ${schema ?? "inconnu"}, ${toSchema} attendu : déjà restaurée ou autre cas, rien à faire`);
+      // Base migrée par la version en échec : schéma dans ]fromSchema ; toSchema]. Une base restée entre les deux
+      // (migration interrompue par une version antérieure à la transaction unique) est aussi restaurée. Au schéma de
+      // départ (ou, sans fromSchema valide, autre que toSchema) : déjà restaurée ou jamais migrée, rien à faire.
+      const migrated = schema !== null && (fromSchema === null ? schema === toSchema : schema > fromSchema && schema <= toSchema);
+      if (!migrated) {
+        const attendu = fromSchema === null ? `${toSchema}` : `${fromSchema + 1} à ${toSchema}`;
+        throw new Refus(`base au schéma ${schema ?? "inconnu"}, ${attendu} attendu : déjà restaurée ou autre cas, rien à faire`);
+      }
 
       const tmp = `${dbFile}.restauration`;
       copyFromFd(backupFd, tmp);
