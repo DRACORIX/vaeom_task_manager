@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Db, now, tx } from "./db.js";
 import { isStrongPassword } from "@vaeom/shared";
 import { hashPassword, verifyPassword } from "./passwords.js";
+import { getSetting as setting, setSetting } from "./settings.js";
 
 // Alphabets sans caractères ambigus (i, l, o, 0, 1, I, O).
 export const ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz";
@@ -43,9 +44,6 @@ function render(title: string, s: Secrets) {
   ].join("\n");
 }
 
-const setting = (db: Db, key: string) => (db.prepare("SELECT value FROM settings WHERE key=?").get(key) as { value: string } | undefined)?.value;
-const setSetting = (db: Db, key: string, value: string) =>
-  db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, value);
 const auditCli = (db: Db, action: string, actor: string) =>
   db.prepare("INSERT INTO audit(at,actor,action,ip,detail) VALUES(?,?,?,?,?)").run(now(), actor, action, "local", "console serveur");
 
