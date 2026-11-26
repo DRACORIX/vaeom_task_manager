@@ -73,7 +73,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
 
   /**
    * Archivage manuel : seulement si le serveur l'autorise (`canArchive`) ; il revérifie. La tâche quitte la liste
-   * tout de suite ; « Annuler l'action » la restaure (POST …/restaurer, droit « Modifier » revérifié).
+   * tout de suite ; « Annuler l'action » la restaure (POST …/restaurer, même droit qu'archiver, revérifié).
    */
   const archive = useMutation({
     mutationFn: (t: Task) => api.archiveTask(t.id),

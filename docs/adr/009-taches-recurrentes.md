@@ -1,7 +1,7 @@
 # ADR-009 : tâches récurrentes
 
 ## Statut
-Proposée (2026-11-26), à valider par l'humain. Mise en œuvre : règle et résumé `packages/shared/src/recurrence.ts`, serveur `apps/server/src/recurrence.ts` (branchements minimes dans `tasks.ts`), migration 21, interface `apps/web/src/components/RecurrenceEditor.tsx` et `TaskDialog.tsx`, icône de répétition dans l'agenda (`TaskHover.tsx`) et sur les cartes de la page Tâches (`Tasks.tsx`). Livrée en v0.18.0. Tests : `recurrence-rules.test.ts`, `recurrence.test.ts`, `recurrence-editor.test.tsx`.
+Acceptée (2026-11-26, validée par l'humain après recette de la v0.18.0). Mise en œuvre : règle et résumé `packages/shared/src/recurrence.ts`, serveur `apps/server/src/recurrence.ts` (branchements minimes dans `tasks.ts`), migration 21, interface `apps/web/src/components/RecurrenceEditor.tsx` et `TaskDialog.tsx`, icône de répétition dans l'agenda (`TaskHover.tsx`) et sur les cartes de la page Tâches (`Tasks.tsx`). Livrée en v0.18.0. Tests : `recurrence-rules.test.ts`, `recurrence.test.ts`, `recurrence-editor.test.tsx`.
 
 Cette décision **remplace le point 5 de l'ADR-005** (RRULE, occurrences calculées et non stockées) pour les tâches.
 

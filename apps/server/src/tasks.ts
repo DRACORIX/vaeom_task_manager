@@ -17,7 +17,7 @@ import { archiveTransition, restoreArchived } from "./archive.js";
 import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
-import { STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
+import { STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, canRestoreOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
 import { acceptFollowing, guardNewSeries, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
 
 type Row = {
@@ -685,13 +685,13 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   });
 
   // Restaurer : la tâche sort des archives, son état (faite, annulée) ne change pas ; le délai d'archivage repart.
-  // Droit « Modifier » sur la tâche (l'auteur a tous les droits).
+  // Même droit qu'archiver (task-rights.ts) : tâche d'équipe d'un autre = « Supprimer, annuler, archiver ».
   app.post("/api/tasks/:id/restaurer", async (req) => {
     const id = IdParam(req.params);
     const uid = req.user!.id;
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
-    need(r, uid, "modifier");
+    if (r.archived_at && !canRestoreOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
     if (!restoreArchived(db, id, r.owner_id)) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
     return present([load(id, uid)!], uid, timezone(db))[0];
   });

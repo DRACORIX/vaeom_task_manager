@@ -107,7 +107,10 @@ describe("tâche archivée : lecture seule", () => {
     const t = (await call(app, carl, "POST", "/api/tasks", { title: "Rangée", teamId: team.id, assigneeIds: [id("anne")], checklist: [{ text: "a" }] })).json() as Task;
     expect((await call(app, carl, "POST", `/api/tasks/${t.id}/archiver`)).statusCode).toBe(200);
     const page = (await call(app, anne, "GET", `/api/tasks/archives?team=${team.id}`)).json() as { items: Task[] };
-    expect(page.items[0]).toMatchObject({ canEdit: false, canReschedule: false, canLabel: false, canCheck: false, canArchive: false, canCancel: false, canRestore: true });
+    expect(page.items[0]).toMatchObject({ canEdit: false, canReschedule: false, canLabel: false, canCheck: false, canArchive: false, canCancel: false, canRestore: false });
+    // Restaurer = même droit qu'archiver : Anne (sans « Supprimer ») non, Carl (l'auteur) oui.
+    expect((await call(app, carl, "GET", `/api/tasks/archives?team=${team.id}`)).json().items[0].canRestore).toBe(true);
+    expect((await call(app, anne, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(403);
     for (const [s, method, url, body] of [
       [carl, "PATCH", `/api/tasks/${t.id}`, { title: "Changée" }],
       [carl, "PATCH", `/api/tasks/${t.id}`, { status: "fait" }],
@@ -123,7 +126,7 @@ describe("tâche archivée : lecture seule", () => {
     // Notification « archivée » non lue d'Anne : lien vers la vue Archives ; elle disparaît à la restauration.
     const notes = async () => ((await call(app, anne, "GET", "/api/notifications")).json() as { items: { kind: string; link: string }[] }).items.filter((n) => n.kind === "archivee");
     expect((await notes()).map((n) => n.link)).toEqual(["/taches?vue=archives"]);
-    expect((await call(app, anne, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(200);
+    expect((await call(app, carl, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(200);
     expect(await notes()).toEqual([]);
     expect((await call(app, carl, "PATCH", `/api/tasks/${t.id}`, { title: "Changée" })).json()).toMatchObject({ title: "Changée", canEdit: true, canRestore: false });
   });
@@ -150,7 +153,7 @@ describe("temps réel partout : qui reçoit, qui ne reçoit pas", () => {
       [anne, "PATCH", `/api/tasks/${t.id}`, { status: "en_cours" }],
       [carl, "PATCH", `/api/tasks/${t.id}`, { date: "2026-12-01" }],
       [carl, "POST", `/api/tasks/${t.id}/archiver`, undefined],
-      [anne, "POST", `/api/tasks/${t.id}/restaurer`, undefined],
+      [carl, "POST", `/api/tasks/${t.id}/restaurer`, undefined],
     ] as const) {
       bus.spy.mockClear();
       expect((await call(app, s, method, url, body)).statusCode).toBe(200);

@@ -115,7 +115,7 @@ describe("archivage des tâches", () => {
     expect(sweepArchives(db, later(6 * DAY))).toBe(0);
     expect(sweepArchives(db, later(7 * DAY + 1000))).toBe(1);
 
-    // Tâche d'équipe : archives visibles des membres avec « voir » ; restaurer demande « Modifier ».
+    // Tâche d'équipe : archives visibles des membres avec « voir » ; restaurer = même droit qu'archiver (« Modifier » ne suffit plus pour la tâche d'un autre).
     const e = (await call(app, alice, "POST", "/api/tasks", { title: "Équipe", teamId: team.id, status: "fait" })).json();
     sweepArchives(db, later(8 * DAY));
     expect(ids((await call(app, zoe, "GET", `/api/tasks/archives?team=${team.id}`)).json().items)).toEqual([e.id]);
@@ -123,7 +123,8 @@ describe("archivage des tâches", () => {
     const dehors = await createUser(app, db, "dehors");
     expect((await call(app, dehors, "GET", `/api/tasks/archives?team=${team.id}`)).json().items).toEqual([]);
     expect((await call(app, dehors, "POST", `/api/tasks/${e.id}/restaurer`)).statusCode).toBe(404);
-    expect((await call(app, bob, "POST", `/api/tasks/${e.id}/restaurer`)).json().archivedAt).toBeNull();
+    expect((await call(app, bob, "POST", `/api/tasks/${e.id}/restaurer`)).statusCode).toBe(403); // voir+ajouter+modifier, pas l'auteur
+    expect((await call(app, alice, "POST", `/api/tasks/${e.id}/restaurer`)).json().archivedAt).toBeNull(); // l'autrice (« Ajouter »)
   });
 
   it("restaurer avec « immédiatement » : la tâche reste visible au moins une heure", async () => {

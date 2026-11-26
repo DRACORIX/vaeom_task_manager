@@ -29,6 +29,8 @@ function teamStrong(r: RightsRow, uid: number) {
 export const canDeleteOf = (r: RightsRow, uid: number) => (r.team_id !== null ? teamStrong(r, uid) : hasPerm(permsOf(r, uid), "supprimer"));
 export const canCancelOf = (r: RightsRow, uid: number) => !r.archived_at && (r.team_id !== null ? teamStrong(r, uid) : hasPerm(permsOf(r, uid), "modifier"));
 export const canArchiveOf = canCancelOf;
+/** Restaurer (sortir des archives) : même droit qu'archiver, sur une tâche archivée (décision du 2026-11-26). */
+export const canRestoreOf = (r: RightsRow, uid: number) => !!r.archived_at && (r.team_id !== null ? teamStrong(r, uid) : hasPerm(permsOf(r, uid), "modifier"));
 /** Peut cocher : qui peut modifier la tâche, ou une personne attribuée (comme pour la marquer « fait ») ; jamais archivée. */
 export const canCheckOf = (r: RightsRow, uid: number, isAssignee: boolean) => !r.archived_at && (hasPerm(permsOf(r, uid), "modifier") || isAssignee);
 
@@ -62,7 +64,7 @@ export function flagsOf(r: RightsRow, uid: number, isAssignee: boolean) {
     canCheck: canCheckOf(r, uid, isAssignee),
     canArchive: canArchiveOf(r, uid),
     canCancel: canCancelOf(r, uid),
-    canRestore: !open && hasPerm(p, "modifier"),
+    canRestore: canRestoreOf(r, uid),
   };
 }
 

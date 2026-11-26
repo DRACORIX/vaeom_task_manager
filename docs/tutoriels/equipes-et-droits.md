@@ -18,7 +18,7 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans son agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche ; écrire, réordonner et cocher sa liste de contrôle ; restaurer une tâche archivée |
+| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche  ; écrire, réordonner et cocher sa liste de contrôle |
 | Replanifier | Changer la date et les horaires |
 | Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler (ou rétablir) et archiver une tâche **créée par un autre membre** |
 | Gérer les membres | Inviter, retirer des membres et régler leurs droits |
@@ -26,7 +26,7 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 
 - Cocher un droit coche aussi « Voir », qui est nécessaire à tous les autres.
 - Un responsable a tous les droits, et ses cases sont verrouillées.
-- **L'auteur** d'une tâche peut toujours la modifier, la replanifier et la restaurer ; pour l'annuler, l'archiver ou la supprimer, il lui faut « Ajouter des tâches » (ou « Supprimer, annuler, archiver »).
+- **L'auteur** d'une tâche peut toujours la modifier et la replanifier ; pour l'annuler, l'archiver, la restaurer ou la supprimer, il lui faut « Ajouter des tâches » (ou « Supprimer, annuler, archiver »).
 - Une **personne attribuée** à une tâche peut la marquer faite et cocher sa liste, même sans « Modifier ».
 
 ### Qui peut quoi sur une tâche d'équipe
@@ -35,7 +35,7 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 | Modifier | toujours | « Modifier » |
 | Replanifier | toujours | « Replanifier » |
 | Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | « Supprimer, annuler, archiver » |
-| Restaurer (sortir des archives) | toujours | « Modifier » |
+| Restaurer (sortir des archives) | « Ajouter » (ou « Supprimer ») | « Supprimer, annuler, archiver » |
 
 Une tâche **archivée** est en lecture seule : on la restaure avant de la modifier, de cocher sa liste ou d'y répondre. On peut en revanche la supprimer directement (ménage des archives). Les boutons Annuler et Archiver n'apparaissent qu'avec le droit ; Restaurer est grisé sans lui.
 
