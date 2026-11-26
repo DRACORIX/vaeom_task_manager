@@ -1,7 +1,7 @@
 import { type Me, isStaff } from "@vaeom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen, CalendarDays, Check, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, ShieldCheck, Tags, UserRound, Users, X,
+  BookOpen, CalendarDays, Check, CloudOff, LayoutDashboard, LifeBuoy, ListTodo, LogOut, Network, RefreshCw, ScrollText, Settings2, Share2, ShieldCheck, Sparkles, Tags, UserRound, Users, X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
@@ -12,7 +12,7 @@ import { Brand } from "./Halftone";
 import { Avatar, useMyPerson } from "./Avatar";
 import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
-import { useLiveEvents } from "../lib/live";
+import { rememberLoadedVersion, useLiveEvents } from "../lib/live";
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-[0.9375rem] transition-colors duration-200 [&_svg]:size-[18px] [&_svg]:stroke-[1.5] ${
@@ -37,7 +37,11 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const version = useQuery({ queryKey: ["version"], queryFn: api.version });
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const person = useMyPerson();
-  useLiveEvents(); // temps réel : cloche, invitations, tâches relues dès que le serveur le signale
+  // Temps réel : cloche, invitations, tâches… relues dès que le serveur le signale ; nouvelle version, indisponibilité.
+  const live = useLiveEvents();
+  // Version de la page chargée : première réponse de /api/version (comparée à celle que le flux annonce après une mise à jour).
+  useEffect(() => { if (version.data?.version) rememberLoadedVersion(version.data.version); }, [version.data?.version]);
+  const [hideUpdate, setHideUpdate] = useState<string | null>(null);
   const admin = me.role === "admin";
   const staff = isStaff(me.role);
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -130,9 +134,24 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           )}
           <hr className="border-0 border-t-2 hairline" />
           <p className="meta px-3">Version {version.data?.version ?? "…"}</p>
+          {/* Temps réel indisponible (limite atteinte, serveur saturé, réseau) : les données restent consultables, relues moins vite. */}
+          <p role="status" aria-live="polite" className="meta flex items-center gap-1.5 px-3 empty:hidden">
+            {live.degraded && <><CloudOff aria-hidden className="size-3.5 shrink-0" />Temps réel indisponible : nouvel essai automatique</>}
+          </p>
         </div>
       </aside>
       <PastTaskPrompt meId={me.id} />
+      {/* Nouvelle version installée sur le serveur pendant que la page était ouverte : rechargement proposé, jamais imposé. */}
+      <div role="status" aria-live="polite" className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-lg empty:hidden">
+        {live.newVersion && hideUpdate !== live.newVersion && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border hairline bg-surface p-3 shadow-lg">
+            <Sparkles aria-hidden className="size-5 shrink-0 text-accent" />
+            <p className="min-w-0 flex-1 text-sm text-ink">Nouvelle version installée ({live.newVersion}) : rechargez la page pour en profiter.</p>
+            <button type="button" className="btn h-9 bg-accent px-3 text-sm text-on-accent hover:bg-accent-hover" onClick={() => window.location.reload()}><RefreshCw aria-hidden />Recharger</button>
+            <button type="button" className="btn-ghost h-9 px-2 text-sm" aria-label="Masquer : recharger plus tard" title="Plus tard" onClick={() => setHideUpdate(live.newVersion)}><X aria-hidden /></button>
+          </div>
+        )}
+      </div>
       <main key={pathname.split("/")[1]} className="enter relative z-10 mx-auto w-full max-w-[110rem] px-6 py-8 md:px-10">{children}</main>
     </div>
   );

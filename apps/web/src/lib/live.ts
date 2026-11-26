@@ -1,5 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { type Query, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { LIVE_TYPES, type LiveType } from "@vaeom/shared";
 import { signalUnauthorized } from "../api";
 
@@ -8,11 +8,32 @@ import { signalUnauthorized } from "../api";
 export const LIVE_KEYS: Record<LiveType, string[][]> = {
   notifications: [["notifications"]],
   invitations: [["my-invitations"], ["my-teams"]],
-  // Listes de tâches, agenda (["tasks", du, au, calendrier]), tableau de bord, archives, rappels liés aux tâches.
-  tasks: [["tasks"], ["a-decider"], ["semaine"], ["archives"], ["reminders-due"], ["reminders-today"]],
-  teams: [["my-teams"], ["team"], ["teams"], ["labels"]], // membres, droits, étiquettes
+  // Listes de tâches, agenda (["tasks", du, au, calendrier]), tableau de bord, archives, rappels liés aux tâches, séries.
+  tasks: [["tasks"], ["a-decider"], ["semaine"], ["archives"], ["reminders-due"], ["reminders-today"], ["reminders-upcoming"], ["serie"]],
+  teams: [["my-teams"], ["team"], ["teams"], ["labels"], ["team-invitations"]], // membres, droits, étiquettes, invitations en attente
   absences: [["absences"]],
+  shares: [["shares"]],
+  calendrier: [["holidays"], ["calendar-context"], ["holiday-config"]], // jours fériés et fuseau de l'instance
+  support: [["tickets"], ["ticket"]],
+  compte: [["me"], ["personne"], ["profile"], ["prefs"]], // rôle, profil, photo, préférences (ses autres appareils)
 };
+
+/**
+ * Version de la page chargée : la première connue (requête ["version"] au montage de la mise en page, ou premier
+ * « hello » du flux). Un « hello » portant une autre version = mise à jour installée depuis : bandeau « Recharger ».
+ */
+let loadedVersion: string | null = null;
+export function rememberLoadedVersion(v: string) {
+  loadedVersion ??= v;
+}
+/** Pour les tests : oublie la version de la page. */
+export function resetLoadedVersion() {
+  loadedVersion = null;
+}
+/** Échecs consécutifs (réseau, erreur serveur) au-delà desquels le temps réel est signalé indisponible. */
+export const DEGRADED_AFTER = 3;
+/** Deux « fin » rapprochées : la seconde reconnexion n'est plus immédiate (délai croissant). */
+const FIN_GAP_MS = 10_000;
 
 /**
  * Anti-rebond : les signaux d'une rafale (lot de 50 modifications…) sont regroupés ; les requêtes concernées ne sont
@@ -51,8 +72,24 @@ const LEADER_BEAT_MS = 25_000;
 const LOCK = "vaeom-temps-reel";
 const CHANNEL = "vaeom-temps-reel";
 
-/** Relais entre onglets : signal reçu, relecture complète, battement de l'onglet lecteur ([début de son tour, onglet]). */
-type Relay = { data: string } | { all: true } | { beat: [number, string] };
+/**
+ * Relais entre onglets : signal reçu, relecture complète, battement de l'onglet lecteur ([début de son tour, onglet]),
+ * version annoncée par le serveur, état du temps réel (ko : indisponible).
+ */
+type Relay = { data: string } | { all: true } | { beat: [number, string] } | { hello: string } | { ko: boolean };
+
+/** Version annoncée par « event: hello » ({"version":"…"}) ; null si le message est inattendu. */
+export function versionOf(data: string): string | null {
+  try {
+    const v = (JSON.parse(data) as { version?: unknown }).version;
+    return typeof v === "string" && v.length > 0 && v.length <= 64 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** État du temps réel montré par la mise en page : nouvelle version installée, temps réel indisponible. */
+export type LiveStatus = { newVersion: string | null; degraded: boolean };
 
 /** Découpe un flux SSE en événements (lignes « event: » et « data: », commentaires « : » ignorés) ; appelle `on` pour chacun. */
 export function sseParser(on: (event: string, data: string) => void) {
@@ -91,9 +128,14 @@ const newer = (a: [number, string], b: [number, string]) => a[0] > b[0] || (a[0]
  * Un seul flux par navigateur (verrou Web Locks + BroadcastChannel) : l'onglet lecteur relaie signaux et battement ; il
  * rend le verrou quand il est gelé ou caché en cache (freeze, pagehide) et le redemande au retour (resume, pageshow) ;
  * un onglet lecteur qui ne bat plus depuis 70 s se fait reprendre le verrou (steal) par un autre.
+ * Onglet caché : les requêtes signalées sont marquées périmées sans être relues, puis relues à son retour au premier plan.
+ * « event: fin » (fermeture voulue par le serveur) : nouvel essai immédiat. « event: hello » : version du serveur, comparée
+ * à celle de la page (newVersion). 429, 503 ou trois échecs de suite : degraded (indicateur), jusqu'au prochain flux ouvert.
  */
-export function useLiveEvents() {
+export function useLiveEvents(): LiveStatus {
   const qc = useQueryClient();
+  const [newVersion, setNewVersion] = useState<string | null>(null);
+  const [degraded, setDegraded] = useState(false);
   useEffect(() => {
     if (typeof fetch === "undefined" || typeof TextDecoderStream === "undefined") return;
     let stopped = false; // démonté, ou session expirée
@@ -110,6 +152,7 @@ export function useLiveEvents() {
     let beatTimer: ReturnType<typeof setInterval> | undefined;
     let attempt = 0;
     let everOpened = false;
+    let lastFin = 0;
     let lastAll = Date.now(); // les données viennent d'être lues au montage
     let release: (() => void) | undefined;
     let lockWait = new AbortController();
@@ -117,26 +160,59 @@ export function useLiveEvents() {
     const locks = channel && typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
     const post = (m: Relay) => channel?.postMessage(m);
 
-    const invalidate = (keys: string[][]) => {
-      for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
+    const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
+    /**
+     * Invalide ces requêtes. Onglet caché : marquées périmées seulement (refetchType "none"), relues à son retour au
+     * premier plan. `since` (clé → heure de son dernier signal) : une requête relue depuis ce signal (l'auteur d'une
+     * modification relit déjà après sa propre écriture) n'est pas relue une seconde fois.
+     */
+    const invalidate = (keys: string[][], since?: Map<string, number>) => {
+      const hiddenTab = !visible();
+      for (const queryKey of keys) {
+        const at = since?.get(JSON.stringify(queryKey));
+        void qc.invalidateQueries({
+          queryKey,
+          ...(at !== undefined ? { predicate: (q: Query) => q.state.dataUpdatedAt < at } : {}),
+          ...(hiddenTab ? { refetchType: "none" as const } : {}),
+        });
+      }
+    };
+    // Retour au premier plan : seules les requêtes affichées et invalidées pendant l'absence sont relues.
+    const onVisible = () => {
+      if (!stopped && visible()) void qc.refetchQueries({ type: "active", predicate: (q) => q.state.isInvalidated });
     };
     // Signaux reçus (flux ou relais d'un autre onglet) : regroupés par clé, relus une fois la rafale passée.
-    const queued = new Map<string, string[]>();
+    const queued = new Map<string, { key: string[]; at: number }>();
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     let firstQueued = 0;
     const flushQueued = () => {
       clearTimeout(flushTimer);
       flushTimer = undefined;
-      const keys = [...queued.values()];
+      const entries = [...queued.entries()];
       queued.clear();
-      if (!stopped) invalidate(keys);
+      if (!stopped) invalidate(entries.map(([, e]) => e.key), new Map(entries.map(([k, e]) => [k, e.at])));
     };
     const signal = (keys: string[][]) => {
       if (!keys.length) return;
-      if (!queued.size) firstQueued = Date.now();
-      for (const k of keys) queued.set(JSON.stringify(k), k);
+      const t = Date.now();
+      if (!queued.size) firstQueued = t;
+      for (const k of keys) queued.set(JSON.stringify(k), { key: k, at: t });
       clearTimeout(flushTimer);
       flushTimer = setTimeout(flushQueued, Math.max(0, Math.min(LIVE_DEBOUNCE_MS, firstQueued + LIVE_MAX_WAIT_MS - Date.now())));
+    };
+    // Version annoncée par le serveur : différente de celle de la page chargée → bandeau « Nouvelle version installée ».
+    const hello = (v: string) => {
+      if (loadedVersion === null) loadedVersion = v;
+      else if (v !== loadedVersion) setNewVersion(v);
+    };
+    // Temps réel indisponible (429, 503, échecs répétés) : indicateur discret, relayé aux autres onglets.
+    let ko = false;
+    let failures = 0;
+    const setKo = (v: boolean) => {
+      if (v === ko) return;
+      ko = v;
+      setDegraded(v);
+      post({ ko: v });
     };
     // Après une coupure, des signaux ont pu être perdus : tout ce qui peut changer est relu, au plus une fois par REFRESH_GAP_MS.
     const refreshAll = () => {
@@ -144,7 +220,7 @@ export function useLiveEvents() {
       const run = () => {
         pendingAll = undefined;
         lastAll = Date.now();
-        invalidate(Object.values(LIVE_KEYS).flat());
+        invalidate([...Object.values(LIVE_KEYS).flat(), ["version"]]); // version : une mise à jour a pu avoir lieu pendant la coupure
       };
       if (wait <= 0) run();
       else pendingAll ??= setTimeout(run, wait);
@@ -173,7 +249,10 @@ export function useLiveEvents() {
       try {
         res = await fetch("/api/events", { credentials: "same-origin", cache: "no-store", headers: { accept: "text/event-stream" }, signal: ac.signal });
       } catch {
-        if (current === ac) reconnect();
+        if (current === ac) {
+          if (++failures >= DEGRADED_AFTER) setKo(true);
+          reconnect();
+        }
         return;
       }
       if (current !== ac) return; // arrêté entre-temps
@@ -185,7 +264,13 @@ export function useLiveEvents() {
         return;
       }
       if (res.status === 403) return reconnect(FORBIDDEN_RETRY_MS);
-      if (!res.ok || !res.body) return reconnect(); // 429 (limite du compte), 503 (instance pleine), erreur : délai croissant
+      if (!res.ok || !res.body) {
+        // 429 (limite du compte), 503 (instance pleine) : indisponible aussitôt ; autre erreur : après plusieurs échecs.
+        if (res.status === 429 || res.status === 503 || ++failures >= DEGRADED_AFTER) setKo(true);
+        return reconnect(); // délai croissant
+      }
+      failures = 0;
+      setKo(false);
       if (everOpened) {
         refreshAll();
         post({ all: true });
@@ -193,7 +278,20 @@ export function useLiveEvents() {
       everOpened = true;
       alive();
       stable = setTimeout(() => (attempt = 0), STABLE_MS);
+      let fin = false; // le serveur a fermé exprès (déconnexion, compte désactivé, session invalide)
       const parse = sseParser((event, data) => {
+        if (event === "hello") {
+          const v = versionOf(data);
+          if (v) {
+            hello(v);
+            post({ hello: v });
+          }
+          return;
+        }
+        if (event === "fin") {
+          fin = true;
+          return;
+        }
         if (event !== "message") return; // « ping » : battement seulement
         signal(keysFor(data));
         post({ data });
@@ -212,6 +310,15 @@ export function useLiveEvents() {
         // coupure réseau, ou abandon (silence prolongé, démontage)
       }
       if (current !== ac) return;
+      // Fin voulue par le serveur (« event: fin ») : nouvel essai immédiat, qui mène à la page de connexion (401) ou
+      // reprend avec la nouvelle session du navigateur ; deux fins rapprochées : délai croissant (pas de boucle).
+      if (fin) {
+        const t = Date.now();
+        const quick = t - lastFin > FIN_GAP_MS;
+        lastFin = t;
+        reconnect(quick ? 0 : undefined);
+        return;
+      }
       // Fin normale (Caddy rechargé, serveur redémarré) d'une connexion stable : tous les navigateurs se reconnectent en même
       // temps ; la première reconnexion est étalée sur 0 à 10 s.
       if (ended && attempt === 0) {
@@ -282,7 +389,14 @@ export function useLiveEvents() {
         }
         if (!leading) watchLeader();
         if ("all" in d) refreshAll();
-        else if (typeof d.data === "string") signal(keysFor(d.data));
+        else if ("hello" in d) {
+          if (typeof d.hello === "string") hello(d.hello);
+        } else if ("ko" in d) {
+          if (!leading && typeof d.ko === "boolean") {
+            ko = d.ko;
+            setDegraded(d.ko);
+          }
+        } else if (typeof d.data === "string") signal(keysFor(d.data));
       };
     }
 
@@ -311,6 +425,7 @@ export function useLiveEvents() {
     document.addEventListener("resume", show);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
+    document.addEventListener("visibilitychange", onVisible);
 
     start();
     return () => {
@@ -318,8 +433,10 @@ export function useLiveEvents() {
       document.removeEventListener("resume", show);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
+      document.removeEventListener("visibilitychange", onVisible);
       stop();
       channel?.close();
     };
   }, [qc]);
+  return { newVersion, degraded };
 }
