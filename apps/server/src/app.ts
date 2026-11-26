@@ -93,6 +93,9 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
     await app.register(fstatic, { root: cfg.WEB_DIR, wildcard: false, index: false, maxAge: "1y", immutable: true });
     app.setNotFoundHandler((req, reply) => {
       if (req.method !== "GET" || req.url.startsWith("/api/")) return reply.code(404).send({ error: "Introuvable" });
+      // Fichier compilé absent (onglet resté sur l'interface d'avant une mise à jour : noms hachés disparus) : vrai 404,
+      // jamais index.html servi à la place d'un script (le client détecte l'échec et recharge la page, main.tsx).
+      if (req.url.startsWith("/assets/")) return reply.code(404).header("Cache-Control", "no-store").send({ error: "Introuvable" });
       return reply.header("Cache-Control", "no-store").sendFile("index.html");
     });
   } else {

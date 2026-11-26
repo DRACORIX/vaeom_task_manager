@@ -4,6 +4,7 @@ import { UpdateStatus } from "@vaeom/shared";
 import { audit } from "./audit.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
+import { deployInfo } from "./deploy-version.js";
 import { HttpError } from "./http.js";
 
 // L'URL de l'updater est fixe (configuration) : aucune URL fournie par l'utilisateur, pas de SSRF (A01:2025).
@@ -17,7 +18,8 @@ export async function updateRoutes(app: FastifyInstance, db: Db, cfg: Config) {
         redirect: "error",
       });
       if (!r.ok) throw new Error(String(r.status));
-      return UpdateStatus.parse(await r.json());
+      // deploy : toujours calculé ici (fichiers locaux), jamais repris de la réponse de l'updater.
+      return { ...UpdateStatus.parse(await r.json()), deploy: deployInfo(cfg.DEPLOY_VERSION_FILE, cfg.INSTALLED_DEPLOY_VERSION_FILE) };
     } catch (e) {
       logWarn(app, e);
       throw new HttpError(503, "Service de mise à jour injoignable");
