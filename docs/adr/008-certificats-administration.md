@@ -1,7 +1,56 @@
 # ADR-008 : gestion des certificats depuis l'administration
 
 ## Statut
-**Proposée** (2026-11-25), en attente de validation humaine. **Aucune implémentation** dans cette version : ce document fixe la frontière de privilège avant d'écrire la moindre ligne.
+**Acceptée** (2026-11-26), après validation humaine des points ouverts (voir « Décisions » ci-dessous). Proposée le 2026-11-25.
+
+Implémentation : `deploy/certs/verif.mjs` (validations 2 à 9, module sans dépendance partagé par root et l'application),
+`deploy/certs/vaeom-certs.mjs` (composant root), `deploy/systemd/vaeom-certs.{service,path}`, `deploy/install.sh`,
+`apps/server/src/certs.ts` (routes), `apps/web/src/pages/Certificate.tsx` (Administration → Certificat).
+
+## Décisions (validation humaine du 2026-11-26)
+1. **Option 4 (`.path`)**, pas de polkit : le compte `vaeom` ne reçoit aucun droit nouveau.
+2. **PFX plus tard.** La v1 accepte le PEM seul : certificat, clé et chaîne séparés, ou chaîne complète dans un fichier.
+3. **Changement d'émetteur : avertir et confirmer.** L'interface affiche l'avertissement, l'administrateur confirme ; la
+   confirmation fait partie de la demande (`confirmeEmetteur`) et root revérifie qu'elle est présente si l'émetteur change.
+4. **Seuils proposés retenus** : 7 jours de validité restante au minimum (avertissement sous 30 jours), `notBefore` toléré
+   5 min dans le futur, 64 Kio et 10 certificats au plus pour certificat + chaîne, 16 Kio pour la clé, 1 Kio pour la demande ;
+   RSA ≥ 2048 bits, ECDSA P-256 / P-384, Ed25519 ; signatures SHA-1 et MD5 refusées.
+5. **Passage de `internal` / Let's Encrypt à `fichiers` depuis l'interface : oui, avec confirmation** (`confirmeBascule`,
+   revérifiée par root), et retour arrière automatique (fichiers ET lignes `VAEOM_TLS` / `VAEOM_TLS_KEY`) si Caddy ne repart pas.
+
+### Précisions d'implémentation (écarts assumés avec la proposition)
+- **Zone d'attente déplacée** : `/var/lib/vaeom-certs/attente/` (`vaeom` 0700) dans `/var/lib/vaeom-certs` (`root:vaeom` 0750),
+  et non `/var/lib/vaeom/certs-attente/`. Le dossier parent appartient à root : `vaeom` ne peut ni renommer ni remplacer
+  sa zone d'attente (par exemple par un lien vers `/etc/caddy/certs` entre deux opérations de root). En plus, root ouvre le
+  dossier une fois (`O_DIRECTORY|O_NOFOLLOW`) et y accède par `/proc/self/fd/<n>/<nom fixe>` (équivalent d'`openat` en Node).
+  `vaeom.service` reçoit `ReadWritePaths=-/var/lib/vaeom-certs/attente` et `InaccessiblePaths=-/var/lib/vaeom-certs/travail`.
+- **Node.js plutôt qu'openssl** : le composant est écrit en Node sans dépendance (`node:crypto` `X509Certificate`,
+  `createPrivateKey` / `createPublicKey`, `node:tls` pour la poignée de main de contrôle). Aucun appel à openssl, donc
+  aucun analyseur de ligne de commande ni fichier temporaire ; seules commandes lancées : `/usr/bin/caddy validate` et
+  `/usr/bin/systemctl reload|is-active caddy.service`, chemins absolus, arguments fixes, sans shell. Le même module de
+  validation sert à l'aperçu de l'application : une seule logique à auditer.
+- **Fichiers reconstruits** : root n'installe jamais le texte déposé, mais la chaîne réordonnée (feuille puis chaque autorité)
+  ré-encodée depuis le DER, et la clé réexportée en PKCS#8. Le texte hors des blocs PEM (« Bag Attributes ») est ignoré et
+  signalé ; un bloc `EC PARAMETERS` accompagnant une clé EC est toléré. Une chaîne fournie dans le désordre est remise dans
+  l'ordre (avertissement) ; un certificat sans lien de signature avec la chaîne est refusé.
+- **Demande** : `{"id","at","empreinte","confirmeEmetteur","confirmeBascule"}`, exactement ces champs (refus sinon) ;
+  l'empreinte SHA-256 de la feuille doit être celle du certificat déposé.
+- **Sauvegarde** : `/etc/caddy/certs/precedent/` en `root:root` 0700 (Caddy n'en a pas besoin), vidée après un succès
+  (l'ancienne clé ne reste pas sur le disque).
+- **Verrou** : fichier créé en exclusif (`O_EXCL`) avec le PID, en plus de la sérialisation d'une unité oneshot par systemd.
+- **Capacités** : `CAP_NET_BIND_SERVICE` est ajoutée à l'ensemble limite, uniquement pour pouvoir exécuter
+  `/usr/bin/caddy` (le paquet lui donne cette capacité de fichier ; hors de l'ensemble limite, `execve` échoue). Avec
+  `NoNewPrivileges`, elle n'est jamais acquise. `ReadWritePaths` comprend `/etc/vaeom` (remplacement atomique de
+  `caddy.env` par renommage, seules les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` changent).
+- **Certificat actuel affiché** : root écrit un **résumé public** (sujet, SAN, émetteur, dates, empreinte, mode) dans
+  `etat.json` à chaque passage. Sans demande en attente, le service ne fait que ce relevé : `install.sh` le lance en fin
+  d'installation. En mode `fichiers`, le résumé vient de `fullchain.pem` ; sinon, du certificat présenté sur
+  `127.0.0.1:443`. L'application ne lit jamais `/etc/caddy/certs`.
+- **Journal d'audit** : `certificat.depose` (empreinte, sujet, émetteur, dates, confirmations), puis le résultat de root
+  recopié une seule fois par l'application, au nom de l'administrateur qui a déposé : `certificat.installe`,
+  `certificat.refuse`, `certificat.retour_arriere`, `certificat.echec_critique`. Jamais la clé.
+- **Non fait en v1** : la commande console `sudo vaeom certificat` (option 6 ; en secours, relancer `install.sh` avec
+  `VAEOM_CERT`, `VAEOM_KEY`, `VAEOM_CA`), la notification à tous les administrateurs, le PFX.
 
 ## Contexte
 - Aujourd'hui, un certificat fourni (`VAEOM_TLS=fichiers`) n'entre que par `deploy/install.sh`, lancé par root : il vérifie la correspondance clé/certificat, le nom (`-checkhost`), l'expiration, puis copie `fullchain.pem` et `key.pem` dans `/etc/caddy/certs` (`root:caddy` 0640) et recharge Caddy. Un renouvellement demande donc une session SSH et `sudo`.
@@ -28,14 +77,14 @@ Options **4 + 6**, avec un seul composant root partagé.
 - Route réservée à l'**administrateur** (pas au sous-administrateur : le TLS protège toute l'instance), CSRF et Origin comme toute route, limitée (ex. 10 / heure), journalisée (`certificat.depose`).
 - Formats acceptés en v1 : **PEM** (certificat, chaîne, clé non chiffrée). PFX/PKCS#12 : converti **par l'application** (sans privilège) dans une version ultérieure, jamais par root, mot de passe jamais écrit sur disque.
 - Pré-contrôle par l'application (Node `crypto.X509Certificate`) pour un retour immédiat dans l'interface. Ce pré-contrôle n'est **qu'une aide** : root refait tout.
-- Écriture dans `/var/lib/vaeom/certs-attente/` (`vaeom` 0700) : `fullchain.pem`, `key.pem` (0600), puis `demande.json` en **dernier**, par renommage atomique (`{"id": "<aléa>", "at": "<instant>"}`, rien d'autre : aucun chemin, aucune commande, aucun nom de domaine).
-- Résultat lu dans `/var/lib/vaeom-certs/etat.json` (`root:vaeom` 0640) : `en_cours`, `installe` (empreinte, sujet, fin de validité), `refuse` (raison lisible), `retour_arriere` (raison). Affiché dans l'interface, recopié dans le journal (`certificat.installe`, `certificat.refuse`, `certificat.retour_arriere`).
+- Écriture dans `/var/lib/vaeom-certs/attente/` (`vaeom` 0700, dossier parent à root) : `fullchain.pem`, `key.pem` (0600), puis `demande.json` en **dernier**, par renommage atomique (`{"id": "<aléa>", "at": "<instant>", "empreinte": "<SHA-256>", "confirmeEmetteur": bool, "confirmeBascule": bool}`, rien d'autre : aucun chemin, aucune commande, aucun nom de domaine).
+- Résultat lu dans `/var/lib/vaeom-certs/etat.json` (`root:vaeom` 0640) : `en_cours`, `installe` (empreinte, sujet, fin de validité), `refuse` (raison lisible), `retour_arriere` (raison), `echec_critique` ; plus le résumé public du certificat en place (`actuel`). Affiché dans l'interface, recopié dans le journal (`certificat.installe`, `certificat.refuse`, `certificat.retour_arriere`, `certificat.echec_critique`).
 
 ### Composant root (`vaeom-certs.service`, oneshot, déclenché par `vaeom-certs.path`)
-- `vaeom-certs.path` : `PathExists=/var/lib/vaeom/certs-attente/demande.json` ; `vaeom-certs.service` : `Type=oneshot`, `TimeoutStartSec=90`, limite de démarrages (ex. 5 en 10 min).
-- Script installé par `install.sh` dans `/usr/local/libexec/vaeom-certs` (`root:root` 0755). **Jamais** exécuté depuis `/opt/vaeom/releases` (écrit par `vaeom-maj`) : sinon l'updater deviendrait root. Il change seulement quand `install.sh` est relancé.
-- Durcissement : `ProtectSystem=strict`, `ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs /var/lib/vaeom/certs-attente`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (D-Bus pour recharger Caddy, boucle locale pour le contrôle HTTPS), `SystemCallFilter=@system-service`, `MemoryMax=128M`.
-- Un seul traitement à la fois (verrou `flock` dans `/var/lib/vaeom-certs`).
+- `vaeom-certs.path` : `PathExists=/var/lib/vaeom-certs/attente/demande.json` ; `vaeom-certs.service` : `Type=oneshot`, `TimeoutStartSec=300` (pire cas avec retour arrière), limite de démarrages (ex. 5 en 10 min).
+- Script installé par `install.sh` dans `/usr/local/libexec/vaeom-certs/` (`vaeom-certs.mjs` et `verif.mjs`, `root:root`, dossier 0755). **Jamais** exécuté depuis `/opt/vaeom/releases` (écrit par `vaeom-maj`) : sinon l'updater deviendrait root. Il change seulement quand `install.sh` est relancé.
+- Durcissement : `ProtectSystem=strict`, `ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs /etc/vaeom`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_NET_BIND_SERVICE` (voir les précisions), `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (D-Bus pour recharger Caddy, boucle locale pour le contrôle HTTPS), `SystemCallFilter=@system-service`, `MemoryMax=128M`.
+- Un seul traitement à la fois (verrou exclusif dans `/var/lib/vaeom-certs`, en plus de systemd).
 
 ### Validation par root (toutes bloquantes, sauf mention)
 1. **Fichiers** : dossier d'attente ouvert une fois (`O_DIRECTORY|O_NOFOLLOW`), puis chaque fichier **relativement à ce dossier** (`openat`, `O_NOFOLLOW`, noms fixes) ; refus si lien, si pas un fichier régulier, si propriétaire différent de `vaeom`, si plus d'un lien physique. Contenu copié dans une zone privée de root (`/var/lib/vaeom-certs/travail/`, 0700) **avant** toute analyse : plus aucune lecture dans la zone de `vaeom` ensuite (pas de course entre contrôle et usage).
@@ -47,10 +96,10 @@ Options **4 + 6**, avec un seul composant root partagé.
 7. **Dates** : `notBefore` ≤ maintenant + 5 min ; `notAfter` > maintenant + 7 jours (refus d'un certificat quasi expiré) ; avertissement sous 30 jours.
 8. **Noms** : le SAN couvre `VAEOM_DOMAIN`, lu par root dans `/etc/vaeom/caddy.env` (**jamais** dans la demande) ; avertissement pour chaque `VAEOM_ALIASES` non couvert (comme `install.sh`).
 9. **Usage** : si `extendedKeyUsage` est présent, il contient `serverAuth` ; certificat feuille non-CA.
-- Outils : `openssl` appelé avec des **arguments fixes**, sans shell, sur les fichiers de la zone privée.
+- Outils : `node:crypto` (aucun programme externe pour l'analyse), sur les fichiers de la zone privée.
 
 ### Installation et retour arrière automatique
-1. Copie de la configuration en place dans `/etc/caddy/certs/precedent/` (`root:caddy` 0750).
+1. Copie de la configuration en place dans `/etc/caddy/certs/precedent/` (`root:root` 0700).
 2. Écriture de `fullchain.pem.nouveau` et `key.pem.nouveau` (`root:caddy` 0640), `fsync`, puis renommage atomique sur `fullchain.pem` et `key.pem`.
 3. Si l'instance n'était pas en `VAEOM_TLS=fichiers`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy.env` prend la valeur **fixe** `/etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem` (aucune valeur venue de la demande ; ancienne ligne gardée pour le retour arrière).
 4. `caddy validate` sur la configuration, puis `systemctl reload caddy`.
@@ -80,12 +129,16 @@ Options **4 + 6**, avec un seul composant root partagé.
 - **[-]** La clé privée transite par l'application (HTTPS, mémoire, fichier 0600 effacé après traitement).
 - **[-]** Le rechargement de Caddy ferme les connexions longues (temps réel) : les navigateurs se reconnectent seuls.
 
-## Points à valider (humain)
-1. Option 4 (`.path`) ou variante 5 (polkit) ?
-2. PFX dans la v1 ou plus tard ?
-3. Refus ou simple avertissement d'un changement d'émetteur ?
-4. Seuils : 7 jours minimum de validité restante, tailles, algorithmes.
-5. Passage automatique de `internal` / Let's Encrypt vers `fichiers` par l'interface, ou seulement par la console ?
+## Points validés (humain, 2026-11-26)
+Voir « Décisions » en tête : `.path` ; PFX plus tard ; changement d'émetteur averti et confirmé ; seuils proposés ;
+passage à `fichiers` depuis l'interface avec confirmation et retour arrière automatique.
+
+## À vérifier sur un vrai serveur Ubuntu (non testable sous Windows ni en CI)
+- Déclenchement de `vaeom-certs.path`, durcissement de `vaeom-certs.service` (Node, `caddy validate` et `systemctl` sous
+  `SystemCallFilter=@system-service`, `IPAddressAllow=localhost`, capacités) ;
+- rechargement de Caddy avec des fichiers de même chemin (nouvelle empreinte bien présentée), bascule `internal` →
+  `fichiers` et retour arrière (certificat refusé par `caddy validate`, Caddy arrêté) ;
+- lecture par `/proc/self/fd/<n>/<nom>`, refus d'un lien symbolique, d'un lien physique, d'un tube dans la zone d'attente.
 
 ## Alternatives écartées
 Voir le tableau : options 1, 2 et 3. Let's Encrypt seul ne suffit pas (serveurs internes sans accès entrant, autorités d'entreprise).

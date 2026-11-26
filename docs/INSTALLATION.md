@@ -156,7 +156,9 @@ Vérification, sans attendre le DNS :
 curl -sS --resolve vaeom.entreprise.fr:443:192.168.1.20 https://vaeom.entreprise.fr/healthz
 ```
 
-**Renouvellement** (avant la date affichée à la fin de l'installation) : relancer le script avec `VAEOM_CERT`, `VAEOM_KEY` et `VAEOM_CA` des nouveaux fichiers. Ou à la main, sans coupure :
+**Renouvellement** (avant la date affichée à la fin de l'installation) : le plus simple est **depuis l'interface**, *Administration → Certificat* (administrateur seulement) : glisser le certificat, la clé et la chaîne, vérifier l'aperçu, installer. Le composant root `vaeom-certs` (installé par ce script, [ADR-008](adr/008-certificats-administration.md)) revérifie tout, recharge Caddy, contrôle le certificat présenté et remet l'ancien en service en cas d'échec ; il permet aussi de passer de `internal` ou Let's Encrypt à un certificat fourni (avec confirmation). Voir [administration système](tutoriels/administration-systeme.md), « Changer le certificat depuis l'interface ».
+
+En console : relancer le script avec `VAEOM_CERT`, `VAEOM_KEY` et `VAEOM_CA` des nouveaux fichiers. Ou à la main, sans coupure :
 ```bash
 cat certificat.crt chaine.pem | sudo tee /etc/caddy/certs/fullchain.pem >/dev/null
 sudo install -o root -g caddy -m 0640 cle.key /etc/caddy/certs/key.pem
@@ -242,8 +244,15 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
   installation.env                choix d'installation relus par le script (root 0600) : VAEOM_REPO, VAEOM_REF
   updater-token                   jeton partagé (root 0600), transmis aux services par systemd LoadCredential
 /etc/caddy/Caddyfile              copie de deploy/Caddyfile
-/etc/caddy/certs/                 certificat fourni : fullchain.pem, key.pem (root:caddy)
-/etc/systemd/system/vaeom.service, vaeom-maj.service, caddy.service.d/vaeom.conf
+/etc/caddy/certs/                 root:caddy 0750 ; certificat fourni : fullchain.pem, key.pem (root:caddy 0640) ;
+  precedent/                      root 0700 : sauvegarde le temps d'une installation depuis l'interface (vidée après succès)
+/var/lib/vaeom-certs/             root:vaeom 0750 : certificat déposé depuis l'administration (ADR-008)
+  etat.json                       résultat et résumé public du certificat en place (root:vaeom 0640), lu par l'application
+  attente/                        vaeom 0700 : fullchain.pem, key.pem, demande.json déposés par l'application, effacés par root
+  travail/                        root 0700 : copie privée le temps de l'analyse
+/usr/local/libexec/vaeom-certs/   composant root (vaeom-certs.mjs, verif.mjs ; root:root), copié par install.sh seulement
+/etc/systemd/system/vaeom.service, vaeom-maj.service, caddy.service.d/vaeom.conf,
+                  vaeom-certs.service (oneshot root durci) et vaeom-certs.path (surveille attente/demande.json)
 /etc/polkit-1/rules.d/50-vaeom-maj.rules   vaeom-maj : start, stop, restart, reset-failed de vaeom.service ;
                                            restart de vaeom-maj.service ; rien d'autre
 /usr/local/bin/vaeom              commande d'administration (vaeom aide)
@@ -258,7 +267,8 @@ Principe : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un
 - **Version publiée** (tags `vX.Y.Z`) : l'updater s'en charge (page **Mises à jour** de l'application, ou automatique si `AUTO_UPDATE=true`). En console : `sudo vaeom maj-verifier`, `sudo vaeom maj-etat`. Fonctionnement : [MISE-A-JOUR.md](MISE-A-JOUR.md).
 - **Version choisie** (`VAEOM_REF=…`) : relancer `sudo bash install.sh` (le choix est mémorisé dans `/etc/vaeom/installation.env`). Le script récupère la référence, recompile et bascule ; configuration, jeton et données sont conservés, la base est sauvegardée avant chaque migration.
 - **Revenir aux versions publiées** après un test : `sudo VAEOM_REF=publiee bash install.sh`.
-- Unités systemd, Caddyfile, règle polkit et commande `vaeom` ne changent qu'en **relançant `install.sh`** (ils sont pris dans la version installée). Les notes de version le signalent quand c'est nécessaire.
+- Unités systemd, Caddyfile, règle polkit, commande `vaeom` et **composant root du certificat** (`/usr/local/libexec/vaeom-certs`) ne changent qu'en **relançant `install.sh`** (ils sont pris dans la version installée). Les notes de version le signalent quand c'est nécessaire.
+- **Changement du certificat depuis l'interface** (*Administration → Certificat*) : après la mise à jour qui apporte cette fonction, **relancer une fois `sudo bash install.sh`** pour installer le composant root et ses unités. Sans cela, la page affiche « Composant d'installation absent ».
 
 Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh` (aucun jeton). Relisez le fichier obtenu avant de le lancer en root.
 

@@ -12,7 +12,7 @@ Toutes les commandes passent par `vaeom` (installée avec l'application) : `vaeo
 | Admin local : mot de passe perdu ou compte bloqué | `sudo vaeom reset-admin`, puis coller la clé de récupération |
 | Autre compte : mot de passe perdu ou compte bloqué | `sudo vaeom reset-mdp <identifiant>` |
 | État des services, version, santé | `sudo vaeom statut` |
-| Journaux (application, mises à jour, HTTPS) | `sudo vaeom journaux app` (ou `maj`, `caddy`) |
+| Journaux (application, mises à jour, HTTPS, certificat) | `sudo vaeom journaux app` (ou `maj`, `caddy`, `certs`) |
 | Journaux : suivre en direct, plus de lignes, depuis une date | `sudo vaeom journaux app -f`, `-n 500`, `--since -1h` ou `--since "2026-11-24 08:00"` |
 
 - `reset-admin` donne un nouveau mot de passe **et** une nouvelle clé de récupération : l'ancienne clé ne fonctionne plus.
@@ -20,7 +20,19 @@ Toutes les commandes passent par `vaeom` (installée avec l'application) : `vaeo
 
 Tout est inscrit au journal.
 
-`vaeom journaux` n'accepte que ces options : `app`, `maj` ou `caddy` (sinon les trois services), `-f` (suivre), `-n N` (nombre de lignes, 200 par défaut) et `--since` (date, durée comme `-1h`, ou `today`). Toute autre option est refusée.
+`vaeom journaux` n'accepte que ces options : `app`, `maj`, `caddy` ou `certs` (sinon tous les services), `-f` (suivre), `-n N` (nombre de lignes, 200 par défaut) et `--since` (date, durée comme `-1h`, ou `today`). Toute autre option est refusée.
+
+## Certificat HTTPS
+Un **administrateur** renouvelle le certificat depuis **Administration → Certificat**, sans accès au serveur :
+1. glisser le certificat, la clé privée (non chiffrée) et la chaîne, au format PEM (ou une chaîne complète) ;
+2. lire l'aperçu : noms couverts, émetteur, dates, empreinte ; les erreurs bloquent, les avertissements informent ;
+3. confirmer si l'**autorité change** ou si l'installation **quitte le certificat interne ou Let's Encrypt**, puis *Installer*.
+
+Le serveur revérifie tout, installe le certificat, recharge HTTPS et contrôle le résultat ; en cas de problème, **l'ancien certificat revient seul** (« retour arrière »). La page suit l'avancement en direct ; le journal garde l'empreinte et les dates, jamais la clé.
+
+- La page indique « **Composant d'installation absent** » tant que `sudo bash install.sh` n'a pas été relancé après la mise à jour qui apporte cette fonction.
+- Format PFX : pas encore pris en charge, le convertir en PEM.
+- **Échec critique** (rare : même l'ancien certificat ne repart pas) : en console, `sudo bash install.sh` avec les fichiers du certificat (voir le guide d'administration système).
 
 ## Sauvegarder
 À programmer chaque jour (cron) :
