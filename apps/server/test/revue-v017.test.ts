@@ -98,7 +98,7 @@ describe("revue v0.17.0 : migration 20 et « Gérer les étiquettes »", () => {
     aud.run("2025-03-01T00:00:00.000Z", "Ancien nom : e (membre, 63)"); // e : équipe renommée depuis, exclu par prudence
     aud.run("2025-03-01T00:00:00.000Z", "Compta : bb (membre, 63)"); // un autre compte dont le nom commence pareil : ne compte pas pour b
 
-    expect(migrate(db, { dataDir: null, appVersion: "0.17.0" }).applied).toEqual([20]);
+    expect(migrate(db, { dataDir: null, appVersion: "0.17.0" }).applied).toEqual([20, 22]);
     const perms = db.prepare("SELECT team_id, u.username, perms FROM team_members m JOIN users u ON u.id = m.user_id ORDER BY team_id, u.username").all();
     expect(perms).toEqual([
       { team_id: 1, username: "a", perms: 63 },
@@ -172,7 +172,7 @@ describe("revue v0.17.0 : archivage manuel d'une tâche ouverte attribuée", () 
     expect(notified.sort()).toEqual([idOf(db, "carl"), idOf(db, "dan")].sort());
     for (const s of [carl, dan]) {
       const n = (await notes(app, s)).items.filter((x) => x.kind === "archivee");
-      expect(n.map((x) => [x.text, x.link])).toEqual([["Tâche archivée par alice : « Bilan secret »", "/taches"]]);
+      expect(n.map((x) => [x.text, x.link])).toEqual([["Tâche archivée par alice : « Bilan secret »", "/taches?vue=archives"]]);
     }
     expect(db.prepare("SELECT count(*) n FROM notifications WHERE user_id=? AND kind='archivee'").get(idOf(db, "alice"))).toEqual({ n: 0 });
     for (const r of db.prepare("SELECT detail FROM audit").all() as { detail: string }[]) expect(r.detail).not.toContain("secret");

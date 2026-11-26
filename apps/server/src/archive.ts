@@ -34,7 +34,10 @@ export function concernedBy(db: Db, taskIds: number[]): number[] {
   return rows.map((r) => r.u);
 }
 
-/** Temps réel : les listes de ces tâches changent (archivées, restaurées) ; un seul signal par personne. Rien si personne n'écoute. */
+/**
+ * Temps réel : les listes de ces tâches changent ; un seul signal par personne. Rien si personne n'écoute. Les routes
+ * sont signalées par signals.ts (après la réponse) ; ici, ce qui se passe hors requête (balayage des archives).
+ */
 export function signalTasks(db: Db, taskIds: number[]) {
   if (!taskIds.length || !hubOf(db)?.size) return;
   publish(db, concernedBy(db, taskIds), { type: "tasks" });
@@ -73,12 +76,9 @@ export function archiveTransition(db: Db, taskId: number, ownerId: number, wasCl
     const now = prefsOf(db, ownerId).archiveAfter === "immediat";
     // Déjà archivée à la main (encore ouverte) : elle le reste.
     db.prepare("UPDATE tasks SET archive_from=?, archived_at=coalesce(archived_at, ?) WHERE id=?").run(ts, now ? ts : null, taskId);
-    if (now) signalTasks(db, [taskId]);
   } else if (wasClosed && !isClosed) {
-    // Rouverte depuis les archives : elle réapparaît dans les listes de chacun.
-    const wasArchived = Number(db.prepare("UPDATE tasks SET archived_at=NULL WHERE id=? AND archived_at IS NOT NULL").run(taskId).changes) === 1;
-    db.prepare("UPDATE tasks SET archive_from=NULL WHERE id=?").run(taskId);
-    if (wasArchived) signalTasks(db, [taskId]);
+    // Rouverte : plus de délai (une tâche archivée est en lecture seule : on la restaure avant de la rouvrir).
+    db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=NULL WHERE id=?").run(taskId);
   }
 }
 
@@ -91,7 +91,11 @@ export function restoreArchived(db: Db, taskId: number, ownerId: number, at = ne
   // Tâche ouverte (archivée à la main) : pas de délai, le balayage ne la reprend pas.
   const ok = Number(db.prepare(`UPDATE tasks SET archived_at=NULL, archive_from = CASE WHEN status = 'fait' OR cancelled_at IS NOT NULL THEN ? END, updated_at=?
     WHERE id=? AND archived_at IS NOT NULL`).run(from, at.toISOString(), taskId).changes) === 1;
-  if (ok) signalTasks(db, [taskId]);
+  if (ok) {
+    // La notification « tâche archivée » encore non lue n'a plus d'objet : elle disparaît de chaque cloche.
+    const told = db.prepare("DELETE FROM notifications WHERE task_id=? AND kind='archivee' AND read_at IS NULL RETURNING user_id").all(taskId) as { user_id: number }[];
+    if (told.length) publish(db, told.map((n) => n.user_id), { type: "notifications" });
+  }
   return ok;
 }
 

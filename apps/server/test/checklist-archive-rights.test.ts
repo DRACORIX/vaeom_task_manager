@@ -259,7 +259,7 @@ describe("notification de changement de droits", () => {
     await call(app, admin, "PUT", `/api/teams/${team.id}/members/${aid}`, { role: "responsable", perms: 0 });
     n = (await notes(app, alice)).items.filter((x) => x.kind === "droits");
     expect(n).toHaveLength(2); // chaque changement reste une notification distincte (revue v0.17.0)
-    expect(n[0]!.text).toMatch(/^Vos droits dans l'équipe Compta ont changé : rôle : responsable ; ajoutés : modifier, replanifier, supprimer, gérer les membres/);
+    expect(n[0]!.text).toMatch(/^Vos droits dans l'équipe Compta ont changé : rôle : responsable ; ajoutés : modifier, replanifier, supprimer, annuler, archiver \(tâches des autres\), gérer les membres/);
     // L'administrateur qui se change lui-même : pas de notification.
     const adid = idOf(db, "admin");
     await call(app, admin, "PUT", `/api/teams/${team.id}/members/${adid}`, { role: "membre", perms: 1 });

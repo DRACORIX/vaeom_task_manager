@@ -535,6 +535,13 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
         WHERE role = 'membre' AND perms = 63 AND EXISTS (SELECT 1 FROM mig20_promus p WHERE p.team_id = team_members.team_id AND p.user_id = team_members.user_id);
       DROP TABLE mig20_promus;`,
   },
+  {
+    // Notifications d'une tâche (restauration, retrait d'une attribution, suppression en cascade) : lues par tâche, sans
+    // parcourir toute la table.
+    id: 22,
+    name: "notifications-par-tache",
+    sql: "CREATE INDEX IF NOT EXISTS notifications_task ON notifications(task_id);",
+  },
 ];
 
 export class DowngradeError extends Error {}

@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { onUnauthorized } from "../src/api";
-import { END_SPREAD_MS, FORBIDDEN_RETRY_MS, LIVE_KEYS, REFRESH_GAP_MS, STABLE_MS, backoff, keysFor, sseParser, useLiveEvents } from "../src/lib/live";
+import { END_SPREAD_MS, FORBIDDEN_RETRY_MS, LIVE_DEBOUNCE_MS, LIVE_KEYS, LIVE_MAX_WAIT_MS, REFRESH_GAP_MS, STABLE_MS, backoff, keysFor, sseParser, useLiveEvents } from "../src/lib/live";
 
 /** Réponse de GET /api/events pilotée par le test : statut, puis morceaux du flux SSE. */
 class FakeStream {
@@ -138,6 +138,8 @@ describe("temps réel côté navigateur", () => {
     expect(keysFor('{"type":"invitations"}')).toEqual(LIVE_KEYS.invitations);
     expect(keysFor('{"type":"tasks"}')).toContainEqual(["tasks"]);
     expect(keysFor('{"type":"tasks"}')).toContainEqual(["archives"]); // archivage, restauration (v0.16.0)
+    expect(keysFor('{"type":"teams"}')).toEqual(expect.arrayContaining([["my-teams"], ["team"], ["labels"]])); // membres, droits, étiquettes
+    expect(keysFor('{"type":"absences"}')).toEqual([["absences"]]);
     for (const junk of ["", "x", "{}", '{"type":"__proto__"}', '{"type":"constructor"}', "null", '"tasks"']) expect(keysFor(junk)).toEqual([]);
   });
 
@@ -172,7 +174,7 @@ describe("temps réel côté navigateur", () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
     streams[0]!.send(': connecte\n\ndata: {"type":"notifications"}\n\n');
-    await flush();
+    await flush(LIVE_DEBOUNCE_MS);
     expect(spy).toHaveBeenCalledWith({ queryKey: ["notifications"] });
     streams[0]!.fail(); // coupure
     await flush();
@@ -188,6 +190,28 @@ describe("temps réel côté navigateur", () => {
     expect(streams[2]!.aborted).toBe(true);
     await flush(600_000);
     expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it("anti-rebond : une rafale de 50 signaux = une relecture par requête ; un flot continu est relu au plus tard après 2 s", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubFetch();
+    const { qc } = mount();
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    await flush();
+    for (let i = 0; i < 50; i++) streams[0]!.send(i % 2 ? 'data: {"type":"tasks"}\n\n' : 'data: {"type":"absences"}\n\n');
+    await flush(LIVE_DEBOUNCE_MS - 50);
+    expect(spy).not.toHaveBeenCalled();
+    await flush(100);
+    expect(spy).toHaveBeenCalledTimes(LIVE_KEYS.tasks.length + LIVE_KEYS.absences.length);
+    // Un signal toutes les 200 ms sans fin : relu quand même au bout de LIVE_MAX_WAIT_MS.
+    spy.mockClear();
+    for (let t = 0; t < LIVE_MAX_WAIT_MS; t += 200) {
+      streams[0]!.send('data: {"type":"absences"}\n\n');
+      await flush(200);
+    }
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["absences"] });
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it("compteur de tentatives remis à zéro seulement après 30 s de vie ; relecture complète au plus une fois par 30 s", async () => {
@@ -289,7 +313,7 @@ describe("temps réel côté navigateur", () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
     streams[0]!.send('data: {"type":"tasks"}\n\n');
-    await flush();
+    await flush(LIVE_DEBOUNCE_MS);
     expect(spyA).toHaveBeenCalledWith({ queryKey: ["tasks"] });
     expect(spyB).toHaveBeenCalledWith({ queryKey: ["tasks"] });
     // Le lecteur bat régulièrement : l'autre onglet ne lui reprend pas le verrou.

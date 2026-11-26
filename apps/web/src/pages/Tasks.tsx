@@ -254,7 +254,7 @@ function Card({ t, meId, team, prev, next, onMove, onOpen, onArchive, archiving,
               <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : `Vers « ${next.label} »`} aria-label={`Déplacer « ${t.title} » vers ${next.label}`}
                 onClick={() => onMove(next.key)}><ArrowRight aria-hidden /></button>
             )}
-            {!t.cancelled && (
+            {!t.cancelled && t.canCancel && (
               <button className="btn-icon h-7 w-7" disabled={locked} title={locked ? "Droit « Modifier » requis" : "Ranger dans « Annulée » (gardée, hors du temps prévu)"} aria-label={`Annuler « ${t.title} »`}
                 onClick={() => onMove("annule")}><Ban aria-hidden /></button>
             )}

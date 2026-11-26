@@ -1,4 +1,4 @@
-import { type CalendarShare, SHARE_PERM_IDS, TEAM_PERMS } from "@vaeom/shared";
+import { type CalendarShare, SHARE_PERMS } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, LogOut, Search, Send, Trash2, X } from "lucide-react";
 import { useState } from "react";
@@ -7,7 +7,7 @@ import { ErrorText, PageHeader } from "../components/Form";
 import { DiffText, RightsBar } from "../components/PermsReview";
 import { useToast } from "../components/Toast";
 
-const PERMS = TEAM_PERMS.filter((p) => (SHARE_PERM_IDS as readonly string[]).includes(p.id));
+const PERMS = SHARE_PERMS;
 const permText = (perms: number) => PERMS.filter((p) => (perms & p.bit) === p.bit).map((p) => p.label.replace(" le calendrier", "")).join(", ");
 
 /**

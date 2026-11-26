@@ -466,6 +466,13 @@ export type Task = {
   canCheck: boolean;
   /** Peut archiver la tâche maintenant (POST /api/tasks/:id/archiver, décidé par le serveur). */
   canArchive: boolean;
+  /**
+   * Peut annuler ou rétablir la tâche (cancelled). Tâche d'équipe : la sienne avec « Ajouter », celle d'un autre avec
+   * « Supprimer, annuler, archiver » ; tâche personnelle : « Modifier ». Faux pour une tâche archivée.
+   */
+  canCancel: boolean;
+  /** Peut sortir la tâche des archives (POST /api/tasks/:id/restaurer) ; faux si elle n'est pas archivée. */
+  canRestore: boolean;
   /** Personnes attribuées (ordre d'attribution), chacune avec son état. */
   assignees: Assignment[];
   /**
@@ -520,13 +527,16 @@ export const TEAM_PERMS = [
   { bit: 2, id: "ajouter", label: "Ajouter des tâches" },
   { bit: 4, id: "modifier", label: "Modifier" },
   { bit: 8, id: "replanifier", label: "Replanifier" },
-  { bit: 16, id: "supprimer", label: "Supprimer" },
+  // Les tâches des autres : chacun supprime, annule et archive les siennes avec « Ajouter » (ADR-004).
+  { bit: 16, id: "supprimer", label: "Supprimer, annuler, archiver (tâches des autres)" },
   { bit: 32, id: "gerer", label: "Gérer les membres" },
   { bit: 64, id: "etiquettes", label: "Gérer les étiquettes" },
 ] as const;
 export type TeamPermId = (typeof TEAM_PERMS)[number]["id"];
 export const PERM = Object.fromEntries(TEAM_PERMS.map((p) => [p.id, p.bit])) as Record<TeamPermId, number>;
 export const ALL_PERMS = 127;
+/** Droits proposés par défaut à un membre invité : voir, ajouter, modifier (pas supprimer, annuler ni archiver les tâches des autres). */
+export const DEFAULT_MEMBER_PERMS = 1 | 2 | 4;
 /** Normalise : tout droit ajoute « voir » ; un responsable a tout. */
 export const normalizePerms = (perms: number, role: "responsable" | "membre") => (role === "responsable" ? ALL_PERMS : perms === 0 ? 0 : perms | PERM.voir);
 export const hasPerm = (perms: number, id: TeamPermId) => (perms & PERM[id]) === PERM[id];
@@ -536,6 +546,8 @@ export const TeamRole = z.enum(["responsable", "membre"]);
 /** Droits possibles sur un calendrier personnel partagé : pas d'ajout ni de gestion. */
 export const SHARE_PERM_IDS = ["voir", "modifier", "replanifier", "supprimer"] as const;
 export const SHARE_MASK = 1 | 4 | 8 | 16;
+/** Libellés des droits d'un partage : « supprimer » n'y couvre que la suppression (annuler et archiver relèvent de « modifier »). */
+export const SHARE_PERMS = TEAM_PERMS.filter((p) => (SHARE_PERM_IDS as readonly string[]).includes(p.id)).map((p) => (p.id === "supprimer" ? { ...p, label: "Supprimer" } : { ...p }));
 export const ShareInput = z.object({ userId: z.number().int().positive(), perms: z.number().int().min(0).max(63) }).strict();
 export const SharePatch = z.object({ perms: z.number().int().min(0).max(63) }).strict();
 export type CalendarShare = { id: number; ownerId: number; ownerName: string; userId: number; userName: string; perms: number; accepted: boolean; createdAt: string };
@@ -665,7 +677,8 @@ export type JournalPage<T> = { items: T[]; next: number | null };
 
 // ── Temps réel (GET /api/events) ────────────────────────────────────
 /** Événements poussés au navigateur : un simple signal, le client relit l'API (aucune donnée dans le flux). */
-export const LIVE_TYPES = ["notifications", "invitations", "tasks"] as const;
+// tasks : tâches (listes, agenda, tableau de bord, archives) ; teams : membres, droits, étiquettes d'équipe ; absences.
+export const LIVE_TYPES = ["notifications", "invitations", "tasks", "teams", "absences"] as const;
 export type LiveType = (typeof LIVE_TYPES)[number];
 export type LiveEvent = { type: LiveType };
 
