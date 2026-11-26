@@ -687,9 +687,14 @@ export type CertMode = "fichiers" | "internal" | "letsencrypt" | "inconnu";
 export type CertificatEtat = {
   /** Composant root installé (zone d'attente présente) ; faux en développement ou si install.sh n'a pas été relancé. */
   composant: boolean;
-  /** Une demande attend sa prise en charge par le composant root. */
+  /** Une demande attend sa prise en charge par le composant root (depuis moins de 10 minutes). */
   attente: boolean;
   attenteDepuis: string | null;
+  /**
+   * Traitement interrompu : « en_cours » sans nouvelle depuis plus de 10 minutes, ou demande jamais prise en charge
+   * depuis plus de 10 minutes. Ne bloque plus un nouveau dépôt (affiché « interrompu : relancez »).
+   */
+  interrompu: boolean;
   domaine: string;
   etat: {
     etat: "aucune" | "en_cours" | "installe" | "refuse" | "retour_arriere" | "echec_critique";

@@ -39,3 +39,10 @@ export declare function analyser(p: {
 export declare function lireDemande(brut: Buffer | string): { id: string; at: string; empreinte: string; confirmeEmetteur: boolean; confirmeBascule: boolean };
 export declare function lireCaddyEnv(texte: string): { domaine: string; aliases: string[]; tls: string; tlsKey: string; mode: ModeTls };
 export declare function caddyEnvFichiers(texte: string): string;
+export declare const PERIME_MS: number;
+export declare function perime(instant: string | null | undefined, maintenant?: number): boolean;
+export declare function lireManifeste(brut: Buffer | string | null, id: string | null): { avaitFichiers: boolean; envChange: boolean } | null;
+export declare function planReprise(
+  etat: { etat?: unknown; id?: unknown } | null,
+  manifeste: Buffer | string | null,
+): { id: string | null; restaurer: { avaitFichiers: boolean; envChange: boolean } | null; raison: string } | null;

@@ -882,6 +882,7 @@ install_certs_component() {
   if [[ ! -f "$DEPLOY_SRC/deploy/certs/vaeom-certs.mjs" ]]; then
     warn "la version $VERSION ne contient pas le composant de certificat (ADR-008) : dépôt depuis l'interface indisponible."
     systemctl disable --now vaeom-certs.path 2>/dev/null || true
+    systemctl disable vaeom-certs.service 2>/dev/null || true
     return 0
   fi
   [[ -d /usr/local/libexec ]] || install -d -m 0755 -o root -g root /usr/local/libexec
@@ -892,10 +893,11 @@ install_certs_component() {
   deploy_file systemd/vaeom-certs.path /etc/systemd/system/vaeom-certs.path 0644
   CERTS_OK=1
 }
-# Après Caddy : surveillance activée, puis relevé du certificat en place (etat.json lu par l'application).
+# Après Caddy : surveillance activée, service lancé aussi au démarrage de la machine (reprise d'un traitement
+# interrompu par un arrêt), puis relevé du certificat en place (etat.json lu par l'application).
 start_certs_component() {
   (( CERTS_OK )) || return 0
-  systemctl enable vaeom-certs.path >/dev/null 2>&1
+  systemctl enable vaeom-certs.path vaeom-certs.service >/dev/null 2>&1
   systemctl reset-failed vaeom-certs.service vaeom-certs.path 2>/dev/null || true
   systemctl restart vaeom-certs.path
   if systemctl start vaeom-certs.service; then
@@ -1053,7 +1055,7 @@ uninstall() {
     die "confirmation impossible sans terminal : ajouter --yes"
   fi
   systemctl disable --now vaeom-certs.path vaeom-maj.service vaeom.service 2>/dev/null || true
-  systemctl stop vaeom-certs.service 2>/dev/null || true
+  systemctl disable --now vaeom-certs.service 2>/dev/null || true
   systemctl disable --now caddy.service 2>/dev/null || true
   # Plus aucun processus de ces comptes pendant les suppressions.
   pkill -KILL -u vaeom-maj 2>/dev/null || true

@@ -1,9 +1,10 @@
 import { X509Certificate, createPrivateKey, createPublicKey } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { analyser, blocsPem, caddyEnvFichiers, lireCaddyEnv, lireDemande, resumer } from "../../../deploy/certs/verif.mjs";
+import { effacerEntree } from "../../../deploy/certs/vaeom-certs.mjs";
+import { PERIME_MS, analyser, blocsPem, caddyEnvFichiers, lireCaddyEnv, lireDemande, lireManifeste, perime, planReprise, resumer } from "../../../deploy/certs/verif.mjs";
 import { genererJeu, type Jeu } from "./certs-outils.js";
 import { auth, createUser, makeApp, setupAdmin } from "./helpers.js";
 
@@ -303,5 +304,98 @@ describe("routes Administration → Certificat", () => {
     expect(r.json().etat).toBeNull();
     writeFileSync(join(dir, "etat.json"), "x".repeat(70 * 1024));
     expect((await app.inject({ url: "/api/admin/certificat", headers: auth(admin) })).json().etat).toBeNull();
+  });
+
+  // Revue de sécurité de la v0.18.0 : un « en_cours » ou une demande sans nouvelle depuis 10 minutes ne bloque plus.
+  it("revue v0.18.0 : « en_cours » de plus de 10 minutes tenu pour interrompu ; le dépôt redevient possible", async () => {
+    const { app, admin, dir } = await preparer();
+    const etat = JSON.parse(readFileSync(join(dir, "etat.json"), "utf8"));
+    const ecrire = (maj: string) => writeFileSync(join(dir, "etat.json"), JSON.stringify({ ...etat, etat: "en_cours", id: "a".repeat(32), maj }));
+    ecrire(new Date(Date.now() - 60_000).toISOString());
+    expect((await app.inject({ url: "/api/admin/certificat", headers: auth(admin) })).json()).toMatchObject({ interrompu: false, attente: false });
+    expect((await app.inject({ method: "POST", url: "/api/admin/certificat", headers: auth(admin), payload: corps() })).statusCode).toBe(409);
+    ecrire(new Date(Date.now() - PERIME_MS - 60_000).toISOString());
+    expect((await app.inject({ url: "/api/admin/certificat", headers: auth(admin) })).json()).toMatchObject({ interrompu: true, attente: false, etat: { etat: "en_cours" } });
+    const r = await app.inject({ method: "POST", url: "/api/admin/certificat", headers: auth(admin), payload: corps() });
+    expect(r.statusCode).toBe(200);
+    expect(readdirSync(join(dir, "attente")).sort()).toEqual(["demande.json", "fullchain.pem", "key.pem"]);
+  });
+
+  it("revue v0.18.0 : demande jamais prise en charge depuis plus de 10 minutes (même un dossier) : remplacée au dépôt suivant", async () => {
+    const { app, admin, dir } = await preparer();
+    const att = join(dir, "attente");
+    // Demande récente : 409 (une seule à la fois).
+    writeFileSync(join(att, "demande.json"), "{}");
+    expect((await app.inject({ method: "POST", url: "/api/admin/certificat", headers: auth(admin), payload: corps() })).statusCode).toBe(409);
+    // Abandonnée : plus d'attente affichée, mais « interrompu » ; dépôt accepté, restes remplacés.
+    rmSync(join(att, "demande.json"));
+    mkdirSync(join(att, "demande.json"));
+    writeFileSync(join(att, "demande.json", "dedans"), "x");
+    writeFileSync(join(att, "key.pem"), "ancienne");
+    const vieux = new Date(Date.now() - PERIME_MS - 60_000);
+    utimesSync(join(att, "demande.json"), vieux, vieux);
+    expect((await app.inject({ url: "/api/admin/certificat", headers: auth(admin) })).json()).toMatchObject({ attente: false, interrompu: true });
+    const r = await app.inject({ method: "POST", url: "/api/admin/certificat", headers: auth(admin), payload: corps() });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ attente: true, interrompu: false });
+    expect(lireDemande(readFileSync(join(att, "demande.json")))).toMatchObject({ empreinte: empreinte(j.ok.cert) });
+    expect(readFileSync(join(att, "key.pem"), "utf8")).toContain("BEGIN PRIVATE KEY");
+  });
+});
+
+describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => {
+  it("périmé : plus de 10 minutes, ou instant illisible ; un instant futur ne l'est pas", () => {
+    const now = Date.parse("2026-11-26T12:00:00Z");
+    expect(perime("2026-11-26T11:55:00Z", now)).toBe(false);
+    expect(perime("2026-11-26T11:49:00Z", now)).toBe(true);
+    expect(perime("2026-11-26T13:00:00Z", now)).toBe(false);
+    expect(perime("n'importe quoi", now)).toBe(true);
+    expect(perime(null, now)).toBe(true);
+  });
+
+  it("reprise au lancement : rien hors « en_cours » ; manifeste de cette demande = restaurer ; sinon rien n'avait changé", () => {
+    const id = "b".repeat(32);
+    const m = JSON.stringify({ id, avaitFichiers: true, envChange: false });
+    expect(planReprise(null, m)).toBeNull();
+    expect(planReprise({ etat: "installe", id }, m)).toBeNull();
+    expect(planReprise({ etat: "en_cours", id }, m)).toMatchObject({ id, restaurer: { avaitFichiers: true, envChange: false }, raison: expect.stringContaining("interruption pendant") });
+    expect(planReprise({ etat: "en_cours", id }, null)).toMatchObject({ restaurer: null, raison: expect.stringContaining("interruption avant") });
+    // Manifeste d'une autre demande, falsifié ou incomplet : ignoré (jamais restaurer une sauvegarde étrangère).
+    expect(planReprise({ etat: "en_cours", id: "c".repeat(32) }, m)?.restaurer).toBeNull();
+    expect(lireManifeste(JSON.stringify({ id, avaitFichiers: "oui", envChange: false }), id)).toBeNull();
+    expect(lireManifeste(JSON.stringify({ id, avaitFichiers: true, envChange: false, chemin: "/etc" }), id)).toBeNull();
+    expect(lireManifeste("{", id)).toBeNull();
+    expect(lireManifeste(m, null)).toBeNull();
+  });
+
+  it("effacement prudent : un fichier, un vrai dossier (récursivement) ; un lien est effacé lui-même, jamais sa cible", () => {
+    const d = mkdtempSync(join(tmpdir(), "vaeom-effacer-"));
+    try {
+      const dehors = join(d, "dehors");
+      mkdirSync(dehors);
+      writeFileSync(join(dehors, "precieux"), "à garder");
+      writeFileSync(join(d, "demande.json"), "{}");
+      expect(effacerEntree(join(d, "demande.json"))).toBe(true);
+      expect(existsSync(join(d, "demande.json"))).toBe(false);
+      expect(effacerEntree(join(d, "absent"))).toBe(false);
+      mkdirSync(join(d, "dossier", "sous"), { recursive: true });
+      writeFileSync(join(d, "dossier", "sous", "f"), "x");
+      let liens = true;
+      try {
+        symlinkSync(dehors, join(d, "dossier", "lien"), "junction");
+        symlinkSync(dehors, join(d, "lien-dossier"), "junction");
+      } catch {
+        liens = false; // Windows sans le droit de créer des liens : le reste est vérifié
+      }
+      expect(effacerEntree(join(d, "dossier"))).toBe(true);
+      expect(existsSync(join(d, "dossier"))).toBe(false);
+      if (liens) {
+        expect(effacerEntree(join(d, "lien-dossier"))).toBe(true);
+        expect(existsSync(join(d, "lien-dossier"))).toBe(false);
+      }
+      expect(readFileSync(join(dehors, "precieux"), "utf8")).toBe("à garder");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

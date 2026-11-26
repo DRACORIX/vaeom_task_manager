@@ -2,9 +2,12 @@
 // Vaeom Task Manager : composant root d'installation d'un certificat TLS déposé depuis l'administration (ADR-008).
 // Installé par deploy/install.sh dans /usr/local/libexec/vaeom-certs/ (root:root, 0755 ; avec verif.mjs) et lancé
 // UNIQUEMENT par vaeom-certs.service (oneshot, durci), lui-même déclenché par vaeom-certs.path quand l'application
-// dépose /var/lib/vaeom-certs/attente/demande.json. Jamais exécuté depuis /opt/vaeom (écrit par l'updater).
+// dépose /var/lib/vaeom-certs/attente/demande.json, et au démarrage de la machine. Jamais exécuté depuis /opt/vaeom.
 //
+// Au lancement : un état « en_cours » vient d'un traitement interrompu ; la configuration d'avant est restaurée
+// (precedent/, si son manifeste est celui de cette demande), Caddy rechargé, état « retour_arriere ».
 // Sans demande en attente : relevé du certificat en place (résumé public dans etat.json), rien d'autre.
+// Toute demande prise en charge est effacée de la zone d'attente, même refusée ou en erreur (jamais de boucle).
 // Avec une demande : lecture sûre (O_NOFOLLOW, fstat), copie en zone privée, effacement de la zone d'attente,
 // validations 2 à 9 (verif.mjs), installation atomique, caddy validate, rechargement de Caddy, contrôles
 // (empreinte présentée sur 127.0.0.1:443 avec SNI, /healthz), retour arrière automatique, etat.json atomique.
@@ -23,15 +26,18 @@ import { isIP } from "node:net";
 import process from "node:process";
 import { setTimeout } from "node:timers";
 import tls from "node:tls";
-import { CERT_FILE, ErreurCert, KEY_FILE, LIMITES, analyser, caddyEnvFichiers, lireCaddyEnv, lireDemande, resumer } from "./verif.mjs";
+import { pathToFileURL } from "node:url";
+import { CERT_FILE, ErreurCert, KEY_FILE, LIMITES, analyser, caddyEnvFichiers, lireCaddyEnv, lireDemande, planReprise, resumer } from "./verif.mjs";
 
 const ETAT_DIR = "/var/lib/vaeom-certs";
 const ATTENTE = `${ETAT_DIR}/attente`;
 const TRAVAIL = `${ETAT_DIR}/travail`;
 const ETAT = `${ETAT_DIR}/etat.json`;
-const VERROU = `${ETAT_DIR}/verrou`;
+// Ancien verrou fichier (v0.18.0), persistant : supprimé. systemd sérialise déjà les lancements d'un service oneshot.
+const ANCIEN_VERROU = `${ETAT_DIR}/verrou`;
 const CERT_DIR = "/etc/caddy/certs";
 const PRECEDENT = `${CERT_DIR}/precedent`;
+const F_MANIFESTE = "manifeste.json";
 const CADDY_ENV = "/etc/vaeom/caddy.env";
 const CADDYFILE = "/etc/caddy/Caddyfile";
 const SYSTEMCTL = "/usr/bin/systemctl";
@@ -124,13 +130,20 @@ function lireRoot(p) {
 function ouvrirAttente(uidVaeom) {
   const parent = fs.lstatSync(ETAT_DIR);
   if (!parent.isDirectory() || parent.uid !== 0 || (parent.mode & 0o022) !== 0) throw new Error(`${ETAT_DIR} : dossier de root attendu`);
-  const fd = fs.openSync(ATTENTE, C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
-  const st = fs.fstatSync(fd);
-  if (!st.isDirectory() || st.uid !== uidVaeom || (st.mode & 0o077) !== 0) {
-    fs.closeSync(fd);
-    throw new Refus("zone d'attente : dossier du compte vaeom en 0700 attendu");
+  let fd;
+  try {
+    fd = fs.openSync(ATTENTE, C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    // Lien ou fichier à la place du dossier (seul root peut l'y mettre : le dossier parent est à root).
+    if (e.code === "ELOOP" || e.code === "ENOTDIR") throw new Refus("zone d'attente : dossier attendu (lien ou fichier refusé)");
+    throw e;
   }
-  return fd;
+  // Dossier ouvert même s'il est mal réglé : la demande est alors refusée, mais la zone est vidée quand même
+  // (sinon vaeom-certs.path relancerait le service en boucle sur une demande restée en place).
+  const st = fs.fstatSync(fd);
+  const probleme = st.uid !== uidVaeom || (st.mode & 0o077) !== 0 ? "zone d'attente : dossier du compte vaeom en 0700 attendu" : null;
+  return { fd, probleme };
 }
 
 // Chemin relatif au dossier DÉJÀ OUVERT (équivalent d'openat) : /proc/self/fd/N désigne ce dossier-là, même s'il a été
@@ -170,15 +183,46 @@ function lireAttente(dfd, nom, max, uidVaeom) {
   }
 }
 
-/** Effacement des trois noms fixes, relatifs au dossier ouvert (un lien est effacé lui-même, jamais sa cible). */
+/**
+ * Effacement prudent d'une entrée : lstat (jamais suivi), puis un lien, un fichier ou un tube est effacé lui-même
+ * (jamais sa cible) ; seul un VRAI dossier est effacé récursivement (rmSync n'entre dans aucun lien qu'il contient).
+ * Renvoie vrai si quelque chose a été effacé. Exporté pour les tests (vitest, sous Windows compris).
+ * @param {string} chemin
+ */
+export function effacerEntree(chemin) {
+  let st;
+  try {
+    st = fs.lstatSync(chemin);
+  } catch (e) {
+    if (e.code === "ENOENT") return false;
+    throw e;
+  }
+  if (st.isDirectory()) fs.rmSync(chemin, { recursive: true, force: true });
+  else fs.unlinkSync(chemin);
+  return true;
+}
+
+/** Effacement des trois noms fixes, relatifs au dossier ouvert ; jamais une erreur (elle est journalisée). */
 function viderAttente(dfd) {
   for (const nom of [F_CERT, F_CLE, F_DEMANDE]) {
     try {
-      fs.unlinkSync(dansAttente(dfd, nom));
+      effacerEntree(dansAttente(dfd, nom));
     } catch (e) {
-      if (e.code !== "ENOENT") log(`effacement de ${nom} impossible : ${e.code}`);
+      log(`effacement de ${nom} impossible : ${e.code ?? e.message}`);
     }
   }
+}
+
+/** Un des trois noms fixes présent dans la zone d'attente (quel qu'en soit le type) ? */
+function attenteOccupee(dfd) {
+  return [F_CERT, F_CLE, F_DEMANDE].some((nom) => {
+    try {
+      fs.lstatSync(dansAttente(dfd, nom));
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 // --- Zone privée de root -----------------------------------------------------------------------------------------------
@@ -329,47 +373,45 @@ function lireConf() {
   return { texte: b.toString("utf8"), ...lireCaddyEnv(b.toString("utf8")) };
 }
 
-// --- Verrou (un seul traitement à la fois, en plus de la sérialisation de systemd) -------------------------------------
-function prendreVerrou() {
-  for (let essai = 0; essai < 2; essai++) {
-    try {
-      const fd = fs.openSync(VERROU, C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW, 0o600);
-      fs.writeSync(fd, String(process.pid));
-      fs.closeSync(fd);
-      return true;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      const pid = Number((lireRoot(VERROU) ?? "").toString().trim());
-      let vivant = false;
-      try {
-        if (Number.isSafeInteger(pid) && pid > 1) {
-          process.kill(pid, 0);
-          vivant = true;
-        }
-      } catch {
-        vivant = false;
-      }
-      if (vivant) return false;
-      fs.rmSync(VERROU, { force: true });
-    }
-  }
-  return false;
-}
-
 // --- Traitement d'une demande --------------------------------------------------------------------------------------------
-async function traiter(ids) {
-  const conf = lireConf();
-  let dfd;
+const confOuNull = () => {
   try {
-    dfd = ouvrirAttente(ids.uidVaeom);
-  } catch (e) {
-    if (e.code === "ENOENT") return { rien: true, conf };
-    throw e;
+    return lireConf();
+  } catch {
+    return null;
   }
-  let demande;
-  let brutCert;
-  let brutCle;
+};
+
+/**
+ * Prise en charge de la zone d'attente. Quelle que soit l'erreur (caddy.env illisible, zone mal réglée, entrée qui
+ * n'est pas un fichier, demande invalide, erreur imprévue), la zone est VIDÉE et la demande refusée avec sa raison :
+ * jamais une demande laissée en place (vaeom-certs.path relancerait le service en boucle).
+ */
+async function traiter(ids) {
+  let ouverte;
   try {
+    ouverte = ouvrirAttente(ids.uidVaeom);
+  } catch (e) {
+    if (!(e instanceof Refus)) throw e;
+    // Lien ou fichier à la place du dossier : retiré lui-même (jamais sa cible) ; install.sh le recrée.
+    try {
+      effacerEntree(ATTENTE);
+    } catch (x) {
+      log(`effacement de la zone d'attente impossible : ${x.code ?? x.message}`);
+    }
+    return { refus: e.message, conf: confOuNull() };
+  }
+  if (!ouverte) return { rien: true, conf: lireConf() };
+  const dfd = ouverte.fd;
+  let demande;
+  let conf = null;
+  try {
+    if (ouverte.probleme && !attenteOccupee(dfd)) {
+      log(ouverte.probleme); // rien n'attend : signalé au journal, relevé seulement
+      return { rien: true, conf: lireConf() };
+    }
+    if (ouverte.probleme) throw new Refus(ouverte.probleme);
+    conf = lireConf();
     const brutDemande = lireAttente(dfd, F_DEMANDE, LIMITES.demande, ids.uidVaeom);
     if (!brutDemande) return { rien: true, conf };
     try {
@@ -378,23 +420,24 @@ async function traiter(ids) {
       throw new Refus(e instanceof ErreurCert ? e.message : "demande illisible");
     }
     ecrireEtat({ etat: "en_cours", id: demande.id, raison: null, avertissements: [], certificat: null, actuel: lireEtat()?.actuel ?? null }, ids.gidVaeom);
-    brutCert = lireAttente(dfd, F_CERT, LIMITES.certificats, ids.uidVaeom);
-    brutCle = lireAttente(dfd, F_CLE, LIMITES.cle, ids.uidVaeom);
+    const brutCert = lireAttente(dfd, F_CERT, LIMITES.certificats, ids.uidVaeom);
+    const brutCle = lireAttente(dfd, F_CLE, LIMITES.cle, ids.uidVaeom);
     if (!brutCert || !brutCle) throw new Refus("certificat ou clé absent de la zone d'attente");
     // Copie en zone privée AVANT toute analyse : plus aucune lecture dans la zone de vaeom ensuite.
     dossierRoot(TRAVAIL, 0o700);
     viderTravail();
     ecrireAtomique(`${TRAVAIL}/${F_CERT}`, brutCert, 0o600, 0, 0);
     ecrireAtomique(`${TRAVAIL}/${F_CLE}`, brutCle, 0o600, 0, 0);
+    // La clé ne reste pas dans /var/lib/vaeom-certs/attente.
+    viderAttente(dfd);
   } catch (e) {
     viderAttente(dfd);
+    if (e instanceof Refus) return { refus: e.message, demande, conf: conf ?? confOuNull() };
+    log("erreur pendant la prise en charge de la demande", { erreur: String(e?.message ?? e).slice(0, 300) });
+    return { refus: `prise en charge impossible : ${String(e?.message ?? e).slice(0, 200)} (journalctl -u vaeom-certs)`, demande, conf: conf ?? confOuNull() };
+  } finally {
     fs.closeSync(dfd);
-    if (e instanceof Refus) return { refus: e.message, demande, conf };
-    throw e;
   }
-  // La clé ne reste pas dans /var/lib/vaeom-certs/attente.
-  viderAttente(dfd);
-  fs.closeSync(dfd);
   const certTexte = (lireRoot(`${TRAVAIL}/${F_CERT}`) ?? Buffer.alloc(0)).toString("utf8");
   const cleTexte = (lireRoot(`${TRAVAIL}/${F_CLE}`) ?? Buffer.alloc(0)).toString("utf8");
   return { demande, conf, certTexte, cleTexte };
@@ -429,6 +472,7 @@ async function installer(ids, conf, demande, certTexte, cleTexte) {
   dossierRoot(CERT_DIR, 0o750);
   fs.chownSync(CERT_DIR, 0, ids.gidCaddy);
   dossierRoot(PRECEDENT, 0o700);
+  viderPrecedent(); // aucune sauvegarde d'une autre demande
   const ancienCert = lireRoot(CERT_FILE);
   const ancienneCle = lireRoot(KEY_FILE);
   const avaitFichiers = !!(ancienCert && ancienneCle);
@@ -439,6 +483,9 @@ async function installer(ids, conf, demande, certTexte, cleTexte) {
   const nouvelEnv = caddyEnvFichiers(conf.texte);
   const envChange = nouvelEnv !== conf.texte;
   if (envChange) ecrireAtomique(`${PRECEDENT}/caddy.env`, conf.texte, 0o600, 0, 0);
+  // Manifeste EN DERNIER, avant tout changement : sa présence (même identifiant que l'état « en_cours ») dit qu'une
+  // sauvegarde complète existe et que la configuration en place a pu changer (reprise après interruption, main()).
+  ecrireAtomique(`${PRECEDENT}/${F_MANIFESTE}`, JSON.stringify({ id: demande.id, avaitFichiers, envChange }), 0o600, 0, 0);
   const ancienneEmpreinte = avaitFichiers && conf.mode === "fichiers" ? (resumeFichier()?.empreinte ?? null) : null;
 
   const retour = async (raison) => {
@@ -479,9 +526,69 @@ async function installer(ids, conf, demande, certTexte, cleTexte) {
   } catch (e) {
     return await retour(`erreur pendant l'installation : ${String(e?.message ?? e).slice(0, 200)}`);
   }
-  // Ancienne clé effacée de la sauvegarde : seule la configuration en service reste.
-  for (const nom of [F_CERT, F_CLE, "caddy.env"]) fs.rmSync(`${PRECEDENT}/${nom}`, { force: true });
+  // Sauvegarde effacée par main() APRÈS l'écriture de l'état final (une interruption avant reste ainsi réparable).
   return { ...base, etat: "installe", raison: null, actuel: await actuel(lireConf()) };
+}
+
+/** Sauvegarde effacée (ancienne clé comprise) : appelé quand la configuration en service est connue et stable. */
+function viderPrecedent() {
+  for (const nom of [F_MANIFESTE, F_CERT, F_CLE, "caddy.env"]) {
+    try {
+      fs.rmSync(`${PRECEDENT}/${nom}`, { force: true });
+    } catch (e) {
+      log(`effacement de precedent/${nom} impossible : ${e.code ?? e.message}`);
+    }
+  }
+}
+
+/**
+ * Reprise d'un traitement interrompu (« en_cours » trouvé au lancement) : la sauvegarde de CETTE demande (manifeste)
+ * est restaurée (fichiers, ou leur absence, et anciennes lignes VAEOM_TLS* de caddy.env), Caddy est rechargé et
+ * contrôlé ; l'état devient « retour_arriere » (raison : interruption), ou « echec_critique » si l'ancienne
+ * configuration ne repart pas. Sans manifeste : rien n'avait changé, rien n'est restauré.
+ */
+async function reprendre(ids, precedent) {
+  let manifeste = null;
+  try {
+    manifeste = lireRoot(`${PRECEDENT}/${F_MANIFESTE}`);
+  } catch (e) {
+    log(`manifeste de la sauvegarde illisible : ${e.message}`);
+  }
+  const plan = planReprise(precedent, manifeste);
+  if (!plan) return;
+  log("reprise après interruption", { id: plan.id, restaurer: !!plan.restaurer });
+  const base = { id: plan.id, avertissements: [], certificat: precedent.certificat ?? null };
+  let etat = { ...base, etat: "retour_arriere", raison: plan.raison };
+  if (plan.restaurer) {
+    try {
+      if (plan.restaurer.avaitFichiers) {
+        const cert = lireRoot(`${PRECEDENT}/${F_CERT}`);
+        const cle = lireRoot(`${PRECEDENT}/${F_CLE}`);
+        if (!cert || !cle) throw new Error("sauvegarde incomplète");
+        ecrireAtomique(CERT_FILE, cert, 0o640, 0, ids.gidCaddy);
+        ecrireAtomique(KEY_FILE, cle, 0o640, 0, ids.gidCaddy);
+      } else {
+        fs.rmSync(CERT_FILE, { force: true });
+        fs.rmSync(KEY_FILE, { force: true });
+      }
+      if (plan.restaurer.envChange) {
+        const env = lireRoot(`${PRECEDENT}/caddy.env`);
+        if (!env) throw new Error("caddy.env absent de la sauvegarde");
+        ecrireAtomique(CADDY_ENV, env, 0o640, 0, ids.gidCaddy);
+      }
+      await recharger();
+      const ko = await controler(lireConf().domaine, null);
+      if (ko) etat = { ...base, etat: "echec_critique", raison: `${plan.raison}, mais elle ne repart pas (${ko}) : intervention console requise (sudo bash install.sh)` };
+    } catch (e) {
+      log("ÉCHEC CRITIQUE pendant la reprise", { erreur: String(e?.message ?? e) });
+      etat = { ...base, etat: "echec_critique", raison: `interruption pendant l'installation ; restauration impossible (${String(e?.message ?? e).slice(0, 200)}) : intervention console requise (sudo bash install.sh)` };
+    }
+  }
+  const conf = confOuNull();
+  ecrireEtat({ ...etat, actuel: conf ? await actuel(conf) : (precedent.actuel ?? null) }, ids.gidVaeom);
+  log(`résultat de la reprise : ${etat.etat}`, { id: plan.id, raison: etat.raison });
+  if (etat.etat === "retour_arriere") viderPrecedent();
+  else process.exitCode = 2;
 }
 
 async function main() {
@@ -494,48 +601,58 @@ async function main() {
   };
   dossierRoot(ETAT_DIR, 0o750);
   fs.chownSync(ETAT_DIR, 0, ids.gidVaeom);
-  if (!prendreVerrou()) {
-    log("traitement déjà en cours : rien à faire");
-    return;
-  }
+  // Pas de verrou fichier : systemd ne lance jamais deux fois à la fois ce service oneshot. Ancien verrou retiré.
+  fs.rmSync(ANCIEN_VERROU, { force: true });
   try {
+    // 1. Reprise d'un traitement interrompu (arrêt de la machine, délai dépassé) : lancé aussi au démarrage (WantedBy).
+    const precedent = lireEtat();
+    if (precedent?.etat === "en_cours") await reprendre(ids, precedent);
+    else if (precedent?.etat !== "echec_critique") viderPrecedent(); // sauvegarde laissée par une version antérieure
+    // 2. Demande en attente, ou relevé du certificat en place.
     const t = await traiter(ids);
     if (t.rien) {
-      // Aucune demande : relevé du certificat en place seulement (installation, redémarrage).
-      const precedent = lireEtat();
-      // Un « en_cours » sans demande vient d'un traitement interrompu (arrêt, délai dépassé) : il ne bloque pas l'interface.
-      const interrompu = precedent?.etat === "en_cours";
-      ecrireEtat({ etat: interrompu ? "refuse" : (precedent?.etat ?? "aucune"), id: precedent?.id ?? null, raison: interrompu ? "traitement interrompu (journalctl -u vaeom-certs) : vérifier le certificat en place, puis recommencer" : (precedent?.raison ?? null), avertissements: precedent?.avertissements ?? [], certificat: precedent?.certificat ?? null, actuel: await actuel(t.conf) }, ids.gidVaeom);
+      const avant = lireEtat();
+      ecrireEtat({ etat: avant?.etat ?? "aucune", id: avant?.id ?? null, raison: avant?.raison ?? null, avertissements: avant?.avertissements ?? [], certificat: avant?.certificat ?? null, actuel: await actuel(t.conf) }, ids.gidVaeom);
       log("relevé du certificat en place effectué");
       return;
     }
     let etat;
     if (t.refus) {
-      etat = { etat: "refuse", id: t.demande?.id ?? null, raison: t.refus, avertissements: [], certificat: null, actuel: await actuel(t.conf) };
+      etat = { etat: "refuse", id: t.demande?.id ?? null, raison: t.refus, avertissements: [], certificat: null, actuel: t.conf ? await actuel(t.conf) : (lireEtat()?.actuel ?? null) };
     } else {
       etat = await installer(ids, t.conf, t.demande, t.certTexte, t.cleTexte);
       if (!etat.actuel) etat.actuel = await actuel(lireConf());
     }
     ecrireEtat(etat, ids.gidVaeom);
     log(`résultat : ${etat.etat}`, { id: etat.id ?? null, raison: etat.raison ?? null, empreinte: etat.certificat?.empreinte ?? null, fin: etat.certificat?.fin ?? null });
+    // État final écrit : la sauvegarde (ancienne clé comprise) n'a plus d'usage, sauf après un échec critique.
     if (etat.etat === "echec_critique") process.exitCode = 2;
+    else viderPrecedent();
   } catch (e) {
-    // Erreur imprévue : jamais d'état « en_cours » laissé derrière soi.
+    // Erreur imprévue : jamais d'état « en_cours » laissé derrière soi ; la configuration d'avant est restaurée si la
+    // sauvegarde de cette demande existe (même chemin qu'une reprise après interruption).
     log("erreur interne", { erreur: String(e?.message ?? e).slice(0, 300) });
     try {
       const precedent = lireEtat();
-      if (precedent?.etat === "en_cours") ecrireEtat({ etat: "refuse", id: precedent.id ?? null, raison: "erreur interne du composant d'installation (journalctl -u vaeom-certs)", avertissements: [], certificat: null, actuel: precedent?.actuel ?? null }, ids.gidVaeom);
+      if (precedent?.etat === "en_cours") await reprendre(ids, precedent);
     } catch {
-      // État impossible à écrire : la cause est dans le journal.
+      try {
+        const precedent = lireEtat();
+        if (precedent?.etat === "en_cours") ecrireEtat({ etat: "refuse", id: precedent.id ?? null, raison: "erreur interne du composant d'installation (journalctl -u vaeom-certs)", avertissements: [], certificat: null, actuel: precedent?.actuel ?? null }, ids.gidVaeom);
+      } catch {
+        // État impossible à écrire : la cause est dans le journal.
+      }
     }
-    process.exitCode = 1;
+    process.exitCode = process.exitCode === 2 ? 2 : 1;
   } finally {
     viderTravail();
-    fs.rmSync(VERROU, { force: true });
   }
 }
 
-main().catch((e) => {
-  console.error(`erreur : ${String(e?.message ?? e)}`);
-  process.exitCode = 1;
-});
+// Lancé directement (vaeom-certs.service) : traitement. Importé (tests) : rien n'est exécuté.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e) => {
+    console.error(`erreur : ${String(e?.message ?? e)}`);
+    process.exitCode = 1;
+  });
+}

@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getCACertificates } from "node:tls";
 import type { FastifyInstance } from "fastify";
 import type { CertificatEtat, CertificatAnalyse } from "@vaeom/shared";
 import { z } from "zod";
-import { analyser, type Analyse } from "../../../deploy/certs/verif.mjs";
+import { analyser, perime, type Analyse } from "../../../deploy/certs/verif.mjs";
 import { audit } from "./audit.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
@@ -118,6 +118,25 @@ function attenteDisponible(attente: string): boolean {
   }
 }
 
+/**
+ * Restes d'une demande abandonnée (jamais prise en charge depuis plus de 10 minutes) : les trois noms fixes sont effacés
+ * avant un nouveau dépôt. lstat d'abord (jamais suivi) ; un vrai dossier est effacé récursivement, tout le reste
+ * (fichier, lien) est effacé lui-même.
+ */
+function viderRestes(attente: string) {
+  for (const nom of [F_CERT, F_CLE, F_DEMANDE]) {
+    const p = join(attente, nom);
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) rmSync(p, { recursive: true, force: true });
+    else rmSync(p, { force: true });
+  }
+}
+
 /** Écriture d'un nom fixe : fichier temporaire exclusif (0600), puis renommage atomique. */
 function deposer(attente: string, nom: string, contenu: string) {
   const tmp = join(attente, `.${nom}.${randomBytes(6).toString("hex")}`);
@@ -162,12 +181,15 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     let attenteDepuis: string | null = null;
     if (composant) {
       try {
-        attenteDepuis = statSync(join(attente, F_DEMANDE)).mtime.toISOString();
+        attenteDepuis = lstatSync(join(attente, F_DEMANDE)).mtime.toISOString();
       } catch {
         attenteDepuis = null;
       }
     }
-    return { composant, attente: attenteDepuis !== null, attenteDepuis, etat, domaine };
+    // Délais bornés : un « en_cours » ou une demande sans nouvelle depuis plus de 10 minutes ne bloque plus rien.
+    const demandeAbandonnee = attenteDepuis !== null && perime(attenteDepuis);
+    const interrompu = (etat?.etat === "en_cours" && perime(etat.maj)) || demandeAbandonnee;
+    return { composant, attente: attenteDepuis !== null && !demandeAbandonnee, attenteDepuis, interrompu, etat, domaine };
   };
 
   const analyse = (b: z.infer<typeof Depot>, etat: EtatFichier | null): Analyse =>
@@ -202,10 +224,12 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (!attenteDisponible(attente)) throw new HttpError(412, "Composant d'installation absent : relancer deploy/install.sh sur le serveur (voir la documentation)");
     const etat = lireEtatCertificat(dir);
     if (!etat?.actuel) throw new HttpError(412, "Composant d'installation pas encore prêt : état du certificat en place inconnu");
-    if (etat.etat === "en_cours" || etatPublic().attente) throw new HttpError(409, "Une demande est déjà en cours de traitement");
+    const pub = etatPublic();
+    if ((etat.etat === "en_cours" && !perime(etat.maj)) || pub.attente) throw new HttpError(409, "Une demande est déjà en cours de traitement");
     const a = analyse(b, etat);
     if (!a.ok || !a.resume || !a.fullchain || !a.cle) throw new HttpError(400, `Certificat refusé : ${a.erreurs.join(" ; ")}`);
     const id = randomBytes(24).toString("base64url");
+    if (pub.attenteDepuis !== null) viderRestes(attente); // demande abandonnée (plus de 10 minutes) : remplacée
     // Certificat et clé d'abord, la demande EN DERNIER (son apparition déclenche vaeom-certs.path).
     deposer(attente, F_CERT, a.fullchain);
     deposer(attente, F_CLE, a.cle);

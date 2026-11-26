@@ -398,3 +398,60 @@ export function caddyEnvFichiers(texte) {
   if (!key) out.push(`VAEOM_TLS_KEY="${KEY_FILE}"`);
   return `${out.join("\n")}\n`;
 }
+
+/**
+ * Délai au-delà duquel un traitement « en_cours » (ou une demande jamais prise en charge) est tenu pour interrompu.
+ * Le pire cas d'un traitement est de 5 minutes (TimeoutStartSec=300 de vaeom-certs.service).
+ */
+export const PERIME_MS = 10 * 60 * 1000;
+
+/**
+ * Instant périmé : plus de PERIME_MS dans le passé, ou illisible (jamais tenu pour récent). Un instant dans le futur
+ * (horloge recalée) n'est pas périmé.
+ * @param {string|null|undefined} instant
+ * @param {number} [maintenant]
+ */
+export function perime(instant, maintenant = Date.now()) {
+  const t = typeof instant === "string" ? Date.parse(instant) : Number.NaN;
+  return Number.isNaN(t) || maintenant - t > PERIME_MS;
+}
+
+/**
+ * Manifeste de la sauvegarde (precedent/manifeste.json), écrit par le composant root APRÈS la copie de la configuration
+ * en place et AVANT tout changement : {"id","avaitFichiers","envChange"}. null s'il est illisible ou d'une autre demande.
+ * @param {Buffer|string|null} brut
+ * @param {string|null} id
+ */
+export function lireManifeste(brut, id) {
+  if (!brut || !id) return null;
+  try {
+    const m = JSON.parse(Buffer.isBuffer(brut) ? brut.toString("utf8") : String(brut));
+    if (!m || typeof m !== "object" || Object.keys(m).sort().join(",") !== "avaitFichiers,envChange,id") return null;
+    if (m.id !== id || typeof m.avaitFichiers !== "boolean" || typeof m.envChange !== "boolean") return null;
+    return { avaitFichiers: m.avaitFichiers, envChange: m.envChange };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reprise au lancement du composant root (systemd sérialise ses lancements : un « en_cours » trouvé au lancement vient
+ * toujours d'un traitement interrompu : arrêt de la machine, délai dépassé, processus tué).
+ * - null : rien à reprendre ;
+ * - restaurer = null : interrompu avant tout changement (pas de manifeste de cette demande) ; rien à restaurer ;
+ * - restaurer = manifeste : interrompu pendant l'installation ; precedent/ est restauré, Caddy rechargé.
+ * @param {{ etat?: unknown, id?: unknown } | null} etat
+ * @param {Buffer|string|null} manifeste
+ */
+export function planReprise(etat, manifeste) {
+  if (!etat || etat.etat !== "en_cours") return null;
+  const id = typeof etat.id === "string" ? etat.id : null;
+  const restaurer = lireManifeste(manifeste, id);
+  return {
+    id,
+    restaurer,
+    raison: restaurer
+      ? "interruption pendant l'installation : configuration précédente restaurée"
+      : "interruption avant l'installation : configuration en place inchangée",
+  };
+}

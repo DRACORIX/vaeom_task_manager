@@ -81,11 +81,12 @@ export function Certificate() {
     // Suivi en direct tant qu'une demande attend ou est traitée par le composant root.
     refetchInterval: (query) => {
       const d = query.state.data as CertificatEtat | undefined;
-      return d && (d.attente || d.etat?.etat === "en_cours") ? 2000 : false;
+      return d && (d.attente || (d.etat?.etat === "en_cours" && !d.interrompu)) ? 2000 : false;
     },
   });
   const s = q.data;
-  const occupe = !!s && (s.attente || s.etat?.etat === "en_cours");
+  // Un traitement interrompu (plus de 10 minutes sans nouvelle) ne bloque plus le dépôt : le serveur le tient pour périmé.
+  const occupe = !!s && (s.attente || (s.etat?.etat === "en_cours" && !s.interrompu));
   const bloque = s?.attente && s.attenteDepuis && q.dataUpdatedAt - Date.parse(s.attenteDepuis) > 120_000 && s.etat?.etat !== "en_cours";
   const res = s?.etat ? RESULTAT[s.etat.etat] : null;
   const actuel = s?.etat?.actuel;
@@ -125,7 +126,7 @@ export function Certificate() {
             <>
               <p role="status" className={`flex items-center gap-2 text-sm font-medium ${res.ton}`}>
                 {occupe ? <LoaderCircle aria-hidden className="size-4 animate-spin [animation-duration:2s]" strokeWidth={1.5} /> : s.etat.etat === "installe" ? <CircleCheck aria-hidden className="size-4" strokeWidth={1.5} /> : null}
-                {s.attente && s.etat.etat !== "en_cours" ? "Demande déposée, en attente de prise en charge…" : res.texte}
+                {s.interrompu ? "Traitement interrompu : relancez le dépôt" : s.attente && s.etat.etat !== "en_cours" ? "Demande déposée, en attente de prise en charge…" : res.texte}
               </p>
               {bloque && <p className="text-sm text-danger">La demande n'est pas prise en charge : vérifier le composant sur le serveur (<code>vaeom journaux certs</code>).</p>}
               {s.etat.raison && <p className="text-sm">{s.etat.raison}</p>}

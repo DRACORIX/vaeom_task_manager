@@ -1,5 +1,7 @@
 # Vaeom Task Manager : installation d'un certificat déposé depuis l'administration (ADR-008), installée par
-# deploy/install.sh. Composant root MINIMAL, démarré par vaeom-certs.path (jamais par l'application elle-même).
+# deploy/install.sh. Composant root MINIMAL, démarré par vaeom-certs.path (jamais par l'application elle-même) et au
+# démarrage de la machine (reprise d'un traitement interrompu par un arrêt : configuration d'avant restaurée).
+# Pas de verrou fichier : systemd ne lance jamais deux fois à la fois un service oneshot.
 # Programme : /usr/local/libexec/vaeom-certs/ (root:root, copié par install.sh depuis SON miroir des sources) ; jamais
 # /opt/vaeom (écrit par l'updater). Il ne change qu'en relançant install.sh.
 # Sans demande en attente : relève seulement le certificat en place (résumé public dans /var/lib/vaeom-certs/etat.json).
@@ -57,3 +59,7 @@ CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_NET_BIND_SERVICE
 AmbientCapabilities=
 MemoryMax=192M
 TasksMax=32
+
+[Install]
+# Au démarrage : reprise d'un traitement interrompu, puis relevé du certificat en place.
+WantedBy=multi-user.target
