@@ -10,6 +10,7 @@ import { type Db, now, tx } from "./db.js";
 import { seedTeamLabels } from "./labels.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { displayName } from "./users.js";
+import { endSeriesOf } from "./recurrence.js";
 
 type MemberRow = { user_id: number; role: "responsable" | "membre"; perms: number };
 
@@ -153,6 +154,8 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
       ).run(id, userId, b.role, perms, now());
       sweepAssignments(db, { taskIds: assignmentTasksOf(db, userId) }); // droit « voir » retiré : ses attributions dans l'équipe tombent
       if (prev && hasPerm(prev.perms, "voir") && !hasPerm(perms, "voir")) lostTeamAccess(db, id, [userId]);
+      // Sans « Ajouter », ses séries dans l'équipe s'arrêtent : plus aucune occurrence créée en son nom.
+      if (!hasPerm(perms, "ajouter")) endSeriesOf(db, req, { ownerId: userId, teamId: id }, "auteur sans le droit « Ajouter »");
       // La personne est prévenue (cloche, temps réel), sauf si elle change ses propres droits (notify l'ignore alors).
       // Nom de l'équipe figé dans la notification, comme pour une invitation.
       if (change) notify(db, userId, "droits", { actor: req.user!.id, teamId: id, detail: `${change}|${teamOr404(db, id).name}` });
@@ -174,6 +177,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
       db.prepare("DELETE FROM team_members WHERE team_id=? AND user_id=?").run(id, userId);
       sweepAssignments(db, { taskIds: assignmentTasksOf(db, userId) }); // seulement les tâches où il est partie
       lostTeamAccess(db, id, [userId]);
+      endSeriesOf(db, req, { ownerId: userId, teamId: id }, "auteur retiré de l'équipe");
     });
     audit(db, req, "equipe.membre_retire", `${t.name} : utilisateur ${userId}`);
     return detail(db, id);

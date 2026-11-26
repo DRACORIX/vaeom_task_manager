@@ -32,6 +32,24 @@ export const canArchiveOf = canCancelOf;
 /** Peut cocher : qui peut modifier la tâche, ou une personne attribuée (comme pour la marquer « fait ») ; jamais archivée. */
 export const canCheckOf = (r: RightsRow, uid: number, isAssignee: boolean) => !r.archived_at && (hasPerm(permsOf(r, uid), "modifier") || isAssignee);
 
+/**
+ * Gérer une série (ADR-009), même règle que pour ses tâches :
+ * - série personnelle : son propriétaire seul ;
+ * - série d'équipe, auteur : « Ajouter » dans l'équipe pour tout (modifier les suivantes, supprimer, arrêter) ;
+ * - série d'équipe d'un autre : supprimer ou arrêter = « Supprimer » ; « et les suivantes » retire des occurrences
+ *   (fin raccourcie, moins de dates) : « Modifier » + « Ajouter » + « Supprimer ».
+ * `teamPerms` = droits de uid dans l'équipe de la série (0 s'il n'en est plus membre actif).
+ */
+export function seriesRightsOf(s: { owner_id: number; team_id: number | null }, uid: number, teamPerms: number) {
+  if (s.team_id === null) return { canEdit: s.owner_id === uid, canDelete: s.owner_id === uid };
+  if (s.owner_id === uid) {
+    const add = hasPerm(teamPerms, "ajouter");
+    return { canEdit: add, canDelete: add };
+  }
+  const del = hasPerm(teamPerms, "supprimer");
+  return { canEdit: del && hasPerm(teamPerms, "modifier") && hasPerm(teamPerms, "ajouter"), canDelete: del };
+}
+
 /** Indicateurs envoyés au client (il ne fait qu'afficher ; chaque route revérifie). */
 export function flagsOf(r: RightsRow, uid: number, isAssignee: boolean) {
   const p = permsOf(r, uid);

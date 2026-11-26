@@ -18,7 +18,7 @@ import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
 import { STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
-import { acceptFollowing, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
+import { acceptFollowing, guardNewSeries, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
@@ -417,7 +417,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     assignable(b.teamId, assignees);
     checkLabels(b.teamId, uid, b.labelIds, uid);
     // Tâche récurrente : calée sur la première date de la règle (ADR-009).
-    if (b.recurrence) prepareSeries(db, b, uid);
+    if (b.recurrence) {
+      guardNewSeries(db, uid, b.teamId); // débit propre et plafond des séries actives
+      prepareSeries(db, b, uid);
+    }
     const tz = timezone(db);
     const c = columns(b, tz);
     const reminders = normalize(b.reminders, tz);
@@ -478,6 +481,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (timingChanged) need(r, uid, "replanifier");
     if ("teamId" in p && p.teamId !== r.team_id) {
       if (r.owner_id !== uid) throw new HttpError(403, "Seul l'auteur déplace une tâche vers un autre calendrier");
+      // Sortir une tâche de son équipe la retire du calendrier de l'équipe : même droit que la supprimer (sinon, sortie
+      // puis suppression dans le calendrier personnel contourneraient « Supprimer »).
+      if (r.team_id !== null && !canDeleteOf(r, uid)) throw new HttpError(403, "Droit insuffisant : sortir votre tâche de l'équipe demande le droit « Ajouter » dans cette équipe");
       if (p.teamId) requireTeamPerm(p.teamId, uid, "ajouter");
     }
     const pick = <K extends keyof Timing>(k: K): Timing[K] => (p[k] !== undefined ? (p[k] as Timing[K]) : cur[k]);
@@ -524,7 +530,14 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       // Terminée (faite ou annulée) : le délai d'archivage commence ; rouverte : elle sort des archives.
       archiveTransition(db, id, r.owner_id, r.status === "fait" || !!r.cancelled_at, status === "fait" || (p.cancelled === undefined ? !!r.cancelled_at : p.cancelled), ts);
       if (labelIds) setLabels(id, labelIds);
-      if (nextTeam !== r.team_id) dropForeignLabels(id, nextTeam, r.owner_id);
+      if (nextTeam !== r.team_id) {
+        dropForeignLabels(id, nextTeam, r.owner_id);
+        // Occurrence changée de calendrier : elle sort de sa série (sa date n'est pas recréée) ; la série ne la touche plus.
+        if (r.series_id) {
+          rememberSkip(db, id);
+          db.prepare("UPDATE tasks SET series_id=NULL, series_date=NULL WHERE id=?").run(id);
+        }
+      }
       const added = assigneesChanged && wanted ? setAssignees(id, wanted, uid, before) : [];
       // Changement de calendrier : une attribution ne suit que si la personne est membre active du nouveau calendrier avec « voir ».
       sweepAssignments(db, { taskId: id });

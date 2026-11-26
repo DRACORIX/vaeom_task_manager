@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
-  ALL_PERMS, MAX_ASSIGNEES, type OffDay, Recurrence, SERIES_MAX_DATE, SeriesEdit, type SeriesInfo, type SeriesPreview, SeriesPreviewInput, type TaskInput,
+  MAX_ASSIGNEES, type OffDay, Recurrence, SERIES_MAX_DATE, SeriesEdit, type SeriesInfo, type SeriesPreview, SeriesPreviewInput, type TaskInput,
   dayNumber, fromDayNumber, hasPerm, holidaysBetween, isoWeekday, recurrenceDates, recurrenceProblem, recurrenceSummary, seriesUntil,
 } from "@vaeom/shared";
 import type { z } from "zod";
@@ -12,6 +12,7 @@ import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { prefsOf } from "./prefs.js";
 import { holidayConfig, timezone } from "./settings.js";
 import { columns, fireAt } from "./tasks.js";
+import { seriesRightsOf } from "./task-rights.js";
 import { memberOf } from "./teams.js";
 import { toLocal } from "./time.js";
 
@@ -29,6 +30,11 @@ export const MAX_PAST_DAYS = 31;
 export const MAX_PER_PASS = 150;
 const SWEEP_BATCH = 100; // séries par lot
 const SWEEP_MAX_BATCHES = 10; // au plus 1 000 séries par passage ; le reste au passage suivant
+/** Séries actives au plus : par personne (séries personnelles), par équipe. Au-delà : 409. */
+export const MAX_SERIES_PERSONAL = 50;
+export const MAX_SERIES_TEAM = 200;
+/** Créations de série et « et les suivantes » : au plus SERIES_RATE.max par personne et par fenêtre glissante. */
+export const SERIES_RATE = { max: 20, windowMs: 10 * 60_000 };
 /** Jours non travaillés d'une série d'équipe : samedi et dimanche (les préférences sont personnelles). */
 export const TEAM_OFF_DAYS = [6, 7];
 
@@ -125,6 +131,61 @@ export function prepareSeries(db: Db, b: In, ownerId: number): Recurrence {
     b.date = first;
   }
   return rule;
+}
+
+// Compteur en mémoire, par base (une instance = un processus) et par personne : chaque écriture de série en crée jusqu'à
+// MAX_PER_PASS tâches, la limite globale par adresse ne suffit pas.
+const seriesHits = new WeakMap<Db, Map<number, number[]>>();
+/** Limite de débit propre aux séries (création, « et les suivantes ») : 429 au-delà. */
+export function seriesRate(db: Db, uid: number, at = Date.now()) {
+  let m = seriesHits.get(db);
+  if (!m) seriesHits.set(db, (m = new Map()));
+  const recent = (m.get(uid) ?? []).filter((t) => t > at - SERIES_RATE.windowMs);
+  if (recent.length >= SERIES_RATE.max) {
+    m.set(uid, recent);
+    throw new HttpError(429, "Trop de séries créées ou modifiées en peu de temps : réessayez dans quelques minutes");
+  }
+  recent.push(at);
+  m.set(uid, recent);
+}
+
+/** Nouvelle série (création d'une tâche récurrente) : limite de débit, puis plafond des séries actives (409). */
+export function guardNewSeries(db: Db, uid: number, teamId: number | null) {
+  seriesRate(db, uid);
+  if (teamId) {
+    const n = (db.prepare("SELECT count(*) n FROM task_series WHERE team_id=? AND ended_at IS NULL").get(teamId) as { n: number }).n;
+    if (n >= MAX_SERIES_TEAM) throw new HttpError(409, `Cette équipe a déjà ${MAX_SERIES_TEAM} tâches récurrentes actives : arrêtez-en une avant d'en créer une autre`);
+  } else {
+    const n = (db.prepare("SELECT count(*) n FROM task_series WHERE owner_id=? AND team_id IS NULL AND ended_at IS NULL").get(uid) as { n: number }).n;
+    if (n >= MAX_SERIES_PERSONAL) throw new HttpError(409, `Vous avez déjà ${MAX_SERIES_PERSONAL} tâches récurrentes personnelles actives : arrêtez-en une avant d'en créer une autre`);
+  }
+}
+
+/**
+ * Auteur encore habilité à faire vivre sa série : compte actif ; série d'équipe : membre avec « Ajouter ». Sinon la
+ * série est arrêtée (plus aucune occurrence générée au nom d'une personne qui n'en a plus le droit).
+ */
+function ownerAllowed(db: Db, s: Pick<SeriesRow, "owner_id" | "team_id">): boolean {
+  const u = db.prepare("SELECT disabled_at FROM users WHERE id=?").get(s.owner_id) as { disabled_at: string | null } | undefined;
+  if (!u || u.disabled_at) return false;
+  if (s.team_id === null) return true;
+  return hasPerm(memberOf(db, s.team_id, s.owner_id)?.perms ?? 0, "ajouter");
+}
+
+/**
+ * Arrête les séries actives de cette personne (d'une équipe seulement si `teamId` est donné) : retrait d'un membre,
+ * perte de « Ajouter », compte désactivé. Les occurrences déjà créées restent. Dans la transaction de l'appelant.
+ * Audit : identifiants seulement.
+ */
+export function endSeriesOf(db: Db, req: FastifyRequest | null, w: { ownerId: number; teamId?: number }, why: string) {
+  const rows = (w.teamId === undefined
+    ? db.prepare("SELECT id FROM task_series WHERE owner_id=? AND ended_at IS NULL").all(w.ownerId)
+    : db.prepare("SELECT id FROM task_series WHERE owner_id=? AND team_id=? AND ended_at IS NULL").all(w.ownerId, w.teamId)) as { id: number }[];
+  if (!rows.length) return 0;
+  const ts = now();
+  db.prepare("UPDATE task_series SET ended_at=?, updated_at=? WHERE id IN (SELECT value FROM json_each(?))").run(ts, ts, JSON.stringify(rows.map((r) => r.id)));
+  for (const r of rows) audit(db, req, "tache.serie_arretee", `série #${r.id} : ${why}`);
+  return rows.length;
 }
 
 /** Étiquettes et personnes du modèle encore valables (une requête chacune) ; état d'attribution de chaque personne. */
@@ -252,7 +313,10 @@ export function acceptFollowing(db: Db, taskId: number, userId: number) {
       WHERE t.id = ?2 AND t.series_id IS NOT NULL AND k.archived_at IS NULL AND k.status <> 'fait')`).run(userId, taskId);
 }
 
-/** Balayage : prolonge les séries en retard sur l'horizon, par lots bornés, une transaction courte par série. */
+/**
+ * Balayage : prolonge les séries en retard sur l'horizon, par lots bornés, une transaction courte par série. Une série
+ * dont l'auteur est désactivé, ou n'a plus « Ajouter » dans l'équipe, est arrêtée au lieu d'être prolongée.
+ */
 export function sweepSeries(db: Db, at = new Date(), onError?: (e: unknown) => void): number {
   const tz = timezone(db);
   const today = todayAt(tz, at);
@@ -266,7 +330,13 @@ export function sweepSeries(db: Db, at = new Date(), onError?: (e: unknown) => v
     const rows = stmt.all(horizon, JSON.stringify(failed)) as SeriesRow[];
     for (const s of rows) {
       try {
-        created.push(...tx(db, () => extendSeries(db, s, tz, today)));
+        created.push(...tx(db, () => {
+          if (ownerAllowed(db, s)) return extendSeries(db, s, tz, today);
+          const ts = now();
+          db.prepare("UPDATE task_series SET ended_at=?, updated_at=? WHERE id=? AND ended_at IS NULL").run(ts, ts, s.id);
+          audit(db, null, "tache.serie_arretee", `série #${s.id} : auteur désactivé ou sans « Ajouter »`);
+          return [];
+        }));
       } catch (e) {
         failed.push(s.id); // reprise au passage suivant ; les autres séries avancent
         onError?.(e);
@@ -294,13 +364,18 @@ export function startSeriesSweeper(db: Db, onError: (e: unknown) => void, everyM
 }
 
 /** Occurrence encore « non commencée » : à faire, ni annulée ni archivée, jamais modifiée depuis sa génération. */
+/**
+ * Défense en profondeur : une occurrence sortie du calendrier de sa série (autre équipe, autre propriétaire) n'est jamais
+ * touchée par les routes de la série (elle en sort d'ailleurs à ce moment-là : series_id remis à NULL).
+ */
+const sameCal = (team: number, owner: number) => `team_id IS ?${team} AND owner_id = ?${owner}`;
 const UNTOUCHED = "status = 'a_faire' AND cancelled_at IS NULL AND archived_at IS NULL AND updated_at = created_at";
 
 export async function seriesRoutes(app: FastifyInstance, db: Db) {
   /**
    * Série vue par uid : même visibilité que ses tâches (auteur, équipe avec « voir », calendrier personnel partagé avec
-   * « voir »). Gérer la série : calendrier personnel = son propriétaire seul ; équipe = membre actif avec « Modifier » et
-   * « Ajouter » (modifier les suivantes), « Supprimer » (supprimer les suivantes, arrêter).
+   * « voir »). Gérer la série : règle de seriesRightsOf (task-rights.ts) ; personnelle = son propriétaire seul ; équipe =
+   * l'auteur avec « Ajouter », une autre personne avec « Supprimer » (plus « Modifier » et « Ajouter » pour les suivantes).
    */
   const load = (id: number, uid: number) => {
     const s = db.prepare(`SELECT ${SERIES_COLS} FROM task_series s
@@ -309,12 +384,11 @@ export async function seriesRoutes(app: FastifyInstance, db: Db) {
       WHERE s.id = ?2 AND (s.owner_id = ?1 OR (s.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (s.team_id IS NULL AND (sh.perms & 1) = 1))`).get(uid, id) as SeriesRow | undefined;
     if (!s) throw new HttpError(404, "Série introuvable");
     const m = s.team_id ? memberOf(db, s.team_id, uid) : null;
-    const active = s.team_id ? !!m && hasPerm(m.perms, "voir") : s.owner_id === uid;
-    const p = !active ? 0 : s.owner_id === uid ? ALL_PERMS : (m?.perms ?? 0);
-    return { s, canEdit: hasPerm(p, "modifier") && hasPerm(p, "ajouter"), canDelete: hasPerm(p, "supprimer") };
+    const tp = m && hasPerm(m.perms, "voir") ? m.perms : 0;
+    return { s, ...seriesRightsOf(s, uid, tp) };
   };
-  const pivotOf = (seriesId: number, taskId: number) => {
-    const t = db.prepare("SELECT id, series_date, status, cancelled_at, archived_at FROM tasks WHERE id=? AND series_id=?").get(taskId, seriesId) as
+  const pivotOf = (s: SeriesRow, taskId: number) => {
+    const t = db.prepare(`SELECT id, series_date, status, cancelled_at, archived_at FROM tasks WHERE id=?1 AND series_id=?2 AND ${sameCal(3, 4)}`).get(taskId, s.id, s.team_id, s.owner_id) as
       { id: number; series_date: string; status: string; cancelled_at: string | null; archived_at: string | null } | undefined;
     if (!t) throw new HttpError(404, "Cette tâche n'est pas une occurrence de la série");
     return t;
@@ -381,10 +455,11 @@ export async function seriesRoutes(app: FastifyInstance, db: Db) {
     const body = parse(SeriesEdit, req.body);
     const t = body.task as In;
     const { s, canEdit } = load(id, uid);
-    if (!canEdit) throw new HttpError(403, "Droit insuffisant : modifier la série demande « Modifier » et « Ajouter »");
+    seriesRate(db, uid);
+    if (!canEdit) throw new HttpError(403, s.team_id && s.owner_id !== uid ? "Droit insuffisant : modifier la série d'une autre personne demande « Modifier », « Ajouter » et « Supprimer »" : "Droit insuffisant : gérer votre série demande « Ajouter » dans l'équipe");
     if (s.ended_at) throw new HttpError(409, "Cette série est arrêtée");
     if ((t.teamId ?? null) !== s.team_id) throw new HttpError(400, "Une série reste dans son calendrier");
-    const pivot = pivotOf(s.id, body.from);
+    const pivot = pivotOf(s, body.from);
     if (pivot.status === "fait" || pivot.cancelled_at || pivot.archived_at) throw new HttpError(409, "Occurrence terminée : modifiez la série depuis une occurrence à venir");
     checkTemplate(s, t);
     const old = templateOfRow(s);
@@ -393,10 +468,10 @@ export async function seriesRoutes(app: FastifyInstance, db: Db) {
     const cut = minDate(pivot.series_date, t.date!);
     const ts = now();
     const r = tx(db, () => {
-      const drop = (db.prepare(`SELECT id FROM tasks WHERE series_id=?1 AND series_date >= ?2 AND (id = ?3 OR (${UNTOUCHED}))`).all(s.id, cut, pivot.id) as { id: number }[]).map((x) => x.id);
+      const drop = (db.prepare(`SELECT id FROM tasks WHERE series_id=?1 AND series_date >= ?2 AND ${sameCal(4, 5)} AND (id = ?3 OR (${UNTOUCHED}))`).all(s.id, cut, pivot.id, s.team_id, s.owner_id) as { id: number }[]).map((x) => x.id);
       dropTasks(drop);
       const next = insertSeries(db, { ownerId: s.owner_id, teamId: s.team_id, rule, tpl, first: t.date!, ts });
-      db.prepare("UPDATE tasks SET series_id=?1 WHERE series_id=?2 AND series_date >= ?3").run(next.id, s.id, cut);
+      db.prepare(`UPDATE tasks SET series_id=?1 WHERE series_id=?2 AND series_date >= ?3 AND ${sameCal(4, 5)}`).run(next.id, s.id, cut, s.team_id, s.owner_id);
       db.prepare("UPDATE task_series_skips SET series_id=?1 WHERE series_id=?2 AND series_date >= ?3").run(next.id, s.id, cut);
       db.prepare("UPDATE task_series SET until_date=?, ended_at=?, updated_at=? WHERE id=?").run(minDate(addDays(cut, -1), s.until_date), ts, ts, s.id);
       dropIfEmpty(s.id);
@@ -415,12 +490,12 @@ export async function seriesRoutes(app: FastifyInstance, db: Db) {
     const taskId = IdParam({ id: (req.params as { taskId: string }).taskId });
     const uid = req.user!.id;
     const { s, canDelete } = load(id, uid);
-    if (!canDelete) throw new HttpError(403, "Droit insuffisant : supprimer la série demande « Supprimer »");
-    const pivot = pivotOf(s.id, taskId);
+    if (!canDelete) throw new HttpError(403, s.team_id && s.owner_id === uid ? "Droit insuffisant : gérer votre série demande « Ajouter » dans l'équipe" : "Droit insuffisant : supprimer la série demande « Supprimer »");
+    const pivot = pivotOf(s, taskId);
     const ts = now();
     const removed = tx(db, () => {
-      const drop = (db.prepare("SELECT id FROM tasks WHERE series_id=?1 AND series_date >= ?2 AND (id = ?3 OR (status <> 'fait' AND archived_at IS NULL))")
-        .all(s.id, pivot.series_date, pivot.id) as { id: number }[]).map((x) => x.id);
+      const drop = (db.prepare(`SELECT id FROM tasks WHERE series_id=?1 AND series_date >= ?2 AND ${sameCal(4, 5)} AND (id = ?3 OR (status <> 'fait' AND archived_at IS NULL))`)
+        .all(s.id, pivot.series_date, pivot.id, s.team_id, s.owner_id) as { id: number }[]).map((x) => x.id);
       dropTasks(drop);
       db.prepare("UPDATE task_series SET until_date=?, ended_at=coalesce(ended_at, ?), updated_at=? WHERE id=?").run(minDate(addDays(pivot.series_date, -1), s.until_date), ts, ts, s.id);
       dropIfEmpty(s.id);
@@ -435,12 +510,12 @@ export async function seriesRoutes(app: FastifyInstance, db: Db) {
     const id = IdParam(req.params);
     const uid = req.user!.id;
     const { s, canDelete } = load(id, uid);
-    if (!canDelete) throw new HttpError(403, "Droit insuffisant : arrêter la série demande « Supprimer »");
+    if (!canDelete) throw new HttpError(403, s.team_id && s.owner_id === uid ? "Droit insuffisant : gérer votre série demande « Ajouter » dans l'équipe" : "Droit insuffisant : arrêter la série demande « Supprimer »");
     if (s.ended_at) throw new HttpError(409, "Cette série est déjà arrêtée");
     const today = todayAt(timezone(db));
     const ts = now();
     const removed = tx(db, () => {
-      const drop = (db.prepare(`SELECT id FROM tasks WHERE series_id=?1 AND series_date > ?2 AND ${UNTOUCHED}`).all(s.id, today) as { id: number }[]).map((x) => x.id);
+      const drop = (db.prepare(`SELECT id FROM tasks WHERE series_id=?1 AND series_date > ?2 AND ${sameCal(3, 4)} AND ${UNTOUCHED}`).all(s.id, today, s.team_id, s.owner_id) as { id: number }[]).map((x) => x.id);
       dropTasks(drop);
       db.prepare("UPDATE task_series SET until_date=?, ended_at=?, updated_at=? WHERE id=?").run(minDate(today, s.until_date), ts, ts, s.id);
       dropIfEmpty(s.id);

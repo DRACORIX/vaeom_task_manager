@@ -221,18 +221,23 @@ describe("tâches récurrentes : modifier, supprimer, arrêter", () => {
 });
 
 describe("tâches récurrentes : droits et attributions", () => {
-  it("équipe : ajouter pour créer, modifier + ajouter pour les suivantes, supprimer pour supprimer ou arrêter ; voir seulement = lecture", async () => {
-    const { app, db, alice, bob, zoe, eve, team } = await setup();
+  it("équipe : ajouter pour créer ; série d'un autre : modifier + ajouter + supprimer pour les suivantes, supprimer pour supprimer ou arrêter ; voir seulement = lecture", async () => {
+    const { app, db, admin, alice, bob, zoe, eve, team } = await setup();
     expect((await call(app, zoe, "POST", "/api/tasks", { title: "z", teamId: team.id, date: D(0), recurrence: daily })).statusCode).toBe(403);
     const t = (await call(app, alice, "POST", "/api/tasks", { title: "Équipe", teamId: team.id, date: D(0), recurrence: daily })).json();
     const list = occ(db, t.seriesId);
     expect((await call(app, zoe, "GET", `/api/series/${t.seriesId}`)).json()).toMatchObject({ canEdit: false, canDelete: false, summary: "Tous les jours" });
-    expect((await call(app, bob, "GET", `/api/series/${t.seriesId}`)).json()).toMatchObject({ canEdit: true, canDelete: false });
+    // Bob (voir, ajouter, modifier, replanifier) : « et les suivantes » retire des occurrences, « Supprimer » est exigé.
+    expect((await call(app, bob, "GET", `/api/series/${t.seriesId}`)).json()).toMatchObject({ canEdit: false, canDelete: false });
     expect((await call(app, eve, "GET", `/api/series/${t.seriesId}`)).statusCode).toBe(404);
     const task = { title: "Bob", teamId: team.id, date: D(2), recurrence: daily };
     expect((await call(app, zoe, "PUT", `/api/series/${t.seriesId}/suivantes`, { from: list[2]!.id, task })).statusCode).toBe(403);
     expect((await call(app, eve, "PUT", `/api/series/${t.seriesId}/suivantes`, { from: list[2]!.id, task })).statusCode).toBe(404);
+    expect((await call(app, bob, "PUT", `/api/series/${t.seriesId}/suivantes`, { from: list[2]!.id, task })).statusCode).toBe(403);
+    await call(app, admin, "PUT", `/api/teams/${team.id}/members/${idOf(db, "bob")}`, { role: "membre", perms: 1 | 2 | 4 | 8 | 16 });
+    expect((await call(app, bob, "GET", `/api/series/${t.seriesId}`)).json()).toMatchObject({ canEdit: true, canDelete: true });
     const r = (await call(app, bob, "PUT", `/api/series/${t.seriesId}/suivantes`, { from: list[2]!.id, task })).json();
+    await call(app, admin, "PUT", `/api/teams/${team.id}/members/${idOf(db, "bob")}`, { role: "membre", perms: 1 | 2 | 4 | 8 });
     expect(occ(db, r.seriesId)[0]).toMatchObject({ title: "Bob", series_date: D(2) });
     // La nouvelle série garde son propriétaire (l'autrice de la série).
     expect(db.prepare("SELECT owner_id FROM task_series WHERE id=?").get(r.seriesId)).toEqual({ owner_id: idOf(db, "alice") });

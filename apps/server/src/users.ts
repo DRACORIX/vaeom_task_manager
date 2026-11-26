@@ -8,6 +8,7 @@ import { adminFirstAccessPending, generatePassword } from "./bootstrap.js";
 import type { Config } from "./config.js";
 import { type Db, now, tx } from "./db.js";
 import { seedLabels } from "./labels.js";
+import { endSeriesOf } from "./recurrence.js";
 import { HttpError, IdParam, parse } from "./http.js";
 import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
@@ -145,6 +146,7 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
         sweepAssignments(db, { taskIds: assignmentTasksOf(db, id) }); // seulement les tâches où le compte est partie
         db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
         db.prepare("DELETE FROM team_invitations WHERE user_id=?").run(id);
+        endSeriesOf(db, req, { ownerId: id }, "compte désactivé"); // plus aucune occurrence créée en son nom
       });
       hubOf(db)?.closeUser(id); // flux temps réel coupés tout de suite
     } else if (action === "reactiver") {
