@@ -97,7 +97,7 @@ export function PickTask({ cal, calLabel, label, onPick, onClose }: {
   const ref = useRef<HTMLDialogElement>(null);
   const [q, setQ] = useState("");
   useEffect(() => ref.current?.showModal?.(), []);
-  const tasks = useQuery({ queryKey: ["tasks", "calendrier", cal.key], queryFn: () => api.tasks(cal.team ? { team: cal.team } : { owner: cal.owner }) });
+  const tasks = useQuery({ queryKey: ["tasks", "calendrier", cal.key, "ouvertes"], queryFn: () => api.tasks(cal.team ? { team: cal.team, ouvertes: 1 } : { owner: cal.owner, ouvertes: 1 }) });
   const want = fold(q.trim());
   const list = placeable(tasks.data ?? []).filter((t) => !want || fold(t.title).includes(want));
   const shown = list.slice(0, MAX_SHOWN);

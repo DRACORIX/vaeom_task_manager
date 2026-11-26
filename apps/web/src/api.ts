@@ -60,7 +60,7 @@ export const api = {
   uploadAvatar: (data: string) => req<Person>("PUT", "/api/auth/avatar", { data }),
   deleteAvatar: () => req<void>("DELETE", "/api/auth/avatar"),
   changePassword: (b: { current: string; next: string }) => req<void>("POST", "/api/auth/password", b),
-  tasks: (range: { from?: string; to?: string; team?: number; owner?: number } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
+  tasks: (range: { from?: string; to?: string; team?: number; owner?: number; ouvertes?: 1 } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
   patchTask: (id: number, b: TaskPatch) => req<Task>("PATCH", `/api/tasks/${id}`, b),
   /** Cocher / décocher un élément de la liste de contrôle (droit « cocher » revérifié par le serveur). */

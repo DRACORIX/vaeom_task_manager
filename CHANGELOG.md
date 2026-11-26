@@ -16,6 +16,10 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - **Restaurer une tâche archivée** demande désormais le même droit que l'archiver : sa propre tâche d'équipe avec « Ajouter » (ou « Supprimer »), celle d'un autre avec « Supprimer, annuler, archiver » ; « Modifier » ne suffit plus ([ADR-004](docs/adr/004-modele-de-droits.md)). Un auteur réduit à « voir » ou sorti de l'équipe ne supprime, n'annule, n'archive ni ne restaure plus ses anciennes tâches d'équipe.
 - [ADR-009](docs/adr/009-taches-recurrentes.md) (tâches récurrentes) acceptée.
 
+**Revue de sécurité de la version**
+- Aucun constat critique, haut ou moyen. Corrigé : la liste « Caler une tâche » est filtrée et triée par le serveur (`GET /api/tasks?ouvertes=1` : ni faites ni annulées, tâches à planifier d'abord, 500 au plus), au lieu de lire jusqu'à 2 000 tâches où celles sans date passaient en dernier ; « Nouvelle tâche ici » sur la case de 23 h préremplit une fin à 23:59 (et non 24:00, refusée) ; contrôle de la restauration fait sans condition.
+- À savoir : « Annuler l'action » après un déplacement est un second déplacement ; les personnes attribuées reçoivent la date d'origine en nouvelle proposition. Un membre avec « Modifier » sans « Supprimer » qui marque « faite » la tâche d'un autre, archivée aussitôt par la préférence de l'auteur, ne peut pas la restaurer lui-même (l'auteur ou un responsable le peut).
+
 **Ménage**
 - Sans changement de comportement : 51 exports inutilisés rendus locaux (serveur, updater, interface) ; deux fonctions recopiées remplacées par un import (réglages dans `bootstrap.ts`, `minutes()` dans le mini-agenda) ; documentation périmée corrigée (tags signés toujours prévus, lien `releases/courante`, état réel de l'ADR-005).
 

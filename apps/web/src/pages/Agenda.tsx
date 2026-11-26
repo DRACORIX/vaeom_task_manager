@@ -20,7 +20,7 @@ import {
   type View, addDays, addMonths, dayName, dayNum, hhmm, isOffDay, isShown, lanes, longDate, minutes, monthGrid, monthTitle, monthsOf, nowTime, periodLabel, shift,
   startOfMonth, visibleDays, spanLabel, weekDays,
 } from "../lib/dates";
-import { type Slot, type Warning, durationOf, moveSlot, sameSlot, snap, warningsFor } from "../lib/planning";
+import { type Slot, type Warning, durationOf, moveSlot, placeAt, sameSlot, snap, warningsFor } from "../lib/planning";
 import { usePrefs } from "../lib/prefs";
 
 const VIEWS: { id: View; label: string; key: string }[] = [
@@ -413,7 +413,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
         <SlotMenu x={menu.x} y={menu.y} label={slotLabel(menu)} onClose={() => setMenu(null)}
           onNew={() => {
             setMenu(null);
-            create(menu.start === undefined ? { date: menu.date } : { date: menu.date, startTime: menu.start, endTime: menu.start ? hhmm(minutes(menu.start) + 60) : null });
+            create(menu.start === undefined ? { date: menu.date } : placeAt(menu.date, menu.start, {}));
           }}
           onPlace={() => {
             setMenu(null);

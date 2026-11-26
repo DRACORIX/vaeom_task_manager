@@ -18,7 +18,7 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans son agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche  ; écrire, réordonner et cocher sa liste de contrôle |
+| Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche ; écrire, réordonner et cocher sa liste de contrôle |
 | Replanifier | Changer la date et les horaires |
 | Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler (ou rétablir) et archiver une tâche **créée par un autre membre** |
 | Gérer les membres | Inviter, retirer des membres et régler leurs droits |

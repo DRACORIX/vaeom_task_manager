@@ -61,7 +61,7 @@ const MY_TURN = `t.id IN (
 /** Requêtes exposées aux tests de plan d'exécution (index utilisés, pas de balayage complet). */
 export const TASK_SQL = { SELECT, MINE, MY_TURN } as const;
 
-export type TaskRange = { from?: string; to?: string; team?: number; owner?: number };
+export type TaskRange = { from?: string; to?: string; team?: number; owner?: number; ouvertes?: boolean };
 
 /**
  * GET /api/tasks : tâches non archivées visibles (SELECT), d'un calendrier ou par défaut de MES calendriers (le mien et
@@ -97,7 +97,12 @@ export function taskListSql(q: TaskRange, uid: number) {
   if (owner) sql += ` AND t.owner_id = ${owner} AND t.team_id IS NULL`;
   // Par défaut : mes calendriers (le mien et mes équipes), sans les calendriers partagés (pas dans ma charge).
   else sql += " AND (t.owner_id = ?1 OR t.team_id IS NOT NULL)";
-  sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id LIMIT 2000";
+  // « ouvertes » (liste « Caler une tâche » de l'agenda) : ni faites ni annulées, celles à planifier (sans date) d'abord,
+  // 500 au plus : les tâches sans date ne sont jamais évincées par les tâches datées.
+  if (q.ouvertes) {
+    sql += " AND t.status <> 'fait' AND t.cancelled_at IS NULL";
+    sql += " ORDER BY t.due_date IS NOT NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id LIMIT 500";
+  } else sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id LIMIT 2000";
   return { sql, args };
 }
 
@@ -215,7 +220,8 @@ const ArchiveQuery = z.object({
 
 const CHECK_DENIED = "Droit insuffisant : cocher la liste demande le droit « Modifier » ou d'être attribué à la tâche";
 
-const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional() });
+const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional(),
+  ouvertes: z.enum(["1"]).optional().transform((v) => v === "1") });
 
 export async function taskRoutes(app: FastifyInstance, db: Db) {
   const load = (id: number, userId: number) => db.prepare(`${SELECT} AND t.id = ?`).get(userId, id) as Row | undefined;
@@ -691,7 +697,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const uid = req.user!.id;
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
-    if (r.archived_at && !canRestoreOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
+    if (!r.archived_at) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
+    if (!canRestoreOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
     if (!restoreArchived(db, id, r.owner_id)) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
