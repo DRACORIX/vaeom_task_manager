@@ -292,7 +292,10 @@ const caddyActif = async () => (await lancer(SYSTEMCTL, ["is-active", "--quiet",
 
 /** Empreinte SHA-256 du certificat présenté sur 127.0.0.1:443 pour ce nom (SNI), ou null. */
 function empreintePresentee(domaine) {
+  // Contrôle local voulu (EXCEPTIONS.md, 2026-11-26) : on lit le certificat que Caddy présente pour le comparer à
+  // l'empreinte attendue ; la confiance vient de cette comparaison, pas de la chaîne (certificat interne ou auto-signé possible).
   return new Promise((resolve) => {
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     const s = tls.connect({ host: "127.0.0.1", port: 443, ...(isIP(domaine) ? {} : { servername: domaine }), rejectUnauthorized: false, ALPNProtocols: ["http/1.1"], timeout: 5000 }, () => {
       const c = s.getPeerX509Certificate();
       s.destroy();
@@ -310,6 +313,7 @@ function empreintePresentee(domaine) {
 function sante(domaine) {
   return new Promise((resolve) => {
     const req = https.request(
+      // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
       { host: "127.0.0.1", port: 443, ...(isIP(domaine) ? {} : { servername: domaine }), path: "/healthz", method: "GET", headers: { host: domaine }, rejectUnauthorized: false, timeout: 5000, agent: false },
       (res) => {
         res.resume();
