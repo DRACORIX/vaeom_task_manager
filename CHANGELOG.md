@@ -21,6 +21,10 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - **Compilation en priorité basse** (`Nice=10`, `CPUWeight=20`, `IOWeight=20`) : l'application reste fluide pendant une mise à jour.
 - Documentation : pas de retour arrière après validation, restauration manuelle depuis `backups/pre-*.db`, liste de ce que le bouton ne déploie pas ([MISE-A-JOUR.md](docs/MISE-A-JOUR.md)) ; note dans l'[ADR-006](docs/adr/006-installation-native.md).
 
+**Revue du lot**
+- Haut, corrigé : la sauvegarde d'avant migration n'est plus réutilisée sur la seule concordance de version et de schéma. Scénario : une mise à jour échoue, l'ancienne version tourne plusieurs jours, la mise à jour est relancée et réutilisait la vieille sauvegarde ; un retour arrière l'aurait restaurée, perdant en silence tout ce qui avait été saisi entre-temps. Réutilisation désormais limitée aux sauvegardes de moins de 10 minutes (horodatage du nom du fichier) dont l'empreinte du contenu de la base (SHA-256 de toutes les lignes, notée dans `last-migration.json`, champ ignoré par les `restore.ts` antérieurs) est inchangée ; sinon nouvelle copie.
+- Bas, corrigés : la transaction n'envoie plus de `ROLLBACK` quand SQLite l'a déjà annulée (l'erreur d'origine, disque plein ou erreur d'entrée-sortie, n'est plus masquée) ; le schéma de la sauvegarde (copie neuve ou réutilisée) est contrôlé ; la page *Mises à jour* demande aussi de relancer `install.sh` au premier passage depuis la 0.15.1 (dossier de version assemblé sans `DEPLOY_VERSION`) ; variables renommées sans ambiguïté : `RELEASE_DEPLOY_VERSION_FILE` (fichier du dossier de version) et `INSTALLED_DEPLOY_VERSION_FILE` (`/etc/vaeom/deploy-version`, application et updater).
+
 ## v0.19.0f — 2026-11-26
 **Planning à côté du formulaire de tâche, glisser-déposer dans l'agenda, case vide « créer ou caler », droit de restauration, ménage**
 - **Les v0.17.0 et v0.18.0 n'ont jamais été publiées** : cette version les inclut. Depuis la v0.16.0, appliquer aussi leurs notes ci-dessous (migrations 20 à 22, **relancer `sudo bash install.sh`** une fois pour le composant du certificat).

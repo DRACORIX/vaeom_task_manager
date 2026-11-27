@@ -46,8 +46,10 @@ updater (vaeom-maj, 127.0.0.1:8081 ; prêt dès l'écoute, la première vérific
 app au démarrage ─► RESTORE_REQUEST_FILE présent ? ─► restauration de la base par l'application (ci-dessous)
                 ─► migrations en attente ? ─► PRAGMA quick_check de la base (endommagée : refus, code 3)
                                            ─► VACUUM INTO backups/pre-<ts>-<version>.db, PRAGMA quick_check de la copie
-                                              (réutilisée telle quelle si last-migration.json désigne déjà une sauvegarde
-                                              de CETTE version au MÊME schéma de départ : redémarrages en boucle)
+                                              (réutilisée telle quelle seulement si last-migration.json désigne une
+                                              sauvegarde de CETTE version, au MÊME schéma de départ, prise il y a moins de
+                                              10 min (horodatage du nom), d'empreinte de base identique (SHA-256 de toutes
+                                              les lignes, champ fingerprint) et au bon schéma : redémarrages en boucle)
                                            ─► backups/last-migration.json ; élagage à 5 sauvegardes, jamais celle désignée
                                            ─► TOUTES les migrations en attente dans UNE transaction BEGIN IMMEDIATE :
                                               un échec annule tout, la base reste au schéma de départ
@@ -85,7 +87,7 @@ sudo systemctl reset-failed vaeom                          # sortie en code 3 é
 sudo systemctl start vaeom vaeom-maj
 sudo vaeom statut
 ```
-- La version en service applique de nouveau ses migrations au démarrage (nouvelle sauvegarde avant). Pour **rester** sur une version plus ancienne, il faut aussi remettre son dossier en service : `sudo -u vaeom-maj ln -sfn <X.Y.Z>-<sha7> /opt/vaeom/releases/.courante.tmp-manuel && sudo -u vaeom-maj mv -T /opt/vaeom/releases/.courante.tmp-manuel /opt/vaeom/releases/courante` (dossier présent dans `/opt/vaeom/releases/`), et mettre `AUTO_UPDATE=false` dans `/etc/vaeom/maj.env`. Une version plus ancienne refuse une base plus récente qu'elle (code 3) : restaurer d'abord la base.
+- La version en service applique de nouveau ses migrations au démarrage, après une sauvegarde d'avant migration (nouvelle copie, ou réutilisation de la sauvegarde remise si la base lui est identique et qu'elle a moins de 10 minutes). Pour **rester** sur une version plus ancienne, il faut aussi remettre son dossier en service : `sudo -u vaeom-maj ln -sfn <X.Y.Z>-<sha7> /opt/vaeom/releases/.courante.tmp-manuel && sudo -u vaeom-maj mv -T /opt/vaeom/releases/.courante.tmp-manuel /opt/vaeom/releases/courante` (dossier présent dans `/opt/vaeom/releases/`), et mettre `AUTO_UPDATE=false` dans `/etc/vaeom/maj.env`. Une version plus ancienne refuse une base plus récente qu'elle (code 3) : restaurer d'abord la base.
 - Base endommagée sans sauvegarde récente : partir de la dernière sauvegarde `pre-*.db` ou de la sauvegarde complète du serveur (`/var/backups/vaeom-*.tar.gz`, [guide d'administration](tutoriels/administration-systeme.md) §5).
 
 ### Tag déplacé
@@ -107,7 +109,7 @@ Le bouton **Mettre à jour** (et la mise à jour automatique) ne déploie **pas*
 - les fichiers `/etc/vaeom/*.env` (réglages facultatifs ajoutés à la main conservés par `install.sh` depuis la 0.19.1) ;
 - `install.sh` lui-même, Node.js et Caddy (mis à jour par apt, avec le système).
 
-**Version des fichiers d'installation (`deploy/DEPLOY_VERSION`, depuis la 0.19.1)** : un entier, incrémenté à chaque modification d'un fichier de `deploy/`. L'updater et `install.sh` le copient dans le dossier de chaque version (`releases/<X.Y.Z>-<sha7>/DEPLOY_VERSION`) ; `install.sh` écrit la valeur des fichiers qu'il vient de poser dans `/etc/vaeom/deploy-version` (root 0644). L'application compare les deux (lecture sans suivre de lien ; fichier absent = inconnu) et la route `GET /api/admin/update` renvoie `deploy: { release, installed, rerunInstall }` ; si `rerunInstall` (installé plus ancien, ou inconnu alors que la version en connaît un), la page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » avec la commande `sudo bash install.sh`. La mise à jour **automatique** d'une version qui demande plus que l'installé (absent = 0) est suspendue ; le bouton reste possible, avec cet avertissement ensuite. Les installations antérieures à la 0.19.1 n'ont pas `/etc/vaeom/deploy-version` : l'avertissement s'affiche jusqu'à la prochaine relance d'`install.sh`.
+**Version des fichiers d'installation (`deploy/DEPLOY_VERSION`, depuis la 0.19.1)** : un entier, incrémenté à chaque modification d'un fichier de `deploy/`. L'updater et `install.sh` le copient dans le dossier de chaque version (`releases/<X.Y.Z>-<sha7>/DEPLOY_VERSION`) ; `install.sh` écrit la valeur des fichiers qu'il vient de poser dans `/etc/vaeom/deploy-version` (root 0644). L'application compare les deux (variables `RELEASE_DEPLOY_VERSION_FILE`, défaut `DEPLOY_VERSION` à côté de `server.mjs`, et `INSTALLED_DEPLOY_VERSION_FILE`, défaut `/etc/vaeom/deploy-version` ; même nom côté updater pour le second ; lecture sans suivre de lien ; fichier absent = inconnu) et la route `GET /api/admin/update` renvoie `deploy: { release, installed, rerunInstall }` ; si `rerunInstall` (installé plus ancien, ou inconnu ; un dossier de version sans `DEPLOY_VERSION`, assemblé par l'updater d'une version antérieure à la 0.19.1, compte pour 1 dès que la version en service est une version publiée ≥ 0.19.1), la page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » avec la commande `sudo bash install.sh`. La mise à jour **automatique** d'une version qui demande plus que l'installé (absent = 0) est suspendue ; le bouton reste possible, avec cet avertissement ensuite. Les installations antérieures à la 0.19.1 n'ont pas `/etc/vaeom/deploy-version` : l'avertissement s'affiche jusqu'à la prochaine relance d'`install.sh`.
 
 Une version qui les modifie le signale aussi en gras, en tête de ses notes de version (`CHANGELOG.md`).
 
