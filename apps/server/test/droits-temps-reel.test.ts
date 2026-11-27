@@ -384,3 +384,70 @@ describe("temps réel complet (v0.19.1b) : partages, comptes, équipes, réglage
     expect(bus.spy).not.toHaveBeenCalled();
   });
 });
+
+describe("revue v0.19.1b : partages en attente, changements réels, erreurs d'audience, refus", () => {
+  it("profil : partage EN ATTENTE vers la personne → aucun signal à son auteur ; e-mail seul → soi seulement ; nom changé → co-membres et partages acceptés", async () => {
+    const { app, anne, zed, sam, id } = await setup();
+    await call(app, zed, "POST", "/api/shares", { userId: id("anne"), perms: PERM.voir }); // jamais accepté
+    const sh = (await call(app, anne, "POST", "/api/shares", { userId: id("sam"), perms: PERM.voir })).json() as { id: number };
+    await call(app, sam, "POST", `/api/shares/${sh.id}/accepter`);
+    const bus = spyBus(app);
+    const everyone = () => new Set(bus.spy.mock.calls.flatMap(([u]) => [...u]));
+    // E-mail seul : rien ne change pour les autres.
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "anne@exemple.fr" })).statusCode).toBe(200);
+    bus.spy.mockClear();
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "autre@exemple.fr" })).statusCode).toBe(200);
+    expect(everyone()).toEqual(new Set([id("anne")]));
+    expect(bus.got("compte")).toEqual(new Set([id("anne")]));
+    // Nom changé : co-membres, partage accepté (Sam) ; jamais Zed (partage en attente).
+    bus.spy.mockClear();
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Annabelle", lastName: "Martin", email: "" })).statusCode).toBe(200);
+    expect(everyone()).not.toContain(id("zed"));
+    expect(bus.got("shares")).toEqual(new Set([id("sam")]));
+    expect(bus.got("tasks")).toEqual(new Set(["carl", "anne", "bea", "dora", "sam"].map(id)));
+    // Photo retirée alors qu'il n'y en avait pas : rien pour les autres.
+    bus.spy.mockClear();
+    expect((await call(app, anne, "DELETE", "/api/auth/avatar")).statusCode).toBe(204);
+    expect(everyone()).toEqual(new Set([id("anne")]));
+  });
+
+  it("compte désactivé : l'auteur d'un partage en attente vers lui n'est pas prévenu", async () => {
+    const { app, admin, zed, id } = await setup();
+    await call(app, zed, "POST", "/api/shares", { userId: id("sam"), perms: PERM.voir });
+    const bus = spyBus(app);
+    expect((await call(app, admin, "POST", `/api/admin/users/${id("sam")}/desactiver`)).statusCode).toBe(200);
+    expect(new Set(bus.spy.mock.calls.flatMap(([u]) => [...u]))).not.toContain(id("zed"));
+  });
+
+  it("audience qui lève (avant ou après l'écriture) : journalisée, l'écriture et la réponse restent intactes, aucun signal", async () => {
+    const { app, db, admin, anne, id, team } = await setup();
+    const bus = spyBus(app);
+    const real = db.prepare.bind(db);
+    const boom = (marker: string) => vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+      if (sql.includes(marker)) throw new Error("base indisponible");
+      return real(sql);
+    });
+    // Après l'écriture (onSend) : administrateurs actifs du support.
+    let spy = boom("SELECT id u FROM users WHERE role = 'admin'");
+    const t = await call(app, anne, "POST", "/api/support/tickets", { subject: "Souci", category: "question", body: "Bonjour" });
+    spy.mockRestore();
+    expect(t.statusCode).toBe(201);
+    expect(t.json()).toMatchObject({ subject: "Souci" });
+    expect(bus.got("support").size).toBe(0);
+    // Avant l'écriture (preHandler) : tâches attribuées du membre visé.
+    spy = boom("WHERE t.team_id = ?1 AND x.user_id = ?2");
+    const r = await call(app, admin, "PUT", `/api/teams/${team.id}/members/${id("zed")}`, { role: "membre", perms: DEFAULT_MEMBER_PERMS });
+    spy.mockRestore();
+    expect(r.statusCode).toBe(200);
+    expect(db.prepare("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?").get(team.id, id("zed"))).toBeTruthy();
+    expect(bus.got("teams").size).toBe(0);
+  });
+
+  it("équipe : modification refusée (403) → aucun signal", async () => {
+    const { app, anne, team, id } = await setup();
+    const bus = spyBus(app);
+    expect((await call(app, anne, "PUT", `/api/teams/${team.id}/members/${id("dora")}`, { role: "membre", perms: PERM.voir })).statusCode).toBe(403);
+    expect((await call(app, anne, "DELETE", `/api/teams/${team.id}/members/${id("dora")}`)).statusCode).toBe(403);
+    expect(bus.spy).not.toHaveBeenCalled();
+  });
+});

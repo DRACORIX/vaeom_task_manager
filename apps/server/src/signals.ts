@@ -58,9 +58,18 @@ const coMembers = (db: Db, uid: number, viewers = false) =>
   (db.prepare(`SELECT DISTINCT m.user_id u FROM team_members me JOIN team_members m ON m.team_id = me.team_id
     WHERE me.user_id = ?1 ${viewers ? "AND (m.perms & 1) = 1" : ""}`).all(uid) as { u: number }[]).map((r) => r.u);
 
-/** Personnes liées à `uid` par un partage de calendrier, accepté ou non, dans un sens ou dans l'autre (page Partages). */
+/**
+ * Personnes liées à `uid` par un partage de calendrier ACCEPTÉ, dans un sens ou dans l'autre (page Partages). Un partage
+ * en attente ne compte pas : n'importe qui peut en créer un vers n'importe qui, il ne doit pas servir à observer l'activité
+ * d'une personne (compte, nom, photo).
+ */
 const sharePartners = (db: Db, uid: number) =>
-  (db.prepare("SELECT grantee_id u FROM calendar_shares WHERE owner_id = ?1 UNION SELECT owner_id FROM calendar_shares WHERE grantee_id = ?1").all(uid) as { u: number }[]).map((r) => r.u);
+  (db.prepare(`SELECT grantee_id u FROM calendar_shares WHERE owner_id = ?1 AND accepted_at IS NOT NULL
+    UNION SELECT owner_id FROM calendar_shares WHERE grantee_id = ?1 AND accepted_at IS NOT NULL`).all(uid) as { u: number }[]).map((r) => r.u);
+
+/** Nom affiché et photo de `uid` (ce que les autres voient de lui) ; sert à savoir s'ils ont réellement changé. */
+const shownIdentity = (db: Db, uid: number) =>
+  JSON.stringify(db.prepare("SELECT username, first_name, last_name, avatar_at FROM users WHERE id = ?").get(uid) ?? null);
 
 /** Administrateurs actifs (support : ils traitent les tickets). */
 const activeAdmins = (db: Db) => (db.prepare("SELECT id u FROM users WHERE role = 'admin' AND disabled_at IS NULL").all() as { u: number }[]).map((r) => r.u);
@@ -176,14 +185,16 @@ function planFor(db: Db, req: FastifyRequest): Plan | null {
     const id = ids(p.id);
     return id ? { before: {}, after: () => ({ compte: [id] }) } : null;
   }
-  // Son profil ou sa photo : ses autres appareils (compte) ; son nom et sa photo apparaissent aussi chez les membres de ses
-  // équipes (page de l'équipe ; tâches pour ceux qui les voient) et chez ses partenaires de partage (page Partages, tâches).
+  // Son profil ou sa photo : ses autres appareils (compte). Seulement si son nom affiché ou sa photo changent réellement
+  // (un e-mail changé seul ne regarde que lui) : les membres de ses équipes (page de l'équipe), ceux qui voient ses tâches
+  // (co-membres avec « voir », partages acceptés avec « voir ») et ses partenaires de partage acceptés (page Partages).
   if (url === "/api/auth/profile" || url === "/api/auth/avatar") {
+    const was = shownIdentity(db, uid);
     return {
       before: {},
       after: () => {
-        const partners = sharePartners(db, uid);
-        return { compte: [uid], teams: coMembers(db, uid), tasks: [...coMembers(db, uid, true), ...partners], shares: partners };
+        if (shownIdentity(db, uid) === was) return { compte: [uid] };
+        return { compte: [uid], teams: coMembers(db, uid), tasks: [...coMembers(db, uid, true), ...personalAudience(db, uid)], shares: sharePartners(db, uid) };
       },
     };
   }
@@ -254,10 +265,16 @@ const plans = new WeakMap<FastifyRequest, Plan>();
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function liveSignals(app: FastifyInstance, db: Db) {
+  // Le temps réel est accessoire : une erreur en calculant une audience est journalisée, jamais remontée (l'écriture a
+  // lieu, la réponse part telle quelle, seul le signal manque).
   app.addHook("preHandler", async (req) => {
     if (!WRITES.has(req.method) || !hubOf(db)?.size) return;
-    const plan = planFor(db, req);
-    if (plan) plans.set(req, plan);
+    try {
+      const plan = planFor(db, req);
+      if (plan) plans.set(req, plan);
+    } catch (err) {
+      req.log.warn({ err, route: req.routeOptions.url }, "temps réel : audience non calculée (avant l'écriture)");
+    }
   });
   app.addHook("onSend", async (req, reply, payload) => {
     const plan = plans.get(req);
@@ -272,10 +289,14 @@ export function liveSignals(app: FastifyInstance, db: Db) {
         body = null;
       }
     }
-    const after = plan.after(body);
-    if (!after) return payload;
-    for (const type of new Set([...Object.keys(plan.before), ...Object.keys(after)]) as Set<LiveType>) {
-      publish(db, new Set([...(plan.before[type] ?? []), ...(after[type] ?? [])]), { type });
+    try {
+      const after = plan.after(body);
+      if (!after) return payload;
+      for (const type of new Set([...Object.keys(plan.before), ...Object.keys(after)]) as Set<LiveType>) {
+        publish(db, new Set([...(plan.before[type] ?? []), ...(after[type] ?? [])]), { type });
+      }
+    } catch (err) {
+      req.log.warn({ err, route: req.routeOptions.url }, "temps réel : signal non envoyé (après l'écriture)");
     }
     return payload;
   });
