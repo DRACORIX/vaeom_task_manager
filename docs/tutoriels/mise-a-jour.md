@@ -12,6 +12,20 @@ Une mise à jour en échec revient seule à la version précédente, avec la bas
 
 ---
 
+## Mettre à jour un serveur vers la v0.19.2
+
+La v0.19.2 corrige le service de mise à jour : avant elle, sur Ubuntu récent (noyau 7.0, systemd 259), le bouton et la mise à jour automatique échouaient tous avec « Échec avant remplacement : tar : code 2 (… Cannot open: Function not implemented) » (aucune donnée touchée). Elle demande donc de **relancer `install.sh` une fois** ; la procédure ci-dessous (écrite pour la v0.19.1) s'applique telle quelle, en lisant 0.19.2 à la place de 0.19.1. Depuis une v0.19.1 déjà installée par `install.sh`, il suffit des étapes 2 (sauvegarde), 3 (relance) et 4 (vérifications) ; `cat /etc/vaeom/deploy-version` doit alors afficher `2`.
+
+**Essayer le bouton dès maintenant** (sur une v0.19.1, avant la relance) : lever l'option en cause par un fichier d'appoint, puis utiliser *Mises à jour* → *Mettre à jour vers 0.19.2* ; la page demandera ensuite la relance d'`install.sh`, après laquelle le fichier d'appoint se supprime :
+```bash
+sudo mkdir -p /etc/systemd/system/vaeom-maj.service.d
+printf '[Service]\nRestrictSUIDSGID=no\n' | sudo tee /etc/systemd/system/vaeom-maj.service.d/tar.conf
+sudo systemctl daemon-reload && sudo systemctl restart vaeom-maj
+# après la relance d'install.sh :
+sudo rm /etc/systemd/system/vaeom-maj.service.d/tar.conf && sudo systemctl daemon-reload
+```
+Une version mise de côté après un échec (`"failed"` dans `sudo vaeom maj-etat`) n'est plus retentée automatiquement : seulement par le bouton ou `install.sh`.
+
 ## Mettre à jour un serveur vers la v0.19.1
 
 La v0.19.1 demande de **relancer `install.sh` une fois** : nouvelle version du service de mise à jour (compilation en priorité basse) et première écriture de `/etc/vaeom/deploy-version`. Elle n'a aucune migration propre ; depuis la v0.15.1, la mise à jour passe directement à la v0.19.1 (migrations 17 à 22, appliquées en une seule transaction).
@@ -93,7 +107,7 @@ Si un changement n'apparaît pas, recharger la page (F5) : s'il apparaît alors,
    ```
    Avec `install.sh`, les messages s'affichent dans le terminal.
 2. **Retour arrière automatique** : si la nouvelle version ne répond pas sainement (ou redémarre en boucle), l'ancienne revient seule et l'application remet elle-même la base d'avant la migration (journal « base restaurée »). Une migration en échec n'est jamais appliquée à moitié : toutes les migrations passent dans une seule transaction, et la base reste au schéma de départ. La version en échec est mise de côté : elle ne sera plus retentée automatiquement, seulement à la main (bouton ou `sudo bash install.sh`), une fois la cause comprise.
-3. **Échec avant bascule** (réseau, compilation) : rien n'a été touché, la version en service continue. Voir [INSTALLATION.md](../INSTALLATION.md), section 12, pour l'accès au dépôt et à `registry.npmjs.org`.
+3. **Échec avant bascule** (réseau, compilation, extraction « Cannot open: Function not implemented » corrigée en v0.19.2) : rien n'a été touché, la version en service continue. Voir [INSTALLATION.md](../INSTALLATION.md), section 12, pour l'accès au dépôt et à `registry.npmjs.org`.
 4. **Application arrêtée en code 3** : la base est plus récente que l'application, ou endommagée (journal « Base endommagée (PRAGMA quick_check : …) »). L'application ne redémarre pas en boucle et ne modifie rien.
 5. **Restauration manuelle** (problème découvert après validation, ou base endommagée) : remettre une sauvegarde `pre-*.db` de `/var/lib/vaeom/backups/`, en suivant pas à pas [MISE-A-JOUR.md](../MISE-A-JOUR.md), « Restauration manuelle depuis une sauvegarde ». Autre solution : remettre la sauvegarde complète de l'étape 2 ([guide d'administration](administration-systeme.md), § 5.3). Dans les deux cas, ce qui a été saisi depuis la sauvegarde est perdu.
 6. **Page blanche ou « Cette page n'a pas pu s'afficher »** chez un utilisateur juste après la mise à jour : son onglet était resté sur l'ancienne interface. Le bouton **Recharger** (ou F5) suffit ; le plus souvent, l'onglet se recharge seul.

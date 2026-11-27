@@ -52,7 +52,11 @@ ProtectProc=invisible
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# Pas de RestrictSUIDSGID (v0.19.2) : son filtre fait échouer tar (« Cannot open: Function not implemented ») en
+# extrayant une version dans /opt/vaeom/releases, dossier setgid voulu (groupe vaeom hérité). Constaté sur Ubuntu,
+# noyau 7.0, systemd 259, GNU tar 1.35 ; le bouton « Mettre à jour » ne pouvait plus rien installer. Sans effet
+# sur l'élévation : NoNewPrivileges, aucune capacité, et /opt/vaeom/releases fermé aux autres comptes
+# (docs/securite/EXCEPTIONS.md).
 LockPersonality=yes
 RemoveIPC=yes
 SystemCallArchitectures=native

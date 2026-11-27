@@ -2,6 +2,14 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.19.2b — 2026-11-27
+**Le bouton « Mettre à jour » installe de nouveau**
+- **Relancer `sudo bash install.sh` une fois** (ou, après une mise à jour par le bouton, suivre l'avertissement de la page *Mises à jour*) : seul `vaeom-maj.service` change (`DEPLOY_VERSION` 2). Aucune migration.
+
+**Corrigé**
+- **Mise à jour par le bouton ou automatique impossible** sur Ubuntu récent (noyau 7.0, systemd 259, GNU tar 1.35) : « Échec avant remplacement : tar : code 2 (… Cannot open: Function not implemented) ». Le filtre d'appels système de `RestrictSUIDSGID=yes`, dans `vaeom-maj.service`, bloquait l'extraction de la nouvelle version dans `/opt/vaeom/releases` (dossier setgid). L'option est retirée de ce seul service ; `NoNewPrivileges`, l'absence de capacités et les droits 2750 du dossier rendent toujours toute élévation impossible ([EXCEPTIONS](docs/securite/EXCEPTIONS.md)). Aucune donnée n'était touchée : l'échec arrive avant toute bascule. Constaté en recette sur serveur réel : l'updater de la v0.15.1 avait mis de côté la 0.19.0 puis la 0.19.1.
+- Dépannage et contournement immédiat documentés ([INSTALLATION](docs/INSTALLATION.md), § Dépannage).
+
 ## v0.19.1b — 2026-11-27
 **Mise à jour plus sûre**
 - **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour : nouvelle version de `vaeom-maj.service` (compilation en priorité basse) et première écriture de `/etc/vaeom/deploy-version`. Sans cette relance, tout fonctionne, mais la page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » et les mises à jour automatiques suivantes attendent.
