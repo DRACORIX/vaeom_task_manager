@@ -20,11 +20,11 @@ sudo bash install.sh
 - Dépôts, droits et chaîne de publication : [docs/DEPOT-GITHUB.md](docs/DEPOT-GITHUB.md).
 - Questions : adresse (Entrée = IP proposée), certificat (Entrée = `internal` ; `fichiers` pour un certificat fourni), autres adresses redirigées (IP, nom court).
 - Garder `install.sh` : le relancer change l'adresse ou le certificat (configuration et données conservées) ; `--desinstaller` désinstalle. Le certificat se renouvelle aussi depuis l'interface (*Administration → Certificat*, [ADR-008](docs/adr/008-certificats-administration.md)).
-- Les notes de version (`CHANGELOG.md`) disent en gras quand il faut **relancer `install.sh`** après une mise à jour (c'est le cas de la v0.18.0).
+- Les notes de version (`CHANGELOG.md`) disent en gras quand il faut **relancer `install.sh`** après une mise à jour (c'est le cas de la v0.18.0 et de la v0.19.1). Depuis la v0.19.1, la page **Mises à jour** l'indique aussi (« Cette version demande aussi de relancer install.sh ») et la mise à jour automatique attend cette relance.
 
 **Hors de la machine** (pare-feu réseau, hyperviseur) : autoriser vers le serveur **443/tcp** seulement, et **22/tcp** depuis les postes d'administration ; en sortie : DNS, NTP (123/udp et 4460/tcp, 443/tcp vers `ntp-bootstrap.ubuntu.com`, ou contrôleurs de domaine), dépôts Ubuntu, `deb.nodesource.com`, `dl.cloudsmith.io`, `github.com` et `raw.githubusercontent.com` (443/tcp, HTTPS), `registry.npmjs.org`. Aucun port 80, aucun UDP entrant, aucun sous-réseau interne créé (application et updater sur `127.0.0.1`).
 
-Administration en console : `sudo vaeom statut`, `sudo vaeom journaux [app|maj|caddy|certs] [-f] [-n N] [--since QUAND]`, `sudo vaeom premier-acces`, `sudo vaeom reset-admin`, `sudo vaeom reset-mdp <identifiant>`.
+Administration en console : `sudo vaeom statut`, `sudo vaeom version`, `sudo vaeom journaux [app|maj|caddy|certs] [-f] [-n N] [--since QUAND]`, `sudo vaeom maj-verifier`, `sudo vaeom maj-etat`, `sudo vaeom premier-acces`, `sudo vaeom reset-admin`, `sudo vaeom reset-mdp <identifiant>`.
 
 **Guide complet** (flux détaillés, certificats, vérification, arborescence, désinstallation, dépannage, passage depuis Docker) : [`docs/INSTALLATION.md`](docs/INSTALLATION.md). Premier accès : [`docs/tutoriels/premier-acces.md`](docs/tutoriels/premier-acces.md).
 
@@ -35,7 +35,7 @@ Administration en console : `sudo vaeom statut`, `sudo vaeom journaux [app|maj|c
 **Administration système** (installation détaillée, mots de passe perdus, comptes verrouillés, sauvegarde, restauration, dépannage) : [`docs/tutoriels/administration-systeme.md`](docs/tutoriels/administration-systeme.md).
 
 ## Mettre à jour
-Le serveur suit les tags `vX.Y.Z` du dépôt : bouton **Mises à jour → Mettre à jour**, ou automatiquement toutes les 6 h si `AUTO_UPDATE=true` (directement vers la dernière version). La version est compilée sur le serveur, puis la bascule est atomique ; en cas d'échec du contrôle de santé, l'ancienne version revient automatiquement et l'application restaure elle-même sa base (le service de mise à jour n'a aucun accès aux données). Détails : [`docs/MISE-A-JOUR.md`](docs/MISE-A-JOUR.md).
+Le serveur suit les tags `vX.Y.Z` du dépôt : bouton **Mises à jour → Mettre à jour**, ou automatiquement toutes les 6 h si `AUTO_UPDATE=true` (directement vers la dernière version). La version est compilée sur le serveur, puis la bascule est atomique ; en cas d'échec du contrôle de santé, l'ancienne version revient automatiquement et l'application restaure elle-même sa base (le service de mise à jour n'a aucun accès aux données). Les migrations d'une mise à jour passent ou échouent ensemble (une seule transaction). Une fois la mise à jour validée, il n'y a plus de retour arrière automatique. Quand une version demande de relancer `sudo bash install.sh`, la page *Mises à jour* l'affiche et la mise à jour automatique attend. Pas à pas (sauvegarde, relance d'`install.sh`, vérifications, que faire en cas d'échec) : [`docs/tutoriels/mise-a-jour.md`](docs/tutoriels/mise-a-jour.md). Fonctionnement détaillé : [`docs/MISE-A-JOUR.md`](docs/MISE-A-JOUR.md).
 
 ## Sauvegarder
 `/var/lib/vaeom` (base SQLite, sauvegardes de migration, avatars) + `/etc/vaeom` (configuration, jeton).

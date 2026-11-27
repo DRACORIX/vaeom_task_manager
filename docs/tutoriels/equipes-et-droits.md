@@ -144,3 +144,11 @@ Exemples :
 - **« Tout le monde »** (`components/EveryoneCheckbox.tsx`) : porte sur tous les membres attribuables, état indéterminé si une partie seulement ; désactivée au-delà de `MAX_ASSIGNEES` (20) ou si l'ajout dépasserait la limite ; le serveur revérifie.
 - **Temps réel** (`apps/server/src/signals.ts`) : écritures sur les membres (`PUT`/`DELETE /api/teams/:id/members/:userId`), l'équipe (`/api/admin/teams/:id`), les invitations acceptées : signal `teams` à tous les membres ; `tasks` et `absences` seulement à qui gagne ou perd la vue (membre ajouté, modifié, retiré ; tous ceux qui voyaient, à la suppression). Rien si l'état de l'équipe (nom, membres, rôles, droits) n'a pas changé.
 - **Vérifier** : `npm run verify` (`droits-temps-reel.test.ts`, `apps/web/test/confirmations.test.tsx`, `perms-review.test.ts`).
+
+## Version 0.19.1 : temps réel complet (notes techniques)
+- **Membres** : retirer un membre ou lui ôter « voir » fait relire les tâches où il était attribué chez leurs lecteurs ; une entrée ou une sortie d'équipe fait relire les absences des membres qui voient l'équipe.
+- **Invitations d'équipe** : envoi, retrait et réponse (acceptée ou refusée) mettent à jour la liste des invitations en attente chez les gestionnaires de l'équipe, et chez la personne invitée sur ses autres appareils.
+- **Compte désactivé ou supprimé** : l'audience (tâches attribuées, où il est partie ou dont il est l'auteur, équipes, absences, partages) est relevée avant la suppression en cascade, puis prévenue.
+- **Nom ou photo changés** : signal aux membres de ses équipes et à ses partenaires de partage, seulement si la valeur change réellement, et jamais vers un partage encore en attente.
+- **Nouveaux types de signaux** (liste fermée) : `shares`, `calendrier`, `support`, `compte` ; le flux commence par `event: hello` (version du serveur) et une fermeture voulue est annoncée par `event: fin`.
+- **Vérifier** : `npm run verify` (`droits-temps-reel.test.ts`, `events.test.ts`, `apps/web/test/live.test.tsx`).

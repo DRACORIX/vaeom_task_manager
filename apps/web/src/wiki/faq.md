@@ -38,6 +38,9 @@ Vaeom vient d'être mis à jour sur le serveur. Terminez ce que vous saisissez, 
 ### « Temps réel indisponible » sous le numéro de version
 Les changements des autres ne s'affichent plus d'eux-mêmes pour l'instant (réseau coupé, trop de connexions, serveur occupé). Vous pouvez continuer à travailler ; la connexion se rétablit seule et la mention disparaît.
 
+### « Cette page n'a pas pu s'afficher » ou page blanche
+Vaeom vient sans doute d'être mis à jour pendant que la page était ouverte. Cliquez sur **Recharger** (ou appuyez sur F5) : la nouvelle version s'affiche. Le plus souvent, la page se recharge d'elle-même.
+
 ### L'heure affichée est décalée
 L'agenda suit le **fuseau de l'entreprise** (indiqué en bas de l'agenda), pas celui de votre ordinateur. Si vous êtes en déplacement, c'est normal.
 

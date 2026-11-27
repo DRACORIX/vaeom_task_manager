@@ -4,7 +4,13 @@
 Ne pas ouvrir de ticket public. Utiliser **Security → Report a vulnerability** (signalement privé GitHub) sur le dépôt. Accusé de réception sous 72 h, correctif critique publié sous 7 jours.
 
 ## Versions prises en charge
-Seule la dernière version publiée reçoit des correctifs. Les installations se mettent à jour automatiquement (voir `docs/MISE-A-JOUR.md`).
+| Version | Correctifs de sécurité |
+|---|---|
+| 0.19.1 (dernière publiée) | oui |
+| 0.15.1 à 0.19.0 | non : mettre à jour vers la dernière version (passage direct, sans étape intermédiaire) |
+| 0.15.0 (jamais déployée) et versions Docker ≤ 0.14.4 | non : passer à l'installation native ([INSTALLATION.md](docs/INSTALLATION.md), annexe) |
+
+Seule la dernière version publiée reçoit des correctifs. Mise à jour par le bouton **Mises à jour** de l'application, ou automatiquement si `AUTO_UPDATE=true` (désactivée par défaut) ; certaines versions demandent aussi de relancer `sudo bash install.sh` (la page *Mises à jour* le signale). Procédure : [docs/tutoriels/mise-a-jour.md](docs/tutoriels/mise-a-jour.md) ; fonctionnement : [docs/MISE-A-JOUR.md](docs/MISE-A-JOUR.md).
 
 ## Provenance et vérification des versions
 Depuis la v0.15.0, il n'y a plus d'images : chaque serveur compile lui-même les tags `vX.Y.Z` du dépôt ([ADR-006](docs/adr/006-installation-native.md)).
