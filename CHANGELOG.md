@@ -28,6 +28,14 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Sécurité**
 - Le flux ne porte toujours que des types d'une liste fermée (nouveaux : `shares`, `calendrier`, `support`, `compte`), plus la version de l'application en tête ; aucun signal sur une réponse non 2xx ; seules les personnes qui voient ou voyaient l'objet sont prévenues.
 
+**Revue de sécurité de la version**
+- Aucun constat critique ni haut. Corrigé :
+  - les refus du contrôle d'accès (401 sans session, origine refusée, jeton CSRF invalide, mot de passe temporaire, rôle insuffisant) sont désormais comptés par la limite de débit : la session est seulement résolue avant la limite, le contrôle a lieu après (avant la lecture du corps) ;
+  - limites de connexion et d'inscription : adresse IPv6 regroupée par /64 (une machine ne contourne plus la limite en changeant d'adresse dans son bloc) ;
+  - invitation de partage de calendrier et ouverture de ticket de support gardent une limite par adresse IP (anti-spam par plusieurs comptes) ; les autres limites de route sont comptées par compte ;
+  - nom ou photo changés : signal seulement s'ils changent réellement (un e-mail changé seul ne prévient que soi), et jamais vers un partage en attente (n'importe qui peut en créer un : il ne doit pas servir à observer une personne) ; idem pour un compte désactivé ou supprimé ;
+  - une erreur en calculant qui prévenir est journalisée sans jamais empêcher l'écriture ni modifier la réponse.
+
 ## v0.19.0f — 2026-11-26
 **Planning à côté du formulaire de tâche, glisser-déposer dans l'agenda, case vide « créer ou caler », droit de restauration, ménage**
 - **Les v0.17.0 et v0.18.0 n'ont jamais été publiées** : cette version les inclut. Depuis la v0.16.0, appliquer aussi leurs notes ci-dessous (migrations 20 à 22, **relancer `sudo bash install.sh`** une fois pour le composant du certificat).
