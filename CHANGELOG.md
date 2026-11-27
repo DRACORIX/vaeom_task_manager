@@ -2,6 +2,25 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.19.1b — 2026-11-27
+**Mise à jour plus sûre**
+- **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour : nouvelle version de `vaeom-maj.service` (compilation en priorité basse) et première écriture de `/etc/vaeom/deploy-version`. Sans cette relance, tout fonctionne, mais la page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » et les mises à jour automatiques suivantes attendent.
+- Aucune migration propre à cette version. Depuis la v0.15.1, la mise à jour passe directement à cette version (migrations 17 à 22), désormais en une seule transaction.
+
+**Corrigé**
+- **Migration en échec au milieu** (bloquant) : toutes les migrations en attente s'appliquent dans **une seule transaction** ; un échec annule tout et la base reste au schéma de départ, que l'ancienne version rouvre telle quelle après le retour arrière. Avant, la base restait à moitié migrée, les redémarrages en boucle refaisaient des sauvegardes jusqu'à effacer la seule au schéma de départ, et le retour arrière était refusé : service arrêté.
+- **Sauvegarde d'avant migration** : réutilisée pendant des redémarrages en boucle de la même version (plus de nouvelle copie à chaque démarrage) ; celle que désigne `last-migration.json` n'est jamais supprimée par l'élagage (5 gardées).
+- **Restauration** : une base restée entre deux schémas (migration interrompue par une ancienne version) est aussi restaurée (schéma entre `fromSchema` exclu et `toSchema` inclus).
+- **Réglages perdus** : relancer `install.sh` effaçait les réglages facultatifs ajoutés à la main (`LOG_LEVEL`, `SESSION_*`, `JOURNAL_*`, `EVENTS_*`, `CHECK_INTERVAL_HOURS`, `KEEP_RELEASES`, `HEALTH_TIMEOUT_SEC`) ; ils sont maintenant relus et conservés. `KEEP_RELEASES` est aussi respecté par le nettoyage d'`install.sh`.
+- **Onglet resté sur l'ancienne interface** après une mise à jour : un fichier compilé disparu (`/assets/…`) renvoie un vrai 404 au lieu de la page d'accueil ; l'onglet se recharge une fois de lui-même (jamais en boucle) ; sinon la page affiche « Cette page n'a pas pu s'afficher » avec un bouton **Recharger**.
+
+**Ajouté**
+- **Contrôle d'intégrité** (`PRAGMA quick_check`) de la base avant la sauvegarde et de la sauvegarde produite : base endommagée = aucune migration, arrêt en code 3 (pas de redémarrage en boucle) et message « Base endommagée » dans le journal.
+- **Fichiers d'installation versionnés** (`deploy/DEPLOY_VERSION`) : la page *Mises à jour* signale quand la version en service demande de relancer `install.sh`, avec la commande ; la mise à jour automatique d'une telle version est suspendue (le bouton reste possible). Un test échoue si `deploy/` change sans incrément.
+- **Contrôle de santé de l'updater** : retour arrière lancé sans attendre 120 s si l'application redémarre en boucle.
+- **Compilation en priorité basse** (`Nice=10`, `CPUWeight=20`, `IOWeight=20`) : l'application reste fluide pendant une mise à jour.
+- Documentation : pas de retour arrière après validation, restauration manuelle depuis `backups/pre-*.db`, liste de ce que le bouton ne déploie pas ([MISE-A-JOUR.md](docs/MISE-A-JOUR.md)) ; note dans l'[ADR-006](docs/adr/006-installation-native.md).
+
 ## v0.19.0f — 2026-11-26
 **Planning à côté du formulaire de tâche, glisser-déposer dans l'agenda, case vide « créer ou caler », droit de restauration, ménage**
 - **Les v0.17.0 et v0.18.0 n'ont jamais été publiées** : cette version les inclut. Depuis la v0.16.0, appliquer aussi leurs notes ci-dessous (migrations 20 à 22, **relancer `sudo bash install.sh`** une fois pour le composant du certificat).

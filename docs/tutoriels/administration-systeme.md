@@ -176,17 +176,21 @@ Les fichiers sont écrits par le compte `vaeom` lui-même (root ne les crée ni 
 ### 5.4 Sauvegardes automatiques
 Avant chaque migration de base, l'application copie la base dans `backups/pre-<date>-<version>.db` et note la migration dans `backups/last-migration.json`. En cas de mise à jour ratée, l'updater (qui n'a aucun accès aux données) dépose une demande de restauration (`/opt/vaeom/releases/restauration.json`) et relance la version précédente : **l'application restaure elle-même** cette sauvegarde au démarrage, après vérifications, et l'écrit au journal (« base restaurée », ou « restauration de la base non effectuée » avec la raison : `sudo vaeom journaux app`). Détails : [MISE-A-JOUR.md](../MISE-A-JOUR.md).
 
+Depuis la v0.19.1 : toutes les migrations d'une mise à jour passent ou échouent ensemble (jamais de base à moitié migrée) ; la base est contrôlée (`PRAGMA quick_check`) avant la sauvegarde, et la sauvegarde après (base endommagée : l'application refuse de migrer et s'arrête en code 3, message « Base endommagée » dans `sudo vaeom journaux app`) ; des redémarrages en boucle réutilisent la même sauvegarde au lieu d'en refaire, et celle qu'indique `last-migration.json` n'est jamais supprimée (5 gardées). Remettre une sauvegarde `pre-*.db` à la main (mise à jour déjà validée, base endommagée) : [MISE-A-JOUR.md](../MISE-A-JOUR.md), « Restauration manuelle ».
+
 ---
 
 ## 6. Mises à jour
 - **Manuelles** : dans l'interface, Mises à jour → Vérifier → Mettre à jour. En console : `sudo vaeom maj-verifier` (vérifier), `sudo vaeom maj-etat` (suivre).
 - **Automatiques** si `AUTO_UPDATE=true` : au démarrage de l'updater, puis toutes les 6 heures. L'outil passe directement à la dernière version publiée (tag `vX.Y.Z`), sans étape intermédiaire.
 - **Fonctionnement** : récupération du tag sur le dépôt public (HTTPS, sans identifiant), compilation sur le serveur (3 à 10 minutes, application en service pendant ce temps), bascule atomique, contrôle de santé.
-- **Retour automatique** : si la nouvelle version ne répond pas sainement, l'ancienne revient, et l'application remet elle-même la base d'avant la migration.
+- **Retour automatique** : si la nouvelle version ne répond pas sainement (ou redémarre en boucle), l'ancienne revient, et l'application remet elle-même la base d'avant la migration. Une migration en échec n'est jamais appliquée à moitié : la base reste telle qu'avant.
+- **Après validation, pas de retour arrière** : revenir à la base d'avant une mise à jour se fait à la main depuis `/var/lib/vaeom/backups/pre-*.db` (procédure : [MISE-A-JOUR.md](../MISE-A-JOUR.md), « Restauration manuelle »).
+- **Priorité basse** : la compilation (`vaeom-maj.service` : `Nice=10`, `CPUWeight=20`, `IOWeight=20`) laisse la main à l'application.
 - **Activer ou désactiver l'automatique** : modifier `AUTO_UPDATE=` dans `/etc/vaeom/maj.env`, puis `sudo systemctl restart vaeom-maj` (ou relancer `install.sh` avec `AUTO_UPDATE=true`).
 - **L'updater se met à jour lui-même** (il fait partie de chaque version). Node.js et Caddy suivent les mises à jour du système (`sudo apt update && sudo apt upgrade`).
 - **Version imposée** (`VAEOM_REF=vX.Y.Z`) : relancer `sudo bash install.sh` ; `VAEOM_REF=publiee` revient au suivi des versions publiées.
-- **Ce que l'updater ne fait pas** : unités systemd, Caddyfile, polkit, commande `vaeom` et composant root du certificat ne changent qu'en relançant `sudo bash install.sh` (les notes de version le disent en gras). C'est le cas de la **v0.18.0**.
+- **Ce que l'updater ne fait pas** : unités systemd, Caddyfile, polkit, commande `vaeom` et composant root du certificat ne changent qu'en relançant `sudo bash install.sh` (les notes de version le disent en gras). C'est le cas de la **v0.18.0** et de la **v0.19.1** (priorité basse de la compilation, conservation des réglages). Depuis la v0.19.1, la page *Mises à jour* l'indique d'elle-même (« Cette version demande aussi de relancer install.sh », mécanisme `deploy/DEPLOY_VERSION`) et la mise à jour automatique attend cette relance.
 
 Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 
@@ -221,10 +225,15 @@ Fonctionnement détaillé : [`../MISE-A-JOUR.md`](../MISE-A-JOUR.md).
 | `vaeom.env` | `CERTS_DIR` | Dossier du certificat déposé depuis l'administration (état `etat.json` écrit par root, zone d'attente `attente/`) ; chemin absolu. À ne changer que pour un développement ou des tests : `vaeom.service` et `vaeom-certs.service` sont réglés sur la valeur par défaut | `/var/lib/vaeom-certs` |
 | `maj.env` | `AUTO_UPDATE` | Mises à jour automatiques | `false` |
 | `maj.env` | `CHECK_INTERVAL_HOURS` | Fréquence de vérification | `6` |
-| `maj.env` | `KEEP_RELEASES` | Versions compilées gardées | `3` |
+| `maj.env` | `KEEP_RELEASES` | Versions compilées gardées (1 à 50 ; respecté aussi par `install.sh`) | `3` |
+| `maj.env` | `HEALTH_TIMEOUT_SEC` | Délai du contrôle de santé après bascule (10 à 3600 s) | `120` |
+| `vaeom.env` | `SESSION_*`, `JOURNAL_*`, `EVENTS_*` | Réglages facultatifs (sessions, journal des requêtes, temps réel : voir plus haut), absents par défaut | — |
+| `deploy-version` | — | Version des fichiers d'installation posés (écrit par `install.sh`, ne pas modifier) | — |
 | `updater-token` | — | Secret partagé entre l'application et l'updater (généré, transmis par systemd) | — |
 
 **Le domaine se change en relançant `install.sh`** (il figure dans `caddy.env` et `vaeom.env`). Après une autre modification : `sudo systemctl restart vaeom` (`vaeom.env`), `sudo systemctl restart vaeom-maj` (`maj.env`) ou `sudo systemctl reload caddy` (`caddy.env`).
+
+**Réglages conservés par `install.sh`** (depuis la v0.19.1) : `install.sh` régénère `vaeom.env` et `maj.env` à chaque exécution, mais relit d'abord et réécrit à l'identique `LOG_LEVEL`, `SESSION_TTL_HOURS`, `SESSION_IDLE_MINUTES`, `JOURNAL_RETENTION_DAYS`, `JOURNAL_MAX_ROWS`, `JOURNAL_MAX_MB`, `EVENTS_MAX_PER_USER`, `EVENTS_MAX_TOTAL` (`vaeom.env`) et `CHECK_INTERVAL_HOURS`, `KEEP_RELEASES`, `HEALTH_TIMEOUT_SEC`, `AUTO_UPDATE` (`maj.env`). Valeur conservée seulement si elle ne contient que lettres, chiffres, `.`, `_`, `-` (32 caractères au plus) ; sinon la valeur par défaut revient. Toute autre ligne ajoutée à la main est perdue à la relance. Avant la v0.19.1, ces réglages étaient effacés : les vérifier après une relance d'une ancienne version.
 
 ---
 
