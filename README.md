@@ -57,4 +57,4 @@ npm run build
 4. Base locale : `data/vaeom.db`. Pour repartir de zéro : arrêter, supprimer `data/`, relancer.
 
 La page **Mises à jour** affiche une erreur en dev : l'updater n'est installé que sur le serveur (`vaeom-maj.service`).
-Architecture et décisions : [`docs/adr/`](docs/adr/).
+Architecture et décisions : [`docs/adr/`](docs/adr/). Incidents d'installation et de mise à jour (diagnostic, cause, garde-fous) : [`docs/exploitation/INCIDENTS.md`](docs/exploitation/INCIDENTS.md).

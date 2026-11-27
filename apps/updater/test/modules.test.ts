@@ -86,6 +86,21 @@ describe("configuration", () => {
 });
 
 describe("git", () => {
+  it("extraction refusée par le bac à sable systemd (ENOSYS) : message qui dit quoi faire", async () => {
+    const g = gitRepo("/r", URL, async (cmd) => {
+      if (cmd === "tar") throw new Error(`tar : code 2 (${"tar: x: Cannot open: Function not implemented | ".repeat(6)}tar: Exiting with failure status)`);
+      return "";
+    });
+    await expect(g.exportTo("a".repeat(40), "/tmp/vaeom-x")).rejects.toThrow(/^Filtre systemd de vaeom-maj\.service : relancer sudo bash install\.sh \(INSTALLATION\.md, Dépannage\) — tar : code 2/);
+    // Même coupé à 300 caractères (état de l'updater), la consigne reste entière.
+    const cut = ((await g.exportTo("a".repeat(40), "/tmp/vaeom-x").catch((e: Error) => e)) as Error).message.slice(0, 300);
+    expect(cut).toContain("relancer sudo bash install.sh (INSTALLATION.md, Dépannage)");
+    const h = gitRepo("/r", URL, async (cmd) => {
+      if (cmd === "tar") throw new Error("tar : code 2 (disque plein)");
+      return "";
+    });
+    await expect(h.exportTo("a".repeat(40), "/tmp/vaeom-x")).rejects.toThrow(new Error("tar : code 2 (disque plein)"));
+  });
   it("ne suit que les tags vX.Y.Z", async () => {
     const { fake } = recorder("v1.2.0\nv1.3.0-rc.1\nv01.2.3\nlatest\nv1.4.0\nv1.4\n");
     expect(await gitRepo("/opt/vaeom/repo", URL, fake).versions()).toEqual(["1.2.0", "1.4.0"]);

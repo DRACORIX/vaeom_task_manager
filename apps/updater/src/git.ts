@@ -84,7 +84,12 @@ export function gitRepo(repoDir: string, repoUrl: string, run: Run = defaultRun)
       const tar = `${dir}.tar`;
       try {
         await git("archive", ["archive", "--format=tar", `--output=${tar}`, sha]);
-        await run("tar", ["-x", "--no-same-owner", "-f", tar, "-C", dir], { label: "tar", timeoutMs: 180_000 });
+        await run("tar", ["-x", "--no-same-owner", "-f", tar, "-C", dir], { label: "tar", timeoutMs: 180_000 }).catch((e: unknown) => {
+          // Appel système refusé par le bac à sable systemd (incident v0.19.2 : RestrictSUIDSGID bloque openat2) : dire quoi faire.
+          const m = e instanceof Error ? e.message : String(e);
+          // Consigne en tête : le message affiché est coupé à 300 caractères.
+          throw new Error(/Function not implemented|ENOSYS/.test(m) ? `Filtre systemd de vaeom-maj.service : relancer sudo bash install.sh (INSTALLATION.md, Dépannage) — ${m}` : m);
+        });
       } finally {
         rmSync(tar, { force: true });
       }

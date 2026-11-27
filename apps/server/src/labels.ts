@@ -116,15 +116,18 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
                FROM reminders r JOIN tasks t ON t.id = r.task_id
                WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL AND t.archived_at IS NULL`;
   const URGENCY = "CASE r.urgency WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
+  // fire_at est comparé en texte et souvent stocké sans millisecondes (« …:00Z », Temporal) : « maintenant » au même
+  // format, sinon un rappel de la seconde en cours (« Z » > « . ») ne serait pas encore échu.
+  const nowIso = (t = Date.now()) => new Date(Math.floor(t / 1000) * 1000).toISOString().replace(".000Z", "Z");
 
   app.get("/api/reminders/due", async (req): Promise<DueReminder[]> =>
-    db.prepare(`${SEL} AND r.fire_at <= ? ORDER BY ${URGENCY}, r.fire_at`).all(req.user!.id, new Date().toISOString()) as DueReminder[],
+    db.prepare(`${SEL} AND r.fire_at <= ? ORDER BY ${URGENCY}, r.fire_at`).all(req.user!.id, nowIso()) as DueReminder[],
   );
 
   app.get("/api/reminders/upcoming", async (req): Promise<DueReminder[]> => {
     const q = parse(z.object({ days: z.coerce.number().int().min(1).max(366).default(30) }), req.query);
     const t = Date.now();
-    return db.prepare(`${SEL} AND r.fire_at > ? AND r.fire_at <= ? ORDER BY r.fire_at LIMIT 100`).all(req.user!.id, new Date(t).toISOString(), new Date(t + q.days * 864e5).toISOString()) as DueReminder[];
+    return db.prepare(`${SEL} AND r.fire_at > ? AND r.fire_at <= ? ORDER BY r.fire_at LIMIT 100`).all(req.user!.id, nowIso(t), nowIso(t + q.days * 864e5)) as DueReminder[];
   });
 
   // Rappels du jour : échus non traités + ceux qui sonnent d'ici la fin de la journée (fuseau de l'instance).

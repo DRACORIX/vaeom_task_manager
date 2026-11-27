@@ -2,6 +2,15 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## Non publié (prochaine version)
+**Corrigé**
+- **Rappel « maintenant » échu avec jusqu'à une seconde de retard** (et test `planning.test.ts` instable en CI, une fois sur 60 environ) : les instants stockés sans millisecondes (`…:00Z`) étaient comparés en texte à un « maintenant » qui en avait (`…:00.123Z`). `/api/reminders/due` et `/upcoming` comparent désormais à la seconde, au même format ; le format stocké ne change pas (les rappels déjà vus le restent).
+
+**Ajouté**
+- **Registre des incidents** d'installation et de mise à jour ([docs/exploitation/INCIDENTS.md](docs/exploitation/INCIDENTS.md)) : symptôme exact, diagnostic, cause, correction et garde-fou de chaque problème constaté sur un serveur réel.
+- **Garde-fous contre le retour de l'incident v0.19.2** : test `durcissement-maj.test.ts` (ni `RestrictSUIDSGID`, ni `SystemCallFilter`, ni `MemoryDenyWriteExecute` dans `vaeom-maj.service` tant que l'extraction passe par tar) ; un échec de `tar` « Function not implemented » ou `ENOSYS` indique désormais quoi faire ; recette **par le bouton** sur un vrai serveur avant toute publication qui touche `deploy/` ou l'updater ([MISE-A-JOUR.md](docs/MISE-A-JOUR.md)).
+- Nettoyage : restes de dossiers de travail temporaires supprimés (hors dépôt).
+
 ## v0.19.2b — 2026-11-27
 **Le bouton « Mettre à jour » installe de nouveau**
 - **Relancer `sudo bash install.sh` une fois** (le bouton d'une v0.19.1 n'y arrive qu'avec le fichier d'appoint décrit dans [INSTALLATION](docs/INSTALLATION.md), § Dépannage ; la page *Mises à jour* demande ensuite la relance) : seul `vaeom-maj.service` change (`DEPLOY_VERSION` 2). Aucune migration.

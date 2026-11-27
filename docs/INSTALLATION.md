@@ -320,6 +320,8 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 | La page *Mises à jour* indique une erreur | Updater arrêté, accès au dépôt | `sudo vaeom statut`, `sudo vaeom journaux maj`, `sudo vaeom maj-etat` |
 | « Temps réel indisponible » sous le numéro de version | Flux temps réel refusé (429 : trop de connexions pour la personne ou limite de débit ; 503 : instance saturée) ou trois échecs de suite (réseau, mandataire qui coupe les connexions longues) | Rien à faire en général : nouvel essai automatique, la mention disparaît à la reconnexion. Si elle reste : `sudo vaeom journaux caddy`, réglages `EVENTS_MAX_PER_USER` / `EVENTS_MAX_TOTAL` ([administration système](tutoriels/administration-systeme.md), § 4) |
 
+Historique des incidents rencontrés sur de vrais serveurs (diagnostic, cause, garde-fous) : [registre des incidents](exploitation/INCIDENTS.md). Un message absent de ce tableau s'y cherche aussi.
+
 Pour aller plus loin (sauvegardes, mots de passe perdus, journal d'audit) : [Guide d'administration système](tutoriels/administration-systeme.md).
 
 ---

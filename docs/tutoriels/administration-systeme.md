@@ -242,6 +242,9 @@ Procédure pas à pas (sauvegarde, relance d'`install.sh`, vérifications, recet
 ---
 
 ## 8. Dépannage
+
+Tableau complet : [INSTALLATION.md](../INSTALLATION.md), § 12 ; historique et diagnostics : [registre des incidents](../exploitation/INCIDENTS.md).
+
 | Symptôme | Cause probable | Solution |
 |---|---|---|
 | « Origine refusée » à la connexion | L'adresse dans le navigateur n'est pas exactement `https://<VAEOM_DOMAIN>` (IP au lieu du nom, ou l'inverse) | Utiliser l'adresse officielle, ajouter l'autre en alias (`VAEOM_ALIASES`), ou relancer `install.sh` avec `VAEOM_DOMAIN=…` |

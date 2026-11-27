@@ -196,6 +196,16 @@ describe("rappels v2 et tâches passées", () => {
     expect((await call(app, a, "GET", "/api/reminders/due")).json()).toEqual([]);
   });
 
+  it("échu dès sa seconde : fire_at sans millisecondes (« …:00Z ») comparé au même format", async () => {
+    const { app, db } = await makeApp();
+    const a = await setupAdmin(app);
+    const t = (await call(app, a, "POST", "/api/tasks", { title: "Seconde", reminders: [R({ anchor: "date", at: "2099-03-02T08:30" })] })).json();
+    // Instant de la seconde en cours au format Temporal (sans millisecondes) : texte « …SSZ » > « …SS.mmmZ ».
+    const sec = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString().replace(".000Z", "Z");
+    db.prepare("UPDATE reminders SET fire_at=? WHERE task_id=?").run(sec, t.id);
+    expect((await call(app, a, "GET", "/api/reminders/due")).json().map((d: { title: string }) => d.title)).toEqual(["Seconde"]);
+  });
+
   it("répété : « Vu » passe à l'occurrence suivante, puis s'arrête à la date de fin", async () => {
     const { app, db } = await makeApp();
     const a = await setupAdmin(app);
