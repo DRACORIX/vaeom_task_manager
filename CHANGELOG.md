@@ -4,10 +4,10 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 
 ## v0.19.2b — 2026-11-27
 **Le bouton « Mettre à jour » installe de nouveau**
-- **Relancer `sudo bash install.sh` une fois** (ou, après une mise à jour par le bouton, suivre l'avertissement de la page *Mises à jour*) : seul `vaeom-maj.service` change (`DEPLOY_VERSION` 2). Aucune migration.
+- **Relancer `sudo bash install.sh` une fois** (le bouton d'une v0.19.1 n'y arrive qu'avec le fichier d'appoint décrit dans [INSTALLATION](docs/INSTALLATION.md), § Dépannage ; la page *Mises à jour* demande ensuite la relance) : seul `vaeom-maj.service` change (`DEPLOY_VERSION` 2). Aucune migration.
 
 **Corrigé**
-- **Mise à jour par le bouton ou automatique impossible** sur Ubuntu récent (noyau 7.0, systemd 259, GNU tar 1.35) : « Échec avant remplacement : tar : code 2 (… Cannot open: Function not implemented) ». Le filtre d'appels système de `RestrictSUIDSGID=yes`, dans `vaeom-maj.service`, bloquait l'extraction de la nouvelle version dans `/opt/vaeom/releases` (dossier setgid). L'option est retirée de ce seul service ; `NoNewPrivileges`, l'absence de capacités et les droits 2750 du dossier rendent toujours toute élévation impossible ([EXCEPTIONS](docs/securite/EXCEPTIONS.md)). Aucune donnée n'était touchée : l'échec arrive avant toute bascule. Constaté en recette sur serveur réel : l'updater de la v0.15.1 avait mis de côté la 0.19.0 puis la 0.19.1.
+- **Mise à jour par le bouton ou automatique impossible** sur Ubuntu récent (noyau 7.0, systemd 259, GNU tar 1.35) : « Échec avant remplacement : tar : code 2 (… Cannot open: Function not implemented) ». Avec `RestrictSUIDSGID=yes`, dans `vaeom-maj.service`, `tar` échouait sur certains fichiers en extrayant la nouvelle version (cause probable : appel `openat2` refusé sans condition par ce filtre, sans repli de `tar`). L'option est retirée de ce seul service ; `vaeom-maj` reste hors du groupe `vaeom`, sans capacité et avec `NoNewPrivileges` : il ne peut créer de bit setuid/setgid que pour lui-même, et les versions sont remises en lecture seule (bits effacés) ([EXCEPTIONS](docs/securite/EXCEPTIONS.md)). Aucune donnée n'était touchée : l'échec arrive avant toute bascule. Constaté en recette sur serveur réel : l'updater de la v0.15.1 avait mis de côté la 0.19.0 puis la 0.19.1.
 - Dépannage et contournement immédiat documentés ([INSTALLATION](docs/INSTALLATION.md), § Dépannage).
 
 ## v0.19.1b — 2026-11-27
