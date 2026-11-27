@@ -743,8 +743,10 @@ export type JournalPage<T> = { items: T[]; next: number | null };
 
 // ── Temps réel (GET /api/events) ────────────────────────────────────
 /** Événements poussés au navigateur : un simple signal, le client relit l'API (aucune donnée dans le flux). */
-// tasks : tâches (listes, agenda, tableau de bord, archives) ; teams : membres, droits, étiquettes d'équipe ; absences.
-export const LIVE_TYPES = ["notifications", "invitations", "tasks", "teams", "absences"] as const;
+// tasks : tâches (listes, agenda, tableau de bord, archives) ; teams : membres, droits, étiquettes d'équipe, invitations ;
+// absences ; shares : partages de calendrier ; calendrier : jours fériés et fuseau de l'instance ; support : tickets ;
+// compte : son propre compte (rôle, profil, photo, préférences). Liste fermée : tout autre type est ignoré des deux côtés.
+export const LIVE_TYPES = ["notifications", "invitations", "tasks", "teams", "absences", "shares", "calendrier", "support", "compte"] as const;
 export type LiveType = (typeof LIVE_TYPES)[number];
 export type LiveEvent = { type: LiveType };
 

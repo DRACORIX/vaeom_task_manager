@@ -38,7 +38,8 @@ export function Reminders() {
   const navigate = useNavigate();
   const toast = useToast();
   const due = useQuery({ queryKey: ["reminders-due"], queryFn: api.dueReminders, refetchInterval: 60_000 });
-  const notifs = useQuery({ queryKey: ["notifications"], queryFn: api.notifications, refetchInterval: 30_000 });
+  // Cloche relue par le temps réel (signal « notifications ») ; relecture toutes les 5 min en filet de sécurité seulement.
+  const notifs = useQuery({ queryKey: ["notifications"], queryFn: api.notifications, refetchInterval: 5 * 60_000 });
   const [open, setOpen] = useState(false);
   const { mutate: markRead } = useMutation({ mutationFn: api.readNotification, onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }) });
   const readAll = useMutation({ mutationFn: api.readAllNotifications, onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }) });

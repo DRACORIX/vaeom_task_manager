@@ -3,7 +3,7 @@ import { type TicketDetail, TicketInput, TicketStatus, type TicketSummary } from
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
-import { HttpError, IdParam, parse } from "./http.js";
+import { HttpError, IdParam, ipKey, parse } from "./http.js";
 import { displayName } from "./users.js";
 
 // Support interne : l'utilisateur ouvre un ticket, les administrateurs répondent. Données sur le serveur de l'entreprise.
@@ -41,7 +41,7 @@ export async function supportRoutes(app: FastifyInstance, db: Db) {
     return rows.map(summary);
   });
 
-  app.post("/api/support/tickets", { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req, reply) => {
+  app.post("/api/support/tickets", { config: { rateLimit: { max: 10, timeWindow: "1 hour", keyGenerator: ipKey("ticket") } } } /* par IP : anti-spam multi-comptes */, async (req, reply) => {
     const b = parse(TicketInput, req.body);
     const ts = now();
     const id = tx(db, () => {

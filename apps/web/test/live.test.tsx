@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { onUnauthorized } from "../src/api";
-import { END_SPREAD_MS, FORBIDDEN_RETRY_MS, LIVE_DEBOUNCE_MS, LIVE_KEYS, LIVE_MAX_WAIT_MS, REFRESH_GAP_MS, STABLE_MS, backoff, keysFor, sseParser, useLiveEvents } from "../src/lib/live";
+import { END_SPREAD_MS, FORBIDDEN_RETRY_MS, LIVE_DEBOUNCE_MS, LIVE_KEYS, LIVE_MAX_WAIT_MS, REFRESH_GAP_MS, STABLE_MS, backoff, keysFor, rememberLoadedVersion, resetLoadedVersion, sseParser, useLiveEvents, versionOf } from "../src/lib/live";
 
 /** Réponse de GET /api/events pilotée par le test : statut, puis morceaux du flux SSE. */
 class FakeStream {
@@ -106,7 +106,7 @@ const mount = (qc = new QueryClient()) => {
   return { qc, view };
 };
 const flush = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
-const ALL = Object.values(LIVE_KEYS).flat().length;
+const ALL = Object.values(LIVE_KEYS).flat().length + 1; // + ["version"] (mise à jour pendant la coupure)
 /** Laisse passer le temps, le serveur battant toutes les 25 s sur le dernier flux ouvert. */
 async function withPings(ms: number) {
   for (let t = 0; t < ms; t += 25_000) {
@@ -175,7 +175,7 @@ describe("temps réel côté navigateur", () => {
     expect(f).toHaveBeenCalledTimes(1);
     streams[0]!.send(': connecte\n\ndata: {"type":"notifications"}\n\n');
     await flush(LIVE_DEBOUNCE_MS);
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["notifications"] });
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["notifications"] }));
     streams[0]!.fail(); // coupure
     await flush();
     expect(f).toHaveBeenCalledTimes(1); // pas de reconnexion immédiate
@@ -210,7 +210,7 @@ describe("temps réel côté navigateur", () => {
       streams[0]!.send('data: {"type":"absences"}\n\n');
       await flush(200);
     }
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["absences"] });
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["absences"] }));
     expect(spy.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
@@ -314,8 +314,8 @@ describe("temps réel côté navigateur", () => {
     expect(f).toHaveBeenCalledTimes(1);
     streams[0]!.send('data: {"type":"tasks"}\n\n');
     await flush(LIVE_DEBOUNCE_MS);
-    expect(spyA).toHaveBeenCalledWith({ queryKey: ["tasks"] });
-    expect(spyB).toHaveBeenCalledWith({ queryKey: ["tasks"] });
+    expect(spyA).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["tasks"] }));
+    expect(spyB).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["tasks"] }));
     // Le lecteur bat régulièrement : l'autre onglet ne lui reprend pas le verrou.
     await withPings(200_000);
     expect(f).toHaveBeenCalledTimes(1);
@@ -375,5 +375,163 @@ describe("temps réel côté navigateur", () => {
     releaseFrozen();
     old.close();
     b.view.unmount();
+  });
+});
+
+function StatusHarness() {
+  const s = useLiveEvents();
+  return <p data-testid="etat">{`${s.newVersion ?? "-"}|${s.degraded ? "ko" : "ok"}`}</p>;
+}
+const mountStatus = (qc = new QueryClient()) => {
+  const view = render(<QueryClientProvider client={qc}><StatusHarness /></QueryClientProvider>);
+  mounted.push(view);
+  return { qc, view, state: () => view.container.querySelector("[data-testid=etat]")!.textContent };
+};
+
+describe("temps réel complet (v0.19.1b)", () => {
+  afterEach(() => resetLoadedVersion());
+
+  it("nouveaux types : partages, réglages du calendrier, support, compte ; tâches : rappels à venir et séries ; équipes : invitations", () => {
+    expect(keysFor('{"type":"shares"}')).toEqual([["shares"]]);
+    expect(keysFor('{"type":"calendrier"}')).toEqual(expect.arrayContaining([["holidays"], ["calendar-context"]]));
+    expect(keysFor('{"type":"support"}')).toEqual([["tickets"], ["ticket"]]);
+    expect(keysFor('{"type":"compte"}')).toEqual([["me"], ["personne"], ["profile"], ["prefs"]]);
+    expect(keysFor('{"type":"tasks"}')).toEqual(expect.arrayContaining([["reminders-upcoming"], ["serie"]]));
+    expect(keysFor('{"type":"teams"}')).toContainEqual(["team-invitations"]);
+    expect(versionOf('{"version":"0.19.1"}')).toBe("0.19.1");
+    for (const junk of ["", "{}", '{"version":1}', '{"version":""}', `{"version":"${"x".repeat(65)}"}`]) expect(versionOf(junk)).toBeNull();
+  });
+
+  it("« hello » : même version que la page, rien ; autre version (mise à jour installée) : bandeau proposé", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubFetch();
+    const { state } = mountStatus();
+    await flush();
+    streams[0]!.send('event: hello\ndata: {"version":"1.0.0"}\n\n');
+    await flush();
+    expect(state()).toBe("-|ok");
+    streams[0]!.fail();
+    await flush(1500);
+    streams[1]!.send('event: hello\ndata: {"version":"1.1.0"}\n\n');
+    await flush();
+    expect(state()).toBe("1.1.0|ok");
+  });
+
+  it("version de la page connue par /api/version avant le flux : le premier « hello » d'une autre version la signale", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubFetch();
+    rememberLoadedVersion("1.0.0");
+    rememberLoadedVersion("2.0.0"); // la première connue reste celle de la page
+    const { state } = mountStatus();
+    await flush();
+    streams[0]!.send('event: hello\ndata: {"version":"2.0.0"}\n\n');
+    await flush();
+    expect(state()).toBe("2.0.0|ok");
+  });
+
+  it("« event: fin » (compte désactivé, déconnexion) : nouvel essai immédiat ; deux fins rapprochées : délai croissant", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const f = stubFetch();
+    mount();
+    await flush(STABLE_MS + 10);
+    streams[0]!.send("event: fin\ndata: {}\n\n");
+    streams[0]!.end();
+    await flush(5);
+    expect(f).toHaveBeenCalledTimes(2); // sans l'étalement de 0 à 10 s d'une fin normale
+    streams[1]!.send("event: fin\ndata: {}\n\n");
+    streams[1]!.end();
+    await flush(5);
+    expect(f).toHaveBeenCalledTimes(2);
+    await flush(1100);
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it("indisponible : 429 ou 503 aussitôt, échecs réseau répétés ensuite ; rétabli dès qu'un flux s'ouvre", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    planned = [503];
+    stubFetch();
+    const { state } = mountStatus();
+    await flush();
+    expect(state()).toBe("-|ko");
+    await flush(1100);
+    expect(state()).toBe("-|ok");
+    // Échecs réseau : signalé au troisième seulement.
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("réseau"))));
+    streams[1]!.fail();
+    await flush(2100);
+    expect(state()).toBe("-|ok");
+    await flush(4100);
+    expect(state()).toBe("-|ok");
+    await flush(8100);
+    expect(state()).toBe("-|ko");
+  });
+
+  it("état relayé aux autres onglets : version annoncée et indisponibilité", async () => {
+    vi.useFakeTimers();
+    stubBrowser();
+    stubFetch();
+    const a = mountStatus();
+    await flush();
+    const b = mountStatus();
+    await flush();
+    streams[0]!.send('event: hello\ndata: {"version":"1.0.0"}\n\n');
+    await flush();
+    streams[0]!.send('event: hello\ndata: {"version":"1.2.0"}\n\n');
+    await flush();
+    expect(a.state()).toBe("1.2.0|ok");
+    expect(b.state()).toBe("1.2.0|ok");
+    planned = [503];
+    streams[0]!.fail();
+    await flush(1300);
+    expect(a.state()).toBe("1.2.0|ko");
+    expect(b.state()).toBe("1.2.0|ko");
+  });
+
+  it("onglet caché : requêtes marquées périmées sans relecture ; relues à son retour au premier plan", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubFetch();
+    const qc = new QueryClient();
+    const fn = vi.fn(() => Promise.resolve(["a"]));
+    const { QueryObserver } = await import("@tanstack/react-query");
+    const obs = new QueryObserver(qc, { queryKey: ["absences"], queryFn: fn });
+    const off = obs.subscribe(() => {});
+    mount(qc);
+    await flush();
+    expect(fn).toHaveBeenCalledTimes(1);
+    const vis = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await flush(LIVE_DEBOUNCE_MS);
+    streams[0]!.send('data: {"type":"absences"}\n\n');
+    await flush(LIVE_DEBOUNCE_MS);
+    expect(qc.getQueryState(["absences"])!.isInvalidated).toBe(true);
+    expect(fn).toHaveBeenCalledTimes(1);
+    vis.mockReturnValue("visible");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await flush();
+    expect(fn).toHaveBeenCalledTimes(2);
+    off();
+  });
+
+  it("requête déjà relue depuis le signal (auteur de la modification) : pas de seconde relecture", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    stubFetch();
+    const qc = new QueryClient();
+    qc.setQueryData(["tasks", "liste"], []);
+    qc.setQueryData(["absences"], []);
+    mount(qc);
+    await flush(1000);
+    streams[0]!.send('data: {"type":"tasks"}\n\ndata: {"type":"absences"}\n\n');
+    await flush(50);
+    qc.setQueryData(["tasks", "liste"], [1]); // relue par l'auteur juste après son écriture
+    await flush(LIVE_DEBOUNCE_MS);
+    expect(qc.getQueryState(["tasks", "liste"])!.isInvalidated).toBe(false);
+    expect(qc.getQueryState(["absences"])!.isInvalidated).toBe(true);
   });
 });

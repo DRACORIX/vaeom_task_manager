@@ -251,7 +251,7 @@ const progress = (t: Task, now: string) => {
 /** Invitations à rejoindre une équipe : la personne décide (rien ne se fait sans son accord). */
 export function InvitationsBanner() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["my-invitations"], queryFn: api.myInvitations, refetchInterval: 5 * 60_000 });
+  const q = useQuery({ queryKey: ["my-invitations"], queryFn: api.myInvitations }); // relue par le temps réel (« invitations »)
   const answer = useMutation({
     mutationFn: (v: { id: number; a: "accepter" | "refuser" }) => api.answerInvitation(v.id, v.a),
     onSuccess: () => {
@@ -282,7 +282,7 @@ export function InvitationsBanner() {
 
 /** Tâches d'équipe qui attendent ma réponse : attribuées à moi, ou date proposée par la personne à qui je les ai attribuées. */
 function ToDecide({ meId }: { meId: number }) {
-  const q = useQuery({ queryKey: ["a-decider"], queryFn: api.toDecide, refetchInterval: 5 * 60_000 });
+  const q = useQuery({ queryKey: ["a-decider"], queryFn: api.toDecide }); // relue par le temps réel (« tasks »)
   if (!q.data?.length) return null;
   return (
     <section aria-label="Tâches à décider" className="pop mb-5 rounded-xl border border-accent/30 bg-accent-soft/30 p-3">
@@ -302,7 +302,7 @@ function ToDecide({ meId }: { meId: number }) {
 /** Invitations à voir le calendrier personnel de quelqu'un : accepter ou refuser (le serveur vérifie que c'est bien moi). */
 function ShareInvites() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["shares"], queryFn: api.shares, refetchInterval: 5 * 60_000 });
+  const q = useQuery({ queryKey: ["shares"], queryFn: api.shares }); // relue par le temps réel (« shares »)
   const done = () => { void qc.invalidateQueries({ queryKey: ["shares"] }); };
   const accept = useMutation({ mutationFn: api.acceptShare, onSuccess: done });
   const refuse = useMutation({ mutationFn: api.deleteShare, onSuccess: done });

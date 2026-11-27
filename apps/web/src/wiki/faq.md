@@ -32,6 +32,12 @@ Pour la tâche d'un collègue, il faut le droit « Supprimer, annuler, archiver 
 ### Comment créer une tâche qui revient chaque semaine ?
 À la création, **+ Répéter** : fréquence, jours, fin. Voir [Les tâches](taches.md), « Tâches récurrentes ».
 
+### « Nouvelle version installée » en bas de l'écran
+Vaeom vient d'être mis à jour sur le serveur. Terminez ce que vous saisissez, puis cliquez sur **Recharger** pour passer à la nouvelle version ; **Plus tard** masque le message.
+
+### « Temps réel indisponible » sous le numéro de version
+Les changements des autres ne s'affichent plus d'eux-mêmes pour l'instant (réseau coupé, trop de connexions, serveur occupé). Vous pouvez continuer à travailler ; la connexion se rétablit seule et la mention disparaît.
+
 ### L'heure affichée est décalée
 L'agenda suit le **fuseau de l'entreprise** (indiqué en bas de l'agenda), pas celui de votre ordinateur. Si vous êtes en déplacement, c'est normal.
 

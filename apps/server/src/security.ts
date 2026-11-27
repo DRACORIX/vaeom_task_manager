@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import helmet from "@fastify/helmet";
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Role } from "@vaeom/shared";
 import type { Config } from "./config.js";
@@ -113,15 +113,37 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
     reply.header("Cache-Control", reply.getHeader("Cache-Control") ?? "no-store");
   });
 
-  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
+  /*
+   * Ordre des crochets pour une route /api (Fastify : crochets d'instance, puis crochets de route, à chaque étape) :
+   * 1. onRequest d'instance (ci-dessous) : résout seulement la session (req.user), sans rien refuser ;
+   * 2. onRequest de route de @fastify/rate-limit : compte la requête et refuse au-delà (429) ;
+   * 3. preParsing d'instance (ci-dessous) : contrôle d'accès (401, origine, CSRF, mot de passe temporaire, rôle), avant
+   *    la lecture du corps. Une requête refusée (sans session, mauvais jeton…) est donc comptée comme les autres.
+   *
+   * Limite de débit : 300 requêtes par minute et par COMPTE quand la requête porte une session valide, sinon par adresse IP.
+   * req.user n'existe que pour une session réelle (en base, non expirée, compte actif) : un cookie forgé, inconnu ou expiré
+   * ne donne pas de nouvelle clé, la requête reste comptée sur l'IP. Clé = identifiant du compte (et non la session) :
+   * ouvrir plusieurs sessions ne multiplie pas le quota ; des collègues derrière la même adresse (NAT, mandataire) ne se
+   * partagent plus 300 requêtes. IP : regroupement IPv6 par /64 (normalizeIP), comme la clé par défaut du module.
+   * Limites de route : elles héritent de la clé par compte, SAUF celles qui ont leur propre clé par IP (/64), parce
+   * qu'elles visent aussi l'abus par plusieurs comptes : connexion et changement de mot de passe (`login:`, auth.ts),
+   * inscription (`register:`, users.ts), invitation de partage de calendrier (`partage:`, shares.ts) et ouverture de
+   * ticket de support (`ticket:`, support.ts). Voir ipKey().
+   */
+  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute", keyGenerator: (req) => (req.user ? `compte:${req.user.id}` : normalizeIP(req.ip)) });
 
-  // Contrôle d'accès refusé par défaut : toute route /api exige une session, sauf config.public.
-  // Décision sur le motif de route résolu par le routeur (après décodage), jamais sur l'URL brute : /%61pi/... = /api/...
+  // Session : résolue avant la limite de débit (clé par compte), jamais refusée ici.
   app.addHook("onRequest", async (req) => {
     if (!req.routeOptions.url?.startsWith("/api/")) return;
     const sid = req.cookies[COOKIE];
     if (sid && sid.length < 100) req.user = loadSession(db, cfg, sid, req.routeOptions.url !== EVENTS_ROUTE) ?? undefined;
+  });
 
+  // Contrôle d'accès refusé par défaut : toute route /api exige une session, sauf config.public. Après la limite de débit,
+  // avant la lecture du corps. Décision sur le motif de route résolu par le routeur (après décodage), jamais sur l'URL
+  // brute : /%61pi/... = /api/...
+  app.addHook("preParsing", async (req, _reply, payload) => {
+    if (!req.routeOptions.url?.startsWith("/api/")) return payload;
     if (!SAFE.has(req.method)) {
       const origin = req.headers.origin;
       const site = req.headers["sec-fetch-site"];
@@ -131,7 +153,7 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
     }
 
     const rc = req.routeOptions.config;
-    if (rc.public) return;
+    if (rc.public) return payload;
     if (!req.user) throw new HttpError(401, "Authentification requise");
     if (!SAFE.has(req.method)) {
       const h = req.headers["x-csrf-token"];
@@ -140,6 +162,7 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
     if (req.user.mustChangePassword && !TEMP_OK.has(req.routeOptions.url)) throw new HttpError(403, "Changez d'abord votre mot de passe temporaire");
     if (rc.role === "admin" && req.user.role !== "admin") throw new HttpError(403, "Accès refusé");
     if (rc.role === "gestion" && req.user.role === "user") throw new HttpError(403, "Accès refusé");
+    return payload;
   });
 
   app.setErrorHandler((err, req, reply) => {

@@ -9,14 +9,14 @@ import type { Config } from "./config.js";
 import { type Db, now, tx } from "./db.js";
 import { seedLabels } from "./labels.js";
 import { endSeriesOf } from "./recurrence.js";
-import { HttpError, IdParam, parse } from "./http.js";
+import { HttpError, IdParam, ipKey, parse } from "./http.js";
 import { exportUser } from "./export.js";
 import { hashPassword } from "./passwords.js";
 import { createSession, dropBrowserSession, roleOf } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
 
 // Inscription : limitée par IP (anti-création de masse), en plus de la limite globale.
-const registerLimit = { max: 5, timeWindow: "1 hour", keyGenerator: (req: { ip: string }) => `register:${req.ip}` };
+const registerLimit = { max: 5, timeWindow: "1 hour", keyGenerator: ipKey("register") };
 
 const slug = (s: string) =>
   s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
