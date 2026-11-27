@@ -54,7 +54,7 @@ RestrictNamespaces=yes
 RestrictRealtime=yes
 # Pas de RestrictSUIDSGID (v0.19.2) : avec lui, tar échoue sur certains fichiers (« Cannot open: Function not
 # implemented ») en extrayant une version ; constaté sur Ubuntu, noyau 7.0, systemd 259, GNU tar 1.35 (le bouton
-# « Mettre à jour » n'installait plus rien). Cause probable : ce filtre refuse openat2 sans condition (ENOSYS, mode
+# « Mettre à jour » n'installait plus rien). Cause (confirmée par strace) : ce filtre refuse openat2 sans condition (ENOSYS, mode
 # illisible pour seccomp) et ce tar n'a pas de repli. Sans effet sur l'élévation : NoNewPrivileges, aucune capacité,
 # vaeom-maj hors du groupe vaeom (docs/securite/EXCEPTIONS.md).
 LockPersonality=yes
