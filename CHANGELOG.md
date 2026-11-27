@@ -2,6 +2,32 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.19.1b — 2026-11-27
+**Temps réel complet**
+- Aucune migration. Aucune action sur le serveur.
+
+**Corrigé (ce qui ne se mettait pas à jour sans recharger)**
+- **Partages de calendrier** : création, droits, acceptation, refus, retrait se voient aussitôt chez les deux personnes, même avant acceptation (la page Partages et le tableau de bord ne s'interrogent plus toutes les 5 min).
+- **Compte désactivé ou supprimé** : ses tâches (attribuées, où il est partie, dont il est l'auteur), les équipes dont il était membre, ses absences et ses partages se relisent chez qui les voyait (audience relevée avant la suppression en cascade).
+- **Membres d'équipe** : retirer un membre ou lui ôter « voir » fait relire les tâches où il était attribué chez leurs lecteurs ; une entrée ou une sortie d'équipe fait relire les absences des membres qui voient l'équipe.
+- **Invitations d'équipe** : envoi, retrait et réponse (acceptée ou refusée) mettent à jour la liste des invitations en attente chez les gestionnaires de l'équipe, et chez la personne invitée sur ses autres appareils.
+- **Jours fériés et fuseau de l'instance** : changés par l'administrateur, ils se relisent chez toutes les personnes connectées (le fuseau fait aussi relire tâches et absences).
+- **Support** : nouveau ticket, réponse ou changement de statut se voient chez l'auteur et les administrateurs.
+- **Séries** : « Arrêter la série » prévient même si aucune occurrence n'est retirée ; les rappels à venir et le détail d'une série font partie des relectures des tâches.
+- **Son compte** : rôle changé (sous-administrateur nommé ou révoqué), profil, photo et préférences se mettent à jour sur ses autres appareils ; nom et photo changés se relisent chez les membres de ses équipes et ses partenaires de partage. Notifications lues : la cloche des autres onglets et appareils suit.
+
+**Ajouté**
+- **« Nouvelle version installée — Recharger »** : après une mise à jour, les pages déjà ouvertes l'annoncent par un bandeau non bloquant (bouton Recharger ou Plus tard, annoncé aux lecteurs d'écran). Le flux temps réel commence par la version du serveur (`event: hello`).
+- **« Temps réel indisponible »** : mention discrète sous le numéro de version quand le flux est refusé (429, 503) ou échoue trois fois de suite ; elle disparaît dès la reconnexion.
+
+**Modifié**
+- **Fermeture voulue du flux** (déconnexion, compte désactivé ou supprimé, mot de passe réinitialisé, session invalide) : le serveur l'annonce (`event: fin`) et le navigateur retente aussitôt, ce qui le ramène à la page de connexion sans attendre.
+- **Sobriété** : un onglet en arrière-plan marque les données à relire sans les relire, puis relit seulement ce qui est affiché à son retour ; une donnée déjà relue depuis le signal (l'auteur d'une modification) n'est pas relue une seconde fois ; la cloche ne s'interroge plus que toutes les 5 min en filet (au lieu de 30 s) ; invitations, « à décider » et partages du tableau de bord ne s'interrogent plus (signaux) ; les rappels gardent leur relecture à la minute (ils dépendent de l'heure).
+- **Limite de débit** : 300 requêtes par minute **par compte** quand la requête porte une session valide, sinon par adresse IP. Des collègues derrière la même adresse (NAT, mandataire) ne se partagent plus le quota ; un cookie forgé ou inconnu reste compté sur l'IP ([OWASP-TOP10](docs/securite/OWASP-TOP10.md), A06).
+
+**Sécurité**
+- Le flux ne porte toujours que des types d'une liste fermée (nouveaux : `shares`, `calendrier`, `support`, `compte`), plus la version de l'application en tête ; aucun signal sur une réponse non 2xx ; seules les personnes qui voient ou voyaient l'objet sont prévenues.
+
 ## v0.19.0f — 2026-11-26
 **Planning à côté du formulaire de tâche, glisser-déposer dans l'agenda, case vide « créer ou caler », droit de restauration, ménage**
 - **Les v0.17.0 et v0.18.0 n'ont jamais été publiées** : cette version les inclut. Depuis la v0.16.0, appliquer aussi leurs notes ci-dessous (migrations 20 à 22, **relancer `sudo bash install.sh`** une fois pour le composant du certificat).
