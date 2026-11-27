@@ -3,9 +3,29 @@
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
 ## v0.19.1b — 2026-11-27
-**Temps réel complet**
-- Aucune migration. Aucune action sur le serveur.
+**Mise à jour plus sûre**
+- **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour : nouvelle version de `vaeom-maj.service` (compilation en priorité basse) et première écriture de `/etc/vaeom/deploy-version`. Sans cette relance, tout fonctionne, mais la page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » et les mises à jour automatiques suivantes attendent.
+- Aucune migration propre à cette version. Depuis la v0.15.1, la mise à jour passe directement à cette version (migrations 17 à 22), désormais en une seule transaction.
 
+**Corrigé**
+- **Migration en échec au milieu** (bloquant) : toutes les migrations en attente s'appliquent dans **une seule transaction** ; un échec annule tout et la base reste au schéma de départ, que l'ancienne version rouvre telle quelle après le retour arrière. Avant, la base restait à moitié migrée, les redémarrages en boucle refaisaient des sauvegardes jusqu'à effacer la seule au schéma de départ, et le retour arrière était refusé : service arrêté.
+- **Sauvegarde d'avant migration** : réutilisée pendant des redémarrages en boucle de la même version (plus de nouvelle copie à chaque démarrage) ; celle que désigne `last-migration.json` n'est jamais supprimée par l'élagage (5 gardées).
+- **Restauration** : une base restée entre deux schémas (migration interrompue par une ancienne version) est aussi restaurée (schéma entre `fromSchema` exclu et `toSchema` inclus).
+- **Réglages perdus** : relancer `install.sh` effaçait les réglages facultatifs ajoutés à la main (`LOG_LEVEL`, `SESSION_*`, `JOURNAL_*`, `EVENTS_*`, `CHECK_INTERVAL_HOURS`, `KEEP_RELEASES`, `HEALTH_TIMEOUT_SEC`) ; ils sont maintenant relus et conservés. `KEEP_RELEASES` est aussi respecté par le nettoyage d'`install.sh`.
+- **Onglet resté sur l'ancienne interface** après une mise à jour : un fichier compilé disparu (`/assets/…`) renvoie un vrai 404 au lieu de la page d'accueil ; l'onglet se recharge une fois de lui-même (jamais en boucle) ; sinon la page affiche « Cette page n'a pas pu s'afficher » avec un bouton **Recharger**.
+
+**Ajouté**
+- **Contrôle d'intégrité** (`PRAGMA quick_check`) de la base avant la sauvegarde et de la sauvegarde produite : base endommagée = aucune migration, arrêt en code 3 (pas de redémarrage en boucle) et message « Base endommagée » dans le journal.
+- **Fichiers d'installation versionnés** (`deploy/DEPLOY_VERSION`) : la page *Mises à jour* signale quand la version en service demande de relancer `install.sh`, avec la commande ; la mise à jour automatique d'une telle version est suspendue (le bouton reste possible). Un test échoue si `deploy/` change sans incrément.
+- **Contrôle de santé de l'updater** : retour arrière lancé sans attendre 120 s si l'application redémarre en boucle.
+- **Compilation en priorité basse** (`Nice=10`, `CPUWeight=20`, `IOWeight=20`) : l'application reste fluide pendant une mise à jour.
+- Documentation : pas de retour arrière après validation, restauration manuelle depuis `backups/pre-*.db`, liste de ce que le bouton ne déploie pas ([MISE-A-JOUR.md](docs/MISE-A-JOUR.md)) ; note dans l'[ADR-006](docs/adr/006-installation-native.md).
+
+**Revue du lot**
+- Haut, corrigé : la sauvegarde d'avant migration n'est plus réutilisée sur la seule concordance de version et de schéma. Scénario : une mise à jour échoue, l'ancienne version tourne plusieurs jours, la mise à jour est relancée et réutilisait la vieille sauvegarde ; un retour arrière l'aurait restaurée, perdant en silence tout ce qui avait été saisi entre-temps. Réutilisation désormais limitée aux sauvegardes de moins de 10 minutes (horodatage du nom du fichier) dont l'empreinte du contenu de la base (SHA-256 de toutes les lignes, notée dans `last-migration.json`, champ ignoré par les `restore.ts` antérieurs) est inchangée ; sinon nouvelle copie.
+- Bas, corrigés : la transaction n'envoie plus de `ROLLBACK` quand SQLite l'a déjà annulée (l'erreur d'origine, disque plein ou erreur d'entrée-sortie, n'est plus masquée) ; le schéma de la sauvegarde (copie neuve ou réutilisée) est contrôlé ; la page *Mises à jour* demande aussi de relancer `install.sh` au premier passage depuis la 0.15.1 (dossier de version assemblé sans `DEPLOY_VERSION`) ; variables renommées sans ambiguïté : `RELEASE_DEPLOY_VERSION_FILE` (fichier du dossier de version) et `INSTALLED_DEPLOY_VERSION_FILE` (`/etc/vaeom/deploy-version`, application et updater).
+
+**Temps réel complet**
 **Corrigé (ce qui ne se mettait pas à jour sans recharger)**
 - **Partages de calendrier** : création, droits, acceptation, refus, retrait se voient aussitôt chez les deux personnes, même avant acceptation (la page Partages et le tableau de bord ne s'interrogent plus toutes les 5 min).
 - **Compte désactivé ou supprimé** : ses tâches (attribuées, où il est partie, dont il est l'auteur), les équipes dont il était membre, ses absences et ses partages se relisent chez qui les voyait (audience relevée avant la suppression en cascade).

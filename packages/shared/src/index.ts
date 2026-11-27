@@ -678,8 +678,11 @@ export const UpdateStatus = z.object({
   checkedAt: z.string().nullable(),
   autoUpdate: z.boolean(),
   history: z.array(z.object({ at: z.string(), from: z.string(), to: z.string(), result: z.enum(["ok", "rolled_back", "error"]) })),
+  /** Ajouté par l'application (jamais par l'updater) : fichiers d'installation à jour ou non (deploy/DEPLOY_VERSION). */
+  deploy: z.object({ release: z.number().int().nullable(), installed: z.number().int().nullable(), rerunInstall: z.boolean() }).optional(),
 });
 export type UpdateStatus = z.infer<typeof UpdateStatus>;
+export type DeployInfo = NonNullable<UpdateStatus["deploy"]>;
 
 // ── Certificat TLS déposé depuis l'administration (ADR-008) : l'état est écrit par le composant root ──
 export type CertResume = { sujet: string; san: string[]; emetteur: string; debut: string; fin: string; empreinte: string; serie: string };

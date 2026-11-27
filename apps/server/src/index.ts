@@ -7,7 +7,7 @@ import { FIRST_ACCESS_FILE, ensureAdmin, resetAdmin, resetUserPassword, takeFirs
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { openJournal } from "./journal.js";
-import { DowngradeError, migrate } from "./migrations.js";
+import { DowngradeError, IntegrityError, migrate } from "./migrations.js";
 import { restoreIfRequested } from "./restore.js";
 import { startSeriesSweeper } from "./recurrence.js";
 
@@ -29,7 +29,8 @@ try {
   if (r.applied.length) console.log(JSON.stringify({ msg: "migrations appliquées", ids: r.applied, backup: r.backup }));
 } catch (e) {
   console.error(JSON.stringify({ msg: e instanceof Error ? e.message : String(e) }));
-  process.exit(e instanceof DowngradeError ? 3 : 1);
+  // Code 3 (RestartPreventExitStatus=3) : base trop récente ou endommagée, redémarrer n'y changerait rien.
+  process.exit(e instanceof DowngradeError || e instanceof IntegrityError ? 3 : 1);
 }
 
 if (cmd === "premier-acces") {

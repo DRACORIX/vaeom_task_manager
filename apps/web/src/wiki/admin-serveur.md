@@ -46,4 +46,7 @@ sudo tar czf /var/backups/vaeom-config-$(date +%F).tar.gz -C /etc vaeom
 `/var/lib/vaeom` contient les données, `/etc/vaeom` la configuration et des secrets : tout conserver **hors du serveur**, la configuration chiffrée.
 
 ## Restaurer
-Voir §5.3 du guide d'administration système. Après une mise à jour ratée, rien à faire : la version précédente revient et l'application remet elle-même la base d'avant la migration (journal « base restaurée »).
+Voir §5.3 du guide d'administration système. Après une mise à jour ratée, rien à faire : la version précédente revient et l'application remet elle-même la base d'avant la migration (journal « base restaurée »). Une mise à jour **validée** ne revient plus en arrière : revenir à la base d'avant se fait à la main depuis les sauvegardes `pre-*.db` (procédure dans `docs/MISE-A-JOUR.md`, « Restauration manuelle »).
+
+## Relancer install.sh après une mise à jour
+Le bouton **Mettre à jour** ne change pas les fichiers d'installation du serveur (services systemd, règles, configuration HTTPS). Quand une version en apporte de nouveaux, la page **Mises à jour** affiche « Cette version demande aussi de relancer install.sh » : sur le serveur, lancer `sudo bash install.sh` (données, réglages et jeton conservés). En attendant, l'application fonctionne, mais aucune mise à jour automatique ne s'applique.

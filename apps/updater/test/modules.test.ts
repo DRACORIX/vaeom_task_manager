@@ -37,7 +37,7 @@ describe("configuration", () => {
       host: "127.0.0.1", port: 8081, token: TOKEN, repoDir: "/opt/vaeom/repo", releasesDir: "/opt/vaeom/releases", currentLink: "/opt/vaeom/releases/courante",
       buildDir: "/var/lib/vaeom-maj/build", repoUrl: URL,
       stateFile: "/var/lib/vaeom-maj/etat.json", appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthUrl: "http://127.0.0.1:8080",
-      healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6,
+      healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6, installedDeployVersionFile: "/etc/vaeom/deploy-version",
     });
     // DATA_DIR n'existe plus pour l'updater : ignorée même si présente dans l'environnement.
     expect(Object.values(c)).not.toContain("/var/lib/vaeom");
@@ -53,6 +53,7 @@ describe("configuration", () => {
     [{ UPDATER_PORT: "80a" }, "UPDATER_PORT"],
     [{ UPDATER_PORT: "70000" }, "UPDATER_PORT"],
     [{ AUTO_UPDATE: "oui" }, "AUTO_UPDATE"],
+    [{ INSTALLED_DEPLOY_VERSION_FILE: "etc/vaeom/deploy-version" }, "INSTALLED_DEPLOY_VERSION_FILE"],
     [{ KEEP_RELEASES: "0" }, "KEEP_RELEASES"],
     [{ HEALTH_URL: "file:///etc/passwd" }, "HEALTH_URL"],
     [{ HEALTH_URL: "http://127.0.0.1:8080/api" }, "HEALTH_URL"],
@@ -213,6 +214,23 @@ describe("compilation et systemd", () => {
     expect(ok.calls).toEqual([["systemctl", "is-failed", "--quiet", "vaeom.service"]]);
     expect(await systemctl(recorder("", () => true).fake).isFailed("vaeom.service")).toBe(false);
   });
+  it("redémarrage en boucle : NRestarts > 2, ou 2 et en attente de relance (lecture seule)", async () => {
+    const show = async (out: string, fail = false) => {
+      const r = recorder(out, () => fail);
+      const v = await systemctl(r.fake).crashLooping("vaeom.service");
+      return { v, calls: r.calls };
+    };
+    const a = await show("NRestarts=3\nSubState=running\n");
+    expect(a.v).toBe(true);
+    expect(a.calls).toEqual([["systemctl", "show", "--property=NRestarts,SubState", "vaeom.service"]]);
+    expect((await show("SubState=auto-restart\nNRestarts=2\n")).v).toBe(true);
+    expect((await show("NRestarts=2\nSubState=start\n")).v).toBe(false);
+    expect((await show("NRestarts=1\nSubState=auto-restart\n")).v).toBe(false);
+    expect((await show("NRestarts=0\nSubState=running\n")).v).toBe(false);
+    expect((await show("NRestarts=x\nSubState=auto-restart\n")).v).toBe(false);
+    expect((await show("", true)).v).toBe(false);
+    await expect(systemctl(recorder().fake).crashLooping("../x")).rejects.toThrow("unité systemd invalide");
+  });
   it("exécution sans shell : code de sortie et fin de stderr dans l'erreur, délai", async () => {
     await expect(run(process.execPath, ["-e", "process.stderr.write('boum'); process.exit(3)"], { label: "essai" })).rejects.toThrow("essai : code 3 (boum)");
     await expect(run(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeoutMs: 200 })).rejects.toThrow("délai dépassé");
@@ -263,6 +281,20 @@ describe("santé", () => {
     await expect(h.wait("1.4.0", 3_600_000)).rejects.toThrow("service arrêté en échec");
     expect(fetches).toBe(2);
     expect(slept).toBe(1);
+  });
+  it("redémarrage en boucle : sortie anticipée sans attendre le délai", async () => {
+    let fetches = 0;
+    const h = httpHealth("http://127.0.0.1:8080", TOKEN, {
+      fetch: (async () => {
+        fetches++;
+        throw new Error("connexion refusée");
+      }) as unknown as typeof fetch,
+      sleep: async () => {},
+      failed: async () => false,
+      crashLoop: async () => fetches >= 3,
+    });
+    await expect(h.wait("1.4.0", 3_600_000)).rejects.toThrow("redémarrage en boucle");
+    expect(fetches).toBe(3);
   });
   it("mode souple (retour arrière) : une version qui n'annonce rien est acceptée, une autre version non", async () => {
     const h = (body: object) => httpHealth("http://127.0.0.1:8080", TOKEN, { fetch: (async () => Response.json(body)) as unknown as typeof fetch, sleep: async () => {}, now: () => 0 });

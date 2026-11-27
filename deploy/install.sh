@@ -68,6 +68,8 @@ MAJ_ENV=$ETC/maj.env
 CADDY_ENV=$ETC/caddy.env
 INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
+# Version des fichiers d'installation posés (deploy/DEPLOY_VERSION), lue par l'application et l'updater.
+INSTALLED_DEPLOY_VERSION_FILE=$ETC/deploy-version
 CERT_DIR=/etc/caddy/certs
 # Mode « fichiers » : certificat et clé dans deux variables du Caddyfile (VAEOM_TLS, VAEOM_TLS_KEY). Caddy 2.11 lit
 # {$VAR} comme UN SEUL argument : « tls {$VAEOM_TLS} » avec les deux chemins dans une variable est refusé.
@@ -154,6 +156,25 @@ check() { [[ "${!1}" =~ $2 ]] || die "$1 invalide : $3"; }
 env_get() {
   [[ -f "$1" ]] || return 0
   sed -n "s/^$2=//p" "$1" | tail -n 1 | sed 's/^"\(.*\)"$/\1/'
+}
+# Réglages facultatifs ajoutés à la main dans vaeom.env et maj.env : relus et réécrits à l'identique quand install.sh
+# régénère ces fichiers (sinon ils seraient perdus). Valeur conservée seulement si elle est sûre dans un fichier
+# d'environnement (lettres, chiffres, . _ -) ; l'application et l'updater valident ensuite les bornes au démarrage.
+VAEOM_OPTIONAL=(SESSION_TTL_HOURS SESSION_IDLE_MINUTES JOURNAL_RETENTION_DAYS JOURNAL_MAX_ROWS JOURNAL_MAX_MB EVENTS_MAX_PER_USER EVENTS_MAX_TOTAL)
+safe_setting() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]]; }
+# keep_setting FICHIER CLE DÉFAUT : valeur actuelle si elle est sûre, sinon le défaut.
+keep_setting() {
+  local v; v=$(env_get "$1" "$2")
+  if safe_setting "$v"; then printf '%s' "$v"; else printf '%s' "$3"; fi
+}
+# optional_settings FICHIER CLE… : une ligne CLE=valeur par réglage présent (valeur sûre), dans l'ordre donné.
+optional_settings() {
+  local f=$1 k v; shift
+  for k in "$@"; do
+    v=$(env_get "$f" "$k")
+    if safe_setting "$v"; then printf '%s=%s\n' "$k" "$v"; fi
+  done
+  return 0
 }
 # Chemin de root : jamais un lien symbolique, dossier parent appartenant à root (personne d'autre ne peut l'échanger).
 root_path() {
@@ -288,7 +309,7 @@ preflight() {
 
 # Paramètres : questions à la première installation, relus ensuite dans /etc/vaeom (les variables données gagnent).
 collect_config() {
-  local saved_tls saved_repo
+  local saved_tls saved_repo saved_keep
   if [[ -f "$CADDY_ENV" ]]; then
     ASK=0
     echo "Installation existante détectée : configuration, jeton et données conservés."
@@ -299,6 +320,9 @@ collect_config() {
       if [[ "$saved_tls" == "$CERT_FILES" || "$saved_tls" == "$CERT_FILE" ]]; then VAEOM_TLS=fichiers; else VAEOM_TLS=$saved_tls; fi
     fi
     [[ -n "${AUTO_UPDATE+x}" ]] || AUTO_UPDATE=$(env_get "$MAJ_ENV" AUTO_UPDATE)
+    # Nombre de versions gardées réglé à la main : respecté aussi par le nettoyage d'install.sh (1 à 50).
+    saved_keep=$(env_get "$MAJ_ENV" KEEP_RELEASES)
+    if [[ "$saved_keep" =~ ^[1-9][0-9]?$ ]] && (( saved_keep <= 50 )); then KEEP_RELEASES=$saved_keep; fi
     (( CLI_REF_SET )) || VAEOM_REF=$(env_get "$INSTALL_ENV" VAEOM_REF)
     if (( ! REPO_SET )); then
       saved_repo=$(env_get "$INSTALL_ENV" VAEOM_REPO)
@@ -754,6 +778,14 @@ build_release() {
   as_maj cp -R "$b/apps/web/dist/." "$tmp/web/"
   # shellcheck disable=SC2016
   as_maj /bin/sh -c 'printf "%s\n" "$2" >"$1/VERSION" && printf "%s\n" "$3" >"$1/REVISION"' sh "$tmp" "$VERSION" "$SHA"
+  # Version des fichiers d'installation attendue par cette version (absente avant la 0.19.1), comme l'updater.
+  local dv
+  dv=$(as_maj head -c 32 "$b/deploy/DEPLOY_VERSION" 2>/dev/null || true)
+  dv=${dv%%$'\n'*}
+  if [[ "$dv" =~ ^[0-9]{1,6}$ ]]; then
+    # shellcheck disable=SC2016
+    as_maj /bin/sh -c 'printf "%s\n" "$2" >"$1/DEPLOY_VERSION"' sh "$tmp" "$dv"
+  fi
   # Lecture seule pour tous (dossiers 0555, fichiers 0444), comme l'updater ; /opt/vaeom/releases reste en 2750.
   as_maj chmod -R a=rX "$tmp"
   as_maj mv -T "$tmp" "$rel"
@@ -808,8 +840,13 @@ write_config() {
     echo "Jeton de l'updater créé."
   fi
   chown root:root "$TOKEN_FILE"; chmod 0600 "$TOKEN_FILE"
-  local tls_value=$VAEOM_TLS tls_key=""
+  local tls_value=$VAEOM_TLS tls_key="" log_level check_hours health_sec vaeom_extra
   [[ "$VAEOM_TLS" != fichiers ]] || { tls_value=$CERT_FILE; tls_key=$KEY_FILE; }
+  # Réglages modifiés à la main : conservés (voir optional_settings).
+  log_level=$(keep_setting "$VAEOM_ENV" LOG_LEVEL info)
+  vaeom_extra=$(optional_settings "$VAEOM_ENV" "${VAEOM_OPTIONAL[@]}")
+  check_hours=$(keep_setting "$MAJ_ENV" CHECK_INTERVAL_HOURS 6)
+  health_sec=$(keep_setting "$MAJ_ENV" HEALTH_TIMEOUT_SEC 120)
   put_file root vaeom 0640 "$VAEOM_ENV" <<EOF
 # Vaeom : application (vaeom.service). Jeton : LoadCredential (unité), jamais ici.
 NODE_ENV=production
@@ -819,9 +856,11 @@ DATA_DIR=${DATA_DIR}
 PUBLIC_ORIGIN=https://${VAEOM_DOMAIN}
 UPDATER_URL=${UPDATER_URL}
 TRUST_PROXY=loopback
-LOG_LEVEL=info
+LOG_LEVEL=${log_level}
 # Retour arrière : demande de restauration de la base écrite par l'updater, traitée par l'application au démarrage.
 RESTORE_REQUEST_FILE=${REQ_FILE}
+# Réglages facultatifs (SESSION_*, JOURNAL_*, EVENTS_*) : conservés quand install.sh réécrit ce fichier.
+${vaeom_extra}
 EOF
   put_file root vaeom-maj 0640 "$MAJ_ENV" <<EOF
 # Vaeom : service de mise à jour (vaeom-maj.service). Jeton : LoadCredential (unité), jamais ici.
@@ -838,10 +877,10 @@ REPO_URL=${REMOTE}
 APP_UNIT=vaeom.service
 SELF_UNIT=vaeom-maj.service
 HEALTH_URL=${APP_URL}
-HEALTH_TIMEOUT_SEC=120
+HEALTH_TIMEOUT_SEC=${health_sec}
 KEEP_RELEASES=${KEEP_RELEASES}
 AUTO_UPDATE=${AUTO_UPDATE}
-CHECK_INTERVAL_HOURS=6
+CHECK_INTERVAL_HOURS=${check_hours}
 HOME=${MAJ_HOME}
 npm_config_cache=${MAJ_HOME}/npm-cache
 EOF
@@ -865,6 +904,11 @@ EOF
   [[ -d /etc/polkit-1/rules.d ]] || install -d -m 0755 /etc/polkit-1/rules.d
   deploy_file polkit/50-vaeom-maj.rules /etc/polkit-1/rules.d/50-vaeom-maj.rules 0644
   deploy_file vaeom /usr/local/bin/vaeom 0755
+  # Fichiers d'installation désormais à jour : leur version est notée (comparée par l'application et l'updater à
+  # celle qu'attend chaque version ; le bouton de mise à jour ne redéploie pas deploy/).
+  local dv=""
+  if [[ -f "$DEPLOY_SRC/deploy/DEPLOY_VERSION" && ! -L "$DEPLOY_SRC/deploy/DEPLOY_VERSION" ]]; then dv=$(head -c 32 "$DEPLOY_SRC/deploy/DEPLOY_VERSION"); dv=${dv%%$'\n'*}; fi
+  if [[ "$dv" =~ ^[0-9]{1,6}$ ]]; then printf '%s\n' "$dv" | put_file root root 0644 "$INSTALLED_DEPLOY_VERSION_FILE"; fi
   install_certs_component
   # Caddyfile d'exemple du paquet mis de côté une fois (remis en place à la désinstallation).
   root_path /etc/caddy/Caddyfile

@@ -48,6 +48,10 @@ type Opts = {
   linkTo?: string;
   /** Contenu brut de en-cours.json déposé avant le démarrage de l'updater. */
   pending?: string;
+  /** deploy/DEPLOY_VERSION du tag compilé (absent par défaut, comme avant la 0.19.1). */
+  deployVersion?: string;
+  /** /etc/vaeom/deploy-version posé par install.sh (absent par défaut). */
+  installedDeploy?: string;
 };
 
 function setup(o: Opts = {}) {
@@ -55,7 +59,9 @@ function setup(o: Opts = {}) {
   const cfg = {
     releasesDir: join(root, "releases"), currentLink: join(root, "releases", "courante"), buildDir: join(root, "build"),
     stateFile: join(root, "etat.json"), appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthTimeoutSec: 1, keepReleases: o.keep ?? 3, autoUpdate: true,
+    installedDeployVersionFile: join(root, "deploy-version"),
   } as Config;
+  if (o.installedDeploy !== undefined) writeFileSync(cfg.installedDeployVersionFile, o.installedDeploy);
   // Données de l'application : l'updater ne doit jamais y toucher (aucun chemin vers elles dans sa configuration).
   const dataDir = join(root, "data");
   mkdirSync(join(dataDir, "backups"), { recursive: true });
@@ -87,6 +93,10 @@ function setup(o: Opts = {}) {
       calls.push(`export ${s.slice(0, 7)}`);
       await o.slowExport;
       writeFileSync(join(dir, "package.json"), JSON.stringify({ version: o.pkgVersion ?? "1.4.0" }));
+      if (o.deployVersion !== undefined) {
+        mkdirSync(join(dir, "deploy"), { recursive: true });
+        writeFileSync(join(dir, "deploy", "DEPLOY_VERSION"), o.deployVersion);
+      }
     },
   };
   const builder: Builder = {
@@ -109,6 +119,7 @@ function setup(o: Opts = {}) {
     },
     restartLater: async (u) => void calls.push(`restart --no-block ${u}`),
     isFailed: async () => false,
+    crashLooping: async () => false,
   };
   const health: Health = {
     wait: async (v, _t, lenient) => {
@@ -277,7 +288,7 @@ describe("updater natif", () => {
     const u2 = createUpdater(cfg, {
       git: { fetch: async () => {}, versions: async () => ["1.4.0"], commitOf: async (v) => sha(v), exportTo: async () => {} },
       builder: { install: async () => {}, build: async () => {} },
-      systemd: { restart: async () => void calls.push("restart"), stop: async () => {}, start: async () => {}, restartLater: async () => {}, isFailed: async () => false },
+      systemd: { restart: async () => void calls.push("restart"), stop: async () => {}, start: async () => {}, restartLater: async () => {}, isFailed: async () => false, crashLooping: async () => false },
       health: { wait: async () => {} },
       links: { read: () => null, point: () => void calls.push("lien") },
     });
@@ -286,6 +297,41 @@ describe("updater natif", () => {
     expect(s.phase).toBe("error");
     expect(s.message).toContain("installation initiale requise");
     expect(touched(calls)).toEqual([]);
+  });
+});
+
+describe("fichiers d'installation (deploy/DEPLOY_VERSION)", () => {
+  it("copié dans le dossier de version ; absent du tag (avant 0.19.1) : rien", async () => {
+    const a = setup({ deployVersion: "2\n" });
+    expect((await a.up.apply()).phase).toBe("done");
+    expect(readFileSync(join(a.cfg.releasesDir, rel("1.4.0"), "DEPLOY_VERSION"), "utf8")).toBe("2\n");
+    const b = setup();
+    expect((await b.up.apply()).phase).toBe("done");
+    expect(existsSync(join(b.cfg.releasesDir, rel("1.4.0"), "DEPLOY_VERSION"))).toBe(false);
+    const c = setup({ deployVersion: "deux" });
+    expect((await c.up.apply()).phase).toBe("done");
+    expect(existsSync(join(c.cfg.releasesDir, rel("1.4.0"), "DEPLOY_VERSION"))).toBe(false);
+  });
+
+  it("mise à jour AUTOMATIQUE suspendue si la cible demande des fichiers plus récents (aucune bascule) ; bouton possible", async () => {
+    const { up, calls, link } = setup({ deployVersion: "2\n", installedDeploy: "1\n" });
+    const s = await up.apply({ auto: true });
+    expect(s.phase).toBe("available");
+    expect(s.message).toContain("relancer install.sh");
+    expect(touched(calls)).toEqual([]);
+    expect(link()).toBe(rel("1.2.0"));
+    expect(s.failed).toEqual([]);
+    // Bouton (manuel) : appliquée, la page avertit ensuite de relancer install.sh.
+    const m = await up.apply();
+    expect(m.phase).toBe("done");
+    expect(link()).toBe(rel("1.4.0"));
+  });
+
+  it("automatique : installé absent = 0 (suspendue) ; installé à jour ou cible sans fichier : appliquée", async () => {
+    expect((await setup({ deployVersion: "1" }).up.apply({ auto: true })).phase).toBe("available");
+    expect((await setup({ deployVersion: "2", installedDeploy: "2" }).up.apply({ auto: true })).phase).toBe("done");
+    expect((await setup({ deployVersion: "2", installedDeploy: "3" }).up.apply({ auto: true })).phase).toBe("done");
+    expect((await setup({ installedDeploy: "1" }).up.apply({ auto: true })).phase).toBe("done");
   });
 });
 

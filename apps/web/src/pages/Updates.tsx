@@ -1,6 +1,6 @@
 import type { UpdateStatus } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, LoaderCircle, RefreshCw, X } from "lucide-react";
+import { Download, LoaderCircle, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import { ErrorText, PageHeader } from "../components/Form";
@@ -46,6 +46,7 @@ export function Updates() {
               {busy && <LoaderCircle aria-hidden className="size-4 animate-spin [animation-duration:2s]" strokeWidth={1.5} />}{s.message}
             </p>
           )}
+          {s?.deploy?.rerunInstall && <RerunInstall />}
           <ErrorText error={q.error ?? check.error ?? apply.error} />
           <div className="flex flex-wrap items-center gap-2">
             <button className="btn-secondary" disabled={busy || check.isPending} onClick={() => check.mutate()}><RefreshCw aria-hidden />Vérifier maintenant</button>
@@ -83,5 +84,19 @@ export function Updates() {
         </div>
       </div>
     </>
+  );
+}
+
+/** La version en service attend des fichiers d'installation plus récents (deploy/DEPLOY_VERSION) : le bouton ne les pose pas. */
+export function RerunInstall() {
+  return (
+    <div role="status" className="space-y-2 rounded-lg bg-surface-2 p-4 text-sm">
+      <p className="flex items-start gap-2">
+        <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" strokeWidth={1.5} />
+        Cette version demande aussi de relancer install.sh sur le serveur (unités systemd, règles, configuration).
+        L'application fonctionne en attendant, mais aucune mise à jour automatique ne s'applique d'ici là.
+      </p>
+      <pre className="overflow-x-auto rounded bg-surface px-3 py-2"><code>sudo bash install.sh</code></pre>
+    </div>
   );
 }

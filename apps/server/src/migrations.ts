@@ -1,5 +1,7 @@
-import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type Db, now, tx } from "./db.js";
 
 // Règle : migrations append-only, jamais modifiées une fois publiées. C'est ce qui permet 1.2 -> 1.4 sans passer par 1.3.
@@ -581,58 +583,223 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
   },
 ];
 
+export type Migration = (typeof migrations)[number];
+
+/** Base plus récente que l'application : retour arrière interdit (code de sortie 3, pas de redémarrage en boucle). */
 export class DowngradeError extends Error {}
+/** Base ou sauvegarde endommagée (PRAGMA quick_check) : aucune migration (code de sortie 3, intervention manuelle). */
+export class IntegrityError extends Error {}
 
 const KEEP_BACKUPS = 5;
+const META = "last-migration.json";
+const BACKUP_RE = /^pre-\d+-[\w.-]+\.db$/;
 
+/** Résultat de PRAGMA quick_check : null si la base est saine, sinon la première anomalie (bornée). */
+export function quickCheck(db: Db): string | null {
+  try {
+    const rows = db.prepare("PRAGMA quick_check").all() as Record<string, unknown>[];
+    const first = rows.map((r) => String(Object.values(r)[0] ?? "")).find((v) => v !== "ok");
+    return rows.length === 0 ? "aucun résultat" : first === undefined ? null : first.slice(0, 200);
+  } catch (e) {
+    return (e instanceof Error ? e.message : String(e)).slice(0, 200);
+  }
+}
 
+const appliedIds = (db: Db) => new Set((db.prepare("SELECT id FROM schema_migrations").all() as { id: number }[]).map((r) => r.id));
 
-export function migrate(db: Db, opts: { dataDir: string | null; appVersion: string }) {
+function assertNotNewer(done: Set<number>, known: number) {
+  const dbMax = Math.max(0, ...done);
+  if (dbMax > known) throw new DowngradeError(`Base au schéma ${dbMax}, application au schéma ${known} : retour arrière interdit.`);
+  return dbMax;
+}
+
+/** Violations de clés étrangères (toute la base), sous forme de clés comparables avant / après les migrations. */
+const fkViolations = (db: Db) =>
+  new Set((db.prepare("PRAGMA foreign_key_check").all() as { table: string; rowid: number | null; parent: string }[]).map((v) => `${v.table}|${v.rowid ?? ""}|${v.parent}`));
+
+/**
+ * Applique toutes les migrations en attente, d'un seul bloc : une seule transaction BEGIN IMMEDIATE pour tout le lot.
+ * Un échec au milieu annule tout (ROLLBACK) : la base reste au schéma de départ, jamais dans un état intermédiaire que
+ * ni la nouvelle version (redémarrages en boucle) ni l'ancienne (restauration refusée) ne sauraient reprendre.
+ * `list` : pour les tests seulement (injection d'une migration en échec).
+ */
+export function migrate(db: Db, opts: { dataDir: string | null; appVersion: string; list?: readonly Migration[] }) {
+  const list = opts.list ?? migrations;
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations(
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL, app_version TEXT NOT NULL)`);
-  const done = new Set((db.prepare("SELECT id FROM schema_migrations").all() as { id: number }[]).map((r) => r.id));
-  const dbMax = Math.max(0, ...done);
-  const known = migrations.at(-1)?.id ?? 0;
-  if (dbMax > known) {
-    throw new DowngradeError(`Base au schéma ${dbMax}, application au schéma ${known} : retour arrière interdit.`);
-  }
-  const pending = migrations.filter((m) => !done.has(m.id));
+  const known = list.at(-1)?.id ?? 0;
+  // Première lecture (hors transaction) : décide de la sauvegarde et des clés étrangères ; relue dans la transaction.
+  const done = appliedIds(db);
+  const dbMax = assertNotNewer(done, known);
+  const pending = list.filter((m) => !done.has(m.id));
   if (!pending.length) return { applied: [] as number[], backup: null as string | null };
 
   let backup: string | null = null;
-  if (opts.dataDir && done.size > 0) backup = snapshot(db, opts.dataDir, opts.appVersion, dbMax, known);
-
-  const ins = db.prepare("INSERT INTO schema_migrations(id,name,applied_at,app_version) VALUES(?,?,?,?)");
-  for (const m of pending) {
-    // Reconstruction de table : clés étrangères suspendues (sinon DROP TABLE supprimerait les lignes liées),
-    // puis vérifiées avant validation ; toute incohérence annule la migration.
-    if (m.fkOff) db.exec("PRAGMA foreign_keys=OFF");
-    try {
-      tx(db, () => {
-        db.exec(m.sql);
-        // Vérification limitée aux tables reconstruites : une ancienne incohérence ailleurs ne bloque pas le démarrage.
-        for (const t of m.fkCheck ?? []) if (db.prepare(`PRAGMA foreign_key_check(${t})`).all().length) throw new Error(`Migration ${m.id} : clés étrangères incohérentes (${t})`);
-        ins.run(m.id, m.name, now(), opts.appVersion);
-      });
-    } finally {
-      if (m.fkOff) db.exec("PRAGMA foreign_keys=ON");
-    }
+  if (opts.dataDir && done.size > 0) {
+    const bad = quickCheck(db);
+    if (bad) throw new IntegrityError(`Base endommagée (PRAGMA quick_check : ${bad}) : migrations refusées, aucune modification. Restaurer une sauvegarde (docs/MISE-A-JOUR.md).`);
+    backup = snapshot(db, opts.dataDir, opts.appVersion, dbMax, known);
   }
-  return { applied: pending.map((m) => m.id), backup };
+
+  // Reconstruction de table (fkOff) : clés étrangères suspendues pour TOUT le lot (sinon DROP TABLE supprimerait les
+  // lignes liées) ; PRAGMA foreign_keys est sans effet dans une transaction, il est donc posé avant BEGIN.
+  const fkOff = pending.some((m) => m.fkOff);
+  const ins = db.prepare("INSERT INTO schema_migrations(id,name,applied_at,app_version) VALUES(?,?,?,?)");
+  if (fkOff) db.exec("PRAGMA foreign_keys=OFF");
+  try {
+    const applied = tx(db, () => {
+      // Relecture dans la transaction (verrou d'écriture pris) : c'est elle qui fait foi.
+      const inTx = appliedIds(db);
+      assertNotNewer(inTx, known);
+      const todo = list.filter((m) => !inTx.has(m.id));
+      if (!fkOff && todo.some((m) => m.fkOff)) throw new Error("Base modifiée pendant le démarrage des migrations : relancer le service.");
+      const before = fkOff ? fkViolations(db) : null;
+      for (const m of todo) {
+        try {
+          db.exec(m.sql);
+        } catch (e) {
+          throw new Error(`Migration ${m.id} (${m.name}) en échec : ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { cause: e });
+        }
+        // Ligne insérée aussitôt, dans l'ordre : une migration suivante peut la lire (la 20 lit applied_at de la 15).
+        ins.run(m.id, m.name, now(), opts.appVersion);
+      }
+      if (before) {
+        // Tables reconstruites : aucune incohérence admise. Ailleurs : aucune NOUVELLE incohérence (une ancienne ne
+        // bloque pas le démarrage).
+        for (const t of new Set(todo.flatMap((m) => m.fkCheck ?? []))) {
+          if (db.prepare(`PRAGMA foreign_key_check(${t})`).all().length) throw new Error(`Migrations : clés étrangères incohérentes (${t})`);
+        }
+        const fresh = [...fkViolations(db)].filter((k) => !before.has(k));
+        if (fresh.length) throw new Error(`Migrations : clés étrangères incohérentes (${[...new Set(fresh.map((k) => k.split("|")[0]))].join(", ").slice(0, 200)})`);
+      }
+      return todo.map((m) => m.id);
+    });
+    return { applied, backup };
+  } finally {
+    if (fkOff) db.exec("PRAGMA foreign_keys=ON");
+  }
 }
 
+type Meta = { appVersion: string; fromSchema: number; toSchema: number; backup: string; at: string; fingerprint?: string };
+
+/** last-migration.json lu sans jamais faire échouer le démarrage : null s'il est absent, illisible ou mal formé. */
+export function readMeta(dir: string): Meta | null {
+  const file = join(dir, META);
+  try {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.size > 4096) return null;
+    const m = JSON.parse(readFileSync(file, "utf8")) as Partial<Meta>;
+    const name = typeof m.backup === "string" ? basename(m.backup) : "";
+    if (typeof m.appVersion !== "string" || !Number.isSafeInteger(m.fromSchema) || !Number.isSafeInteger(m.toSchema) || !BACKUP_RE.test(name)) return null;
+    return m as Meta;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Empreinte du contenu de la base : SHA-256 de PRAGMA schema_version et de toutes les lignes de toutes les tables
+ * (ordre des noms de table). Toute écriture applicative la change ; une base identique donne la même empreinte.
+ * Coût : une lecture complète, faite seulement quand des migrations sont en attente.
+ */
+export function dbFingerprint(db: Db): string {
+  const h = createHash("sha256");
+  h.update(`schema_version:${String((db.prepare("PRAGMA schema_version").get() as { schema_version: number }).schema_version)}\n`);
+  const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
+  for (const t of tables) {
+    h.update(`\0table:${t}\n`);
+    for (const row of db.prepare(`SELECT * FROM "${t.replace(/"/g, '""')}"`).iterate() as Iterable<Record<string, unknown>>) {
+      for (const v of Object.values(row)) {
+        if (v instanceof Uint8Array) {
+          h.update(`b${v.length}:`);
+          h.update(v);
+        } else h.update(v === null ? "n" : `${typeof v}:${String(v).length}:${String(v)}`);
+        h.update("\u001f");
+      }
+      h.update("\u001e");
+    }
+  }
+  return h.digest("hex");
+}
+
+/** Plus haute migration enregistrée dans un fichier de base (ouvert en lecture seule) ; null si illisible. */
+function backupSchema(b: DatabaseSync): number | null {
+  try {
+    const row = b.prepare("SELECT max(id) AS m FROM schema_migrations").get() as { m: number | null } | undefined;
+    return typeof row?.m === "number" ? row.m : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Contrôle d'un fichier de sauvegarde, ouvert en lecture seule : quick_check, et, si `schema` est donné, plus haute
+ * migration enregistrée == `schema` (schéma de départ attendu). null si tout va bien, sinon l'anomalie.
+ */
+export function checkBackupFile(file: string, schema?: number): string | null {
+  let b: DatabaseSync | null = null;
+  try {
+    b = new DatabaseSync(file, { readOnly: true });
+    const bad = quickCheck(b);
+    if (bad) return bad;
+    if (schema !== undefined) {
+      const got = backupSchema(b);
+      if (got !== schema) return `schéma ${got ?? "inconnu"} au lieu de ${schema}`;
+    }
+    return null;
+  } catch (e) {
+    return (e instanceof Error ? e.message : String(e)).slice(0, 200);
+  } finally {
+    b?.close();
+  }
+}
+
+/** Âge maximal d'une sauvegarde réutilisable (redémarrages en boucle rapprochés de systemd). */
+const REUSE_MAX_MS = 10 * 60_000;
+
+/**
+ * Sauvegarde d'avant migration (VACUUM INTO) et last-migration.json, lu par restore.ts lors d'un retour arrière.
+ * Redémarrages en boucle de la même version (migration en échec, transaction annulée) : la sauvegarde déjà faite est
+ * réutilisée, sans nouvelle copie, SEULEMENT si tout concorde : même version, même schéma de départ, fichier présent,
+ * prise il y a moins de 10 minutes (horodatage du NOM pre-<ms>-…, jamais réécrit), empreinte du contenu de la base
+ * identique à celle notée lors de la copie, et schéma de la sauvegarde == schéma de départ. Sinon (par exemple la base
+ * a reçu des écritures entre deux essais), nouvelle copie : restaurer une sauvegarde périmée perdrait ces écritures.
+ * L'élagage ne supprime jamais le fichier désigné par last-migration.json.
+ */
 function snapshot(db: Db, dataDir: string, appVersion: string, from: number, to: number): string {
   const dir = join(dataDir, "backups");
   // Privé à l'application : seule elle restaure la base (restore.ts), aucun autre compte ne lit les sauvegardes.
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
-  const file = join(dir, `pre-${Date.now()}-${appVersion.replace(/[^\w.-]/g, "_")}.db`);
-  db.prepare("VACUUM INTO ?").run(file);
-  // Lu au démarrage suivant par restore.ts si l'updater demande un retour arrière de cette version.
-  const meta = join(dir, "last-migration.json");
-  writeFileSync(meta, JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now() }), { mode: 0o600 });
+  const fingerprint = dbFingerprint(db);
+  const prev = readMeta(dir);
+  const prevName = prev ? basename(prev.backup) : "";
+  const prevFile = prev ? join(dir, prevName) : null;
+  const takenAt = Number(/^pre-(\d+)-/.exec(prevName)?.[1] ?? Number.NaN);
+  const age = Date.now() - takenAt;
+  const reusable =
+    !!prev && !!prevFile && prev.appVersion === appVersion && prev.fromSchema === from && prev.fingerprint === fingerprint &&
+    Number.isFinite(age) && age >= 0 && age < REUSE_MAX_MS &&
+    !!lstatSync(prevFile, { throwIfNoEntry: false })?.isFile() && checkBackupFile(prevFile, from) === null;
+  let file: string;
+  if (reusable && prevFile) {
+    file = prevFile;
+  } else {
+    file = join(dir, `pre-${Date.now()}-${appVersion.replace(/[^\w.-]/g, "_")}.db`);
+    db.prepare("VACUUM INTO ?").run(file);
+    const bad = checkBackupFile(file, from);
+    if (bad) {
+      rmSync(file, { force: true });
+      throw new IntegrityError(`Sauvegarde d'avant migration illisible ou non conforme (${bad}) : migrations refusées, aucune modification.`);
+    }
+  }
+  // Lu au démarrage suivant par restore.ts si l'updater demande un retour arrière de cette version. Le champ
+  // fingerprint est ignoré par les restore.ts antérieurs (seuls appVersion, toSchema et backup y sont lus).
+  const meta = join(dir, META);
+  writeFileSync(meta, JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now(), fingerprint }), { mode: 0o600 });
   chmodSync(meta, 0o600);
-  const olds = readdirSync(dir).filter((f) => f.startsWith("pre-") && f.endsWith(".db")).sort();
-  for (const f of olds.slice(0, Math.max(0, olds.length - KEEP_BACKUPS))) rmSync(join(dir, f));
+  const keep = basename(file);
+  const olds = readdirSync(dir).filter((f) => f.startsWith("pre-") && f.endsWith(".db") && f !== keep).sort();
+  for (const f of olds.slice(0, Math.max(0, olds.length - (KEEP_BACKUPS - 1)))) rmSync(join(dir, f));
   return file;
 }

@@ -60,6 +60,10 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 # Compilation Vite : 1,5 Go au plus.
 MemoryMax=1536M
+# Compilation (npm ci, Vite, esbuild) en priorité basse : l'application reste fluide pendant ce temps.
+Nice=10
+CPUWeight=20
+IOWeight=20
 TasksMax=400
 
 [Install]

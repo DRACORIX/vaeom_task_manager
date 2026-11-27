@@ -75,6 +75,9 @@ export function loadConfig(e: Env = process.env) {
     keepReleases: int("KEEP_RELEASES", 3, 1, 50),
     autoUpdate: bool("AUTO_UPDATE", false),
     checkIntervalHours: int("CHECK_INTERVAL_HOURS", 6, 1, 168),
+    // Version des fichiers d'installation posés par install.sh (lecture seule) : une mise à jour AUTOMATIQUE qui en
+    // demande une plus récente est suspendue (relance d'install.sh requise) ; le bouton reste possible.
+    installedDeployVersionFile: path("INSTALLED_DEPLOY_VERSION_FILE", "/etc/vaeom/deploy-version"),
   };
   if (cfg.appUnit === cfg.selfUnit) throw new Error("APP_UNIT et SELF_UNIT doivent différer");
   const dirs = [cfg.repoDir, cfg.releasesDir, cfg.currentLink, cfg.buildDir];

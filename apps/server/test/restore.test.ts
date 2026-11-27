@@ -10,7 +10,7 @@ const SCHEMA = migrations.at(-1)!.id;
 const win = process.platform === "win32";
 
 // Situation d'un retour arrière : la 1.4.0 a migré (sauvegarde prise), écrit des données, puis échoué.
-function setup(o: { version?: string; toSchema?: number; appVersion?: string } = {}) {
+function setup(o: { version?: string; toSchema?: number; fromSchema?: number | null; appVersion?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "restau-"));
   const dataDir = join(root, "data");
   mkdirSync(join(dataDir, "backups"), { recursive: true });
@@ -23,7 +23,7 @@ function setup(o: { version?: string; toSchema?: number; appVersion?: string } =
   db.prepare("UPDATE settings SET value='apres' WHERE key='marque'").run();
   db.close();
   const meta = join(dataDir, "backups", "last-migration.json");
-  writeFileSync(meta, JSON.stringify({ appVersion: o.appVersion ?? "1.4.0", fromSchema: SCHEMA - 1, toSchema: o.toSchema ?? SCHEMA, backup, at: "x" }));
+  writeFileSync(meta, JSON.stringify({ appVersion: o.appVersion ?? "1.4.0", fromSchema: o.fromSchema === undefined ? SCHEMA - 1 : o.fromSchema, toSchema: o.toSchema ?? SCHEMA, backup, at: "x" }));
   const requestFile = join(root, "restauration.json");
   writeFileSync(requestFile, JSON.stringify({ version: o.version ?? "1.4.0" }));
   const marque = () => {
@@ -99,13 +99,38 @@ describe("restauration de la base demandée par l'updater", () => {
     expect(s.marque()).toBe("apres");
   });
 
-  it("schéma de la base différent de toSchema (déjà restaurée) : rien", () => {
-    const s = setup({ toSchema: SCHEMA + 1 });
+  it("base au schéma de départ (déjà restaurée ou jamais migrée) : rien", () => {
+    const s = setup({ fromSchema: SCHEMA, toSchema: SCHEMA + 1 });
     const r = s.run();
     expect(r.status).toBe("ignoree");
     expect(r.detail).toContain("déjà restaurée");
     expect(s.marque()).toBe("apres");
     expect(existsSync(s.meta)).toBe(true);
+  });
+
+  it("sans fromSchema valide : seul le schéma toSchema est restauré (comportement des versions précédentes)", () => {
+    const s = setup({ fromSchema: null, toSchema: SCHEMA + 1 });
+    expect(s.run().detail).toContain(`${SCHEMA + 1} attendu`);
+    expect(s.marque()).toBe("apres");
+    const t = setup({ fromSchema: null });
+    expect(t.run().status).toBe("restauree");
+  });
+
+  it("base restée entre fromSchema et toSchema (migration interrompue) : restaurée", () => {
+    // Sauvegarde au schéma SCHEMA - 2, cible SCHEMA + 1 : la base est au schéma SCHEMA, entre les deux.
+    const s = setup({ fromSchema: SCHEMA - 2, toSchema: SCHEMA + 1 });
+    const r = s.run();
+    expect(r.status).toBe("restauree");
+    expect(s.marque()).toBe("avant");
+    expect(existsSync(s.meta)).toBe(false);
+  });
+
+  it("base au-delà de toSchema : rien", () => {
+    const s = setup({ fromSchema: SCHEMA - 3, toSchema: SCHEMA - 1 });
+    const r = s.run();
+    expect(r.status).toBe("ignoree");
+    expect(r.detail).toContain(`${SCHEMA - 2} à ${SCHEMA - 1} attendu`);
+    expect(s.marque()).toBe("apres");
   });
 
   it("sauvegarde d'un autre propriétaire : refusée", () => {

@@ -19,6 +19,7 @@ export function webDirBeside(moduleUrl: string): string {
   return join(dirname(real), "web");
 }
 const WEB_DEFAULT = webDirBeside(import.meta.url);
+const absPath = (p: string) => isAbsolute(p) && !p.includes("\0");
 
 const Env = z.object({
   NODE_ENV: z.enum(["production", "development", "test"]).default("production"),
@@ -43,6 +44,11 @@ const Env = z.object({
     .string()
     .default("/var/lib/vaeom-certs")
     .refine((p) => isAbsolute(p) && !p.includes("\0"), "chemin absolu attendu"),
+  // Version des fichiers d'installation (deploy/DEPLOY_VERSION) : RELEASE_ = celle qu'attend la version en service
+  // (fichier DEPLOY_VERSION à côté de server.mjs) ; INSTALLED_ = celle des fichiers posés par install.sh
+  // (/etc/vaeom/deploy-version). Comparées pour la page Mises à jour (deploy-version.ts).
+  RELEASE_DEPLOY_VERSION_FILE: z.string().default(join(dirname(WEB_DEFAULT), "DEPLOY_VERSION")).refine(absPath, "chemin absolu attendu"),
+  INSTALLED_DEPLOY_VERSION_FILE: z.string().default("/etc/vaeom/deploy-version").refine(absPath, "chemin absolu attendu"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug"]).default("info"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
