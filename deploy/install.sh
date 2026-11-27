@@ -69,7 +69,7 @@ CADDY_ENV=$ETC/caddy.env
 INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
 # Version des fichiers d'installation posés (deploy/DEPLOY_VERSION), lue par l'application et l'updater.
-DEPLOY_VERSION_FILE=$ETC/deploy-version
+INSTALLED_DEPLOY_VERSION_FILE=$ETC/deploy-version
 CERT_DIR=/etc/caddy/certs
 # Mode « fichiers » : certificat et clé dans deux variables du Caddyfile (VAEOM_TLS, VAEOM_TLS_KEY). Caddy 2.11 lit
 # {$VAR} comme UN SEUL argument : « tls {$VAEOM_TLS} » avec les deux chemins dans une variable est refusé.
@@ -908,7 +908,7 @@ EOF
   # celle qu'attend chaque version ; le bouton de mise à jour ne redéploie pas deploy/).
   local dv=""
   if [[ -f "$DEPLOY_SRC/deploy/DEPLOY_VERSION" && ! -L "$DEPLOY_SRC/deploy/DEPLOY_VERSION" ]]; then dv=$(head -c 32 "$DEPLOY_SRC/deploy/DEPLOY_VERSION"); dv=${dv%%$'\n'*}; fi
-  if [[ "$dv" =~ ^[0-9]{1,6}$ ]]; then printf '%s\n' "$dv" | put_file root root 0644 "$DEPLOY_VERSION_FILE"; fi
+  if [[ "$dv" =~ ^[0-9]{1,6}$ ]]; then printf '%s\n' "$dv" | put_file root root 0644 "$INSTALLED_DEPLOY_VERSION_FILE"; fi
   install_certs_component
   # Caddyfile d'exemple du paquet mis de côté une fois (remis en place à la désinstallation).
   root_path /etc/caddy/Caddyfile

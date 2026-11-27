@@ -15,7 +15,9 @@ export function tx<T>(db: Db, fn: () => T): T {
     db.exec("COMMIT");
     return r;
   } catch (e) {
-    db.exec("ROLLBACK");
+    // Transaction déjà annulée par SQLite (SQLITE_FULL, IOERR, BUSY…) : un ROLLBACK de plus échouerait et masquerait
+    // l'erreur d'origine.
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw e;
   }
 }

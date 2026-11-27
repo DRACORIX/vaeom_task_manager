@@ -19,7 +19,7 @@ export async function updateRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       });
       if (!r.ok) throw new Error(String(r.status));
       // deploy : toujours calculé ici (fichiers locaux), jamais repris de la réponse de l'updater.
-      return { ...UpdateStatus.parse(await r.json()), deploy: deployInfo(cfg.DEPLOY_VERSION_FILE, cfg.INSTALLED_DEPLOY_VERSION_FILE) };
+      return { ...UpdateStatus.parse(await r.json()), deploy: deployInfo(cfg.RELEASE_DEPLOY_VERSION_FILE, cfg.INSTALLED_DEPLOY_VERSION_FILE, cfg.APP_VERSION) };
     } catch (e) {
       logWarn(app, e);
       throw new HttpError(503, "Service de mise à jour injoignable");

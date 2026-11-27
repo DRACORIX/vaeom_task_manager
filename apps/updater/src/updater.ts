@@ -172,7 +172,7 @@ export function createUpdater(cfg: Config, deps: Deps) {
       // d'installation plus récents que ceux posés par install.sh (absents = 0) n'est jamais appliquée seule.
       if (opts.auto) {
         const wanted = readDeployVersion(join(releaseDir, "DEPLOY_VERSION"));
-        const installed = readDeployVersion(cfg.deployVersionFile) ?? 0;
+        const installed = readDeployVersion(cfg.installedDeployVersionFile) ?? 0;
         if (wanted !== null && wanted > installed) {
           set("available", `Version ${target} disponible : mise à jour automatique suspendue, elle demande aussi de relancer install.sh (fichiers d'installation ${wanted}, installés ${installed || "inconnus"}). Lancer la mise à jour depuis l'administration puis relancer « sudo bash install.sh ».`);
           return state;

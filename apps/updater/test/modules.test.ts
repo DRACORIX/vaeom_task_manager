@@ -37,7 +37,7 @@ describe("configuration", () => {
       host: "127.0.0.1", port: 8081, token: TOKEN, repoDir: "/opt/vaeom/repo", releasesDir: "/opt/vaeom/releases", currentLink: "/opt/vaeom/releases/courante",
       buildDir: "/var/lib/vaeom-maj/build", repoUrl: URL,
       stateFile: "/var/lib/vaeom-maj/etat.json", appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthUrl: "http://127.0.0.1:8080",
-      healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6, deployVersionFile: "/etc/vaeom/deploy-version",
+      healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6, installedDeployVersionFile: "/etc/vaeom/deploy-version",
     });
     // DATA_DIR n'existe plus pour l'updater : ignorée même si présente dans l'environnement.
     expect(Object.values(c)).not.toContain("/var/lib/vaeom");
@@ -53,7 +53,7 @@ describe("configuration", () => {
     [{ UPDATER_PORT: "80a" }, "UPDATER_PORT"],
     [{ UPDATER_PORT: "70000" }, "UPDATER_PORT"],
     [{ AUTO_UPDATE: "oui" }, "AUTO_UPDATE"],
-    [{ DEPLOY_VERSION_FILE: "etc/vaeom/deploy-version" }, "DEPLOY_VERSION_FILE"],
+    [{ INSTALLED_DEPLOY_VERSION_FILE: "etc/vaeom/deploy-version" }, "INSTALLED_DEPLOY_VERSION_FILE"],
     [{ KEEP_RELEASES: "0" }, "KEEP_RELEASES"],
     [{ HEALTH_URL: "file:///etc/passwd" }, "HEALTH_URL"],
     [{ HEALTH_URL: "http://127.0.0.1:8080/api" }, "HEALTH_URL"],

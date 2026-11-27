@@ -44,14 +44,30 @@ describe("version des fichiers d'installation (deploy/DEPLOY_VERSION)", () => {
     const rel = join(d, "rel");
     const inst = join(d, "inst");
     writeFileSync(rel, "2\n");
-    expect(deployInfo(rel, inst)).toEqual({ release: 2, installed: null, rerunInstall: true });
+    expect(deployInfo(rel, inst, "0.19.1")).toEqual({ release: 2, installed: null, rerunInstall: true });
     writeFileSync(inst, "1\n");
-    expect(deployInfo(rel, inst)).toEqual({ release: 2, installed: 1, rerunInstall: true });
+    expect(deployInfo(rel, inst, "0.19.1")).toEqual({ release: 2, installed: 1, rerunInstall: true });
     writeFileSync(inst, "2\n");
-    expect(deployInfo(rel, inst).rerunInstall).toBe(false);
+    expect(deployInfo(rel, inst, "0.19.1").rerunInstall).toBe(false);
     writeFileSync(inst, "3\n");
-    expect(deployInfo(rel, inst).rerunInstall).toBe(false);
-    expect(deployInfo(join(d, "absent"), inst)).toEqual({ release: null, installed: 3, rerunInstall: false });
+    expect(deployInfo(rel, inst, "0.19.1").rerunInstall).toBe(false);
+    expect(deployInfo(join(d, "absent"), inst, "0.19.1")).toEqual({ release: null, installed: 3, rerunInstall: false });
+  });
+
+  it("premier passage depuis la 0.15.1 (dossier assemblé sans DEPLOY_VERSION) : relance demandée si l'installé est inconnu", () => {
+    const d = mkdtempSync(join(tmpdir(), "dv-"));
+    const rel = join(d, "absent-rel");
+    const inst = join(d, "absent-inst");
+    expect(deployInfo(rel, inst, "0.19.1")).toEqual({ release: null, installed: null, rerunInstall: true });
+    expect(deployInfo(rel, inst, "0.20.0").rerunInstall).toBe(true);
+    expect(deployInfo(rel, inst, "1.0.0").rerunInstall).toBe(true);
+    // Versions antérieures et développement : rien.
+    expect(deployInfo(rel, inst, "0.19.0").rerunInstall).toBe(false);
+    expect(deployInfo(rel, inst, "0.15.1").rerunInstall).toBe(false);
+    expect(deployInfo(rel, inst, "0.19.1-dev").rerunInstall).toBe(false);
+    expect(deployInfo(rel, inst, "0.0.0-dev").rerunInstall).toBe(false);
+    writeFileSync(inst, "1\n");
+    expect(deployInfo(rel, inst, "0.19.1").rerunInstall).toBe(false);
   });
 
   it("API des mises à jour (admin) : info calculée par l'application, jamais reprise de l'updater", async () => {
@@ -67,7 +83,7 @@ describe("version des fichiers d'installation (deploy/DEPLOY_VERSION)", () => {
       writeFileSync(join(d, "deploy-version"), "1\n");
       const { app } = await makeApp({
         UPDATER_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
-        DEPLOY_VERSION_FILE: join(d, "DEPLOY_VERSION"),
+        RELEASE_DEPLOY_VERSION_FILE: join(d, "DEPLOY_VERSION"),
         INSTALLED_DEPLOY_VERSION_FILE: join(d, "deploy-version"),
       });
       const s = await setupAdmin(app);

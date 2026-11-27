@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -679,7 +680,7 @@ export function migrate(db: Db, opts: { dataDir: string | null; appVersion: stri
   }
 }
 
-type Meta = { appVersion: string; fromSchema: number; toSchema: number; backup: string; at: string };
+type Meta = { appVersion: string; fromSchema: number; toSchema: number; backup: string; at: string; fingerprint?: string };
 
 /** last-migration.json lu sans jamais faire échouer le démarrage : null s'il est absent, illisible ou mal formé. */
 export function readMeta(dir: string): Meta | null {
@@ -696,12 +697,56 @@ export function readMeta(dir: string): Meta | null {
   }
 }
 
-/** quick_check d'un fichier de sauvegarde, ouvert en lecture seule. */
-export function checkBackupFile(file: string): string | null {
+/**
+ * Empreinte du contenu de la base : SHA-256 de PRAGMA schema_version et de toutes les lignes de toutes les tables
+ * (ordre des noms de table). Toute écriture applicative la change ; une base identique donne la même empreinte.
+ * Coût : une lecture complète, faite seulement quand des migrations sont en attente.
+ */
+export function dbFingerprint(db: Db): string {
+  const h = createHash("sha256");
+  h.update(`schema_version:${String((db.prepare("PRAGMA schema_version").get() as { schema_version: number }).schema_version)}\n`);
+  const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
+  for (const t of tables) {
+    h.update(`\0table:${t}\n`);
+    for (const row of db.prepare(`SELECT * FROM "${t.replace(/"/g, '""')}"`).iterate() as Iterable<Record<string, unknown>>) {
+      for (const v of Object.values(row)) {
+        if (v instanceof Uint8Array) {
+          h.update(`b${v.length}:`);
+          h.update(v);
+        } else h.update(v === null ? "n" : `${typeof v}:${String(v).length}:${String(v)}`);
+        h.update("\u001f");
+      }
+      h.update("\u001e");
+    }
+  }
+  return h.digest("hex");
+}
+
+/** Plus haute migration enregistrée dans un fichier de base (ouvert en lecture seule) ; null si illisible. */
+function backupSchema(b: DatabaseSync): number | null {
+  try {
+    const row = b.prepare("SELECT max(id) AS m FROM schema_migrations").get() as { m: number | null } | undefined;
+    return typeof row?.m === "number" ? row.m : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Contrôle d'un fichier de sauvegarde, ouvert en lecture seule : quick_check, et, si `schema` est donné, plus haute
+ * migration enregistrée == `schema` (schéma de départ attendu). null si tout va bien, sinon l'anomalie.
+ */
+export function checkBackupFile(file: string, schema?: number): string | null {
   let b: DatabaseSync | null = null;
   try {
     b = new DatabaseSync(file, { readOnly: true });
-    return quickCheck(b);
+    const bad = quickCheck(b);
+    if (bad) return bad;
+    if (schema !== undefined) {
+      const got = backupSchema(b);
+      if (got !== schema) return `schéma ${got ?? "inconnu"} au lieu de ${schema}`;
+    }
+    return null;
   } catch (e) {
     return (e instanceof Error ? e.message : String(e)).slice(0, 200);
   } finally {
@@ -709,34 +754,49 @@ export function checkBackupFile(file: string): string | null {
   }
 }
 
+/** Âge maximal d'une sauvegarde réutilisable (redémarrages en boucle rapprochés de systemd). */
+const REUSE_MAX_MS = 10 * 60_000;
+
 /**
  * Sauvegarde d'avant migration (VACUUM INTO) et last-migration.json, lu par restore.ts lors d'un retour arrière.
- * Redémarrages en boucle de la même version sur la même base (migration en échec) : la sauvegarde déjà faite pour ce
- * couple (version, schéma de départ) est réutilisée, aucune nouvelle copie ; l'élagage ne supprime jamais le fichier
- * désigné par last-migration.json (la seule sauvegarde au schéma de départ).
+ * Redémarrages en boucle de la même version (migration en échec, transaction annulée) : la sauvegarde déjà faite est
+ * réutilisée, sans nouvelle copie, SEULEMENT si tout concorde : même version, même schéma de départ, fichier présent,
+ * prise il y a moins de 10 minutes (horodatage du NOM pre-<ms>-…, jamais réécrit), empreinte du contenu de la base
+ * identique à celle notée lors de la copie, et schéma de la sauvegarde == schéma de départ. Sinon (par exemple la base
+ * a reçu des écritures entre deux essais), nouvelle copie : restaurer une sauvegarde périmée perdrait ces écritures.
+ * L'élagage ne supprime jamais le fichier désigné par last-migration.json.
  */
 function snapshot(db: Db, dataDir: string, appVersion: string, from: number, to: number): string {
   const dir = join(dataDir, "backups");
   // Privé à l'application : seule elle restaure la base (restore.ts), aucun autre compte ne lit les sauvegardes.
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
+  const fingerprint = dbFingerprint(db);
   const prev = readMeta(dir);
-  const prevFile = prev ? join(dir, basename(prev.backup)) : null;
+  const prevName = prev ? basename(prev.backup) : "";
+  const prevFile = prev ? join(dir, prevName) : null;
+  const takenAt = Number(/^pre-(\d+)-/.exec(prevName)?.[1] ?? Number.NaN);
+  const age = Date.now() - takenAt;
+  const reusable =
+    !!prev && !!prevFile && prev.appVersion === appVersion && prev.fromSchema === from && prev.fingerprint === fingerprint &&
+    Number.isFinite(age) && age >= 0 && age < REUSE_MAX_MS &&
+    !!lstatSync(prevFile, { throwIfNoEntry: false })?.isFile() && checkBackupFile(prevFile, from) === null;
   let file: string;
-  if (prev && prevFile && prev.appVersion === appVersion && prev.fromSchema === from && lstatSync(prevFile, { throwIfNoEntry: false })?.isFile()) {
+  if (reusable && prevFile) {
     file = prevFile;
   } else {
     file = join(dir, `pre-${Date.now()}-${appVersion.replace(/[^\w.-]/g, "_")}.db`);
     db.prepare("VACUUM INTO ?").run(file);
-    const bad = checkBackupFile(file);
+    const bad = checkBackupFile(file, from);
     if (bad) {
       rmSync(file, { force: true });
-      throw new IntegrityError(`Sauvegarde d'avant migration illisible (PRAGMA quick_check : ${bad}) : migrations refusées, aucune modification.`);
+      throw new IntegrityError(`Sauvegarde d'avant migration illisible ou non conforme (${bad}) : migrations refusées, aucune modification.`);
     }
   }
-  // Lu au démarrage suivant par restore.ts si l'updater demande un retour arrière de cette version.
+  // Lu au démarrage suivant par restore.ts si l'updater demande un retour arrière de cette version. Le champ
+  // fingerprint est ignoré par les restore.ts antérieurs (seuls appVersion, toSchema et backup y sont lus).
   const meta = join(dir, META);
-  writeFileSync(meta, JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now() }), { mode: 0o600 });
+  writeFileSync(meta, JSON.stringify({ appVersion, fromSchema: from, toSchema: to, backup: file, at: now(), fingerprint }), { mode: 0o600 });
   chmodSync(meta, 0o600);
   const keep = basename(file);
   const olds = readdirSync(dir).filter((f) => f.startsWith("pre-") && f.endsWith(".db") && f !== keep).sort();

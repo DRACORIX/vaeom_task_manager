@@ -59,9 +59,9 @@ function setup(o: Opts = {}) {
   const cfg = {
     releasesDir: join(root, "releases"), currentLink: join(root, "releases", "courante"), buildDir: join(root, "build"),
     stateFile: join(root, "etat.json"), appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthTimeoutSec: 1, keepReleases: o.keep ?? 3, autoUpdate: true,
-    deployVersionFile: join(root, "deploy-version"),
+    installedDeployVersionFile: join(root, "deploy-version"),
   } as Config;
-  if (o.installedDeploy !== undefined) writeFileSync(cfg.deployVersionFile, o.installedDeploy);
+  if (o.installedDeploy !== undefined) writeFileSync(cfg.installedDeployVersionFile, o.installedDeploy);
   // Données de l'application : l'updater ne doit jamais y toucher (aucun chemin vers elles dans sa configuration).
   const dataDir = join(root, "data");
   mkdirSync(join(dataDir, "backups"), { recursive: true });

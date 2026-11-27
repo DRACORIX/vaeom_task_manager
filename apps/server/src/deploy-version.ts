@@ -33,13 +33,28 @@ export function readDeployVersion(file: string): number | null {
   }
 }
 
+/** Première version qui porte deploy/DEPLOY_VERSION (valeur 1). */
+const FIRST = [0, 19, 1] as const;
+
+/** Version publiée X.Y.Z (sans suffixe « -dev ») au moins égale à la 0.19.1. */
+function releasedSinceDeployVersion(appVersion: string): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(appVersion);
+  if (!m) return false;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i++) if (v[i] !== FIRST[i]) return v[i]! > FIRST[i]!;
+  return true;
+}
+
 /**
- * Comparaison : relance d'install.sh demandée si la version en service connaît sa version de déploiement et que celle
- * installée est plus ancienne ou inconnue (installation antérieure à ce mécanisme). En développement (aucun fichier
- * dans le dossier de version) : rien n'est demandé.
+ * Comparaison : relance d'install.sh demandée si la version en service attend des fichiers d'installation plus récents
+ * que ceux installés, ou si ceux installés sont inconnus (installation antérieure à ce mécanisme).
+ * Fichier du dossier de version absent : version assemblée par un updater antérieur à la 0.19.1, qui ne le copiait pas
+ * (premier passage depuis la 0.15.1) ; une version publiée >= 0.19.1 attend alors au moins la valeur 1. En
+ * développement (version « -dev », aucun fichier) : rien n'est demandé.
  */
-export function deployInfo(releaseFile: string, installedFile: string): DeployInfo {
+export function deployInfo(releaseFile: string, installedFile: string, appVersion: string): DeployInfo {
   const release = readDeployVersion(releaseFile);
   const installed = readDeployVersion(installedFile);
-  return { release, installed, rerunInstall: release !== null && (installed === null || installed < release) };
+  const wanted = release ?? (releasedSinceDeployVersion(appVersion) ? 1 : null);
+  return { release, installed, rerunInstall: wanted !== null && (installed === null || installed < wanted) };
 }
