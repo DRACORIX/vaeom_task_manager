@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { type CalendarShare, PERM, SHARE_MASK, SHARE_PERMS, ShareInput, SharePatch, type Shares } from "@vaeom/shared";
 import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
-import { HttpError, IdParam, noContent, parse } from "./http.js";
+import { HttpError, IdParam, ipKey, noContent, parse } from "./http.js";
 import { displayName } from "./users.js";
 import { markRead, notify, rightsChange } from "./notifications.js";
 
@@ -40,7 +40,7 @@ export async function shareRoutes(app: FastifyInstance, db: Db) {
     };
   });
 
-  app.post("/api/shares", { config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req, reply) => {
+  app.post("/api/shares", { config: { rateLimit: { max: 30, timeWindow: "1 hour", keyGenerator: ipKey("partage") } } } /* par IP : anti-spam multi-comptes */, async (req, reply) => {
     const b = parse(ShareInput, req.body);
     const uid = req.user!.id;
     if (b.userId === uid) throw new HttpError(400, "Vous ne pouvez pas partager votre calendrier avec vous-même");

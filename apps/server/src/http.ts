@@ -1,5 +1,9 @@
 import type { FastifyReply } from "fastify";
+import { normalizeIP } from "@fastify/rate-limit";
 import type { z } from "zod";
+
+/** Clé de limite de débit par adresse IP (IPv6 regroupée par /64), préfixée : compteur propre à une route (security.ts). */
+export const ipKey = (prefix: string) => (req: { ip: string }) => `${prefix}:${normalizeIP(req.ip)}`;
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {

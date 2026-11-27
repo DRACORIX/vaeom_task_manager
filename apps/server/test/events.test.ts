@@ -319,3 +319,52 @@ describe("temps réel complet (v0.19.1b) : version annoncée, fin voulue, limite
     expect((await get(bob.cookie)).statusCode).toBe(200);
   });
 });
+
+describe("revue v0.19.1b : refus comptés, clés par IP /64, limites de route", () => {
+  it("refus du contrôle d'accès comptés : 301 GET sans session → 429 ; 301 POST avec un mauvais jeton CSRF → 429", async () => {
+    const { app, db } = await makeApp();
+    opened.push(app);
+    await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    let codes = new Set<number>();
+    for (let i = 0; i < 300; i++) codes.add((await app.inject({ url: "/api/notifications" })).statusCode);
+    expect(codes).toEqual(new Set([401]));
+    expect((await app.inject({ url: "/api/notifications" })).statusCode).toBe(429);
+    codes = new Set<number>();
+    const bad = { cookie: alice.cookie, origin: ORIGIN, "x-csrf-token": "faux" };
+    for (let i = 0; i < 300; i++) codes.add((await app.inject({ method: "POST", url: "/api/notifications/lu", headers: bad })).statusCode);
+    expect(codes).toEqual(new Set([403]));
+    expect((await app.inject({ method: "POST", url: "/api/notifications/lu", headers: bad })).statusCode).toBe(429);
+    // Routes publiques et fichiers hors /api : inchangés.
+    expect((await app.inject({ url: "/api/auth/registration", remoteAddress: "10.9.9.9" })).statusCode).toBe(200);
+  });
+
+  it("connexion : limite par IP regroupée en /64 (11 tentatives depuis 2001:db8::1 à ::b → 429)", async () => {
+    const { app } = await makeApp();
+    opened.push(app);
+    let last = 0;
+    for (let i = 1; i <= 11; i++) {
+      last = (await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: `2001:db8::${i.toString(16)}`, headers: { origin: ORIGIN }, payload: { username: "personne", password: "x".repeat(12) } })).statusCode;
+    }
+    expect(last).toBe(429);
+    // Autre /64 : son propre compteur.
+    expect((await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: "2001:db8:0:1::1", headers: { origin: ORIGIN }, payload: { username: "personne", password: "x".repeat(12) } })).statusCode).toBe(401);
+  });
+
+  it("limites de route : ticket de support par IP (anti-spam multi-comptes) ; export par compte", async () => {
+    const { app, db } = await makeApp();
+    opened.push(app);
+    await setupAdmin(app);
+    const alice = await createUser(app, db, "alice");
+    const bob = await createUser(app, db, "bob");
+    const ticket = (s: Session, ip = "127.0.0.1") => app.inject({ method: "POST", url: "/api/support/tickets", remoteAddress: ip, headers: auth(s), payload: { subject: "Souci", category: "question", body: "Bonjour" } });
+    for (let i = 0; i < 10; i++) expect((await ticket(alice)).statusCode).toBe(201);
+    expect((await ticket(bob)).statusCode).toBe(429); // autre compte, même adresse : même compteur
+    expect((await ticket(bob, "10.2.0.1")).statusCode).toBe(201);
+    // Export (limite de route sans clé propre) : compté par compte.
+    const exp = (s: Session) => app.inject({ url: "/api/auth/export", headers: auth(s) });
+    for (let i = 0; i < 10; i++) expect((await exp(alice)).statusCode).toBe(200);
+    expect((await exp(alice)).statusCode).toBe(429);
+    expect((await exp(bob)).statusCode).toBe(200);
+  });
+});
