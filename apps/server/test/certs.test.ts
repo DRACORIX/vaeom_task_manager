@@ -369,7 +369,7 @@ describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => 
     expect(lireManifeste(m, null)).toBeNull();
   });
 
-  it("effacement prudent : un fichier, un vrai dossier (récursivement) ; un lien est effacé lui-même, jamais sa cible", () => {
+  it("effacement prudent (revue lot-certs-ad, M1) : un fichier, un dossier VIDE ; jamais de récursion ; un lien est effacé lui-même, jamais sa cible", () => {
     const d = mkdtempSync(join(tmpdir(), "vaeom-effacer-"));
     try {
       const dehors = join(d, "dehors");
@@ -379,6 +379,8 @@ describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => 
       expect(effacerEntree(join(d, "demande.json"))).toBe(true);
       expect(existsSync(join(d, "demande.json"))).toBe(false);
       expect(effacerEntree(join(d, "absent"))).toBe(false);
+      mkdirSync(join(d, "vide"));
+      expect(effacerEntree(join(d, "vide"))).toBe(true);
       mkdirSync(join(d, "dossier", "sous"), { recursive: true });
       writeFileSync(join(d, "dossier", "sous", "f"), "x");
       let liens = true;
@@ -388,8 +390,9 @@ describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => 
       } catch {
         liens = false; // Windows sans le droit de créer des liens : le reste est vérifié
       }
-      expect(effacerEntree(join(d, "dossier"))).toBe(true);
-      expect(existsSync(join(d, "dossier"))).toBe(false);
+      // Dossier non vide : refusé, rien n'est parcouru ni effacé dedans.
+      expect(() => effacerEntree(join(d, "dossier"))).toThrow();
+      expect(readFileSync(join(d, "dossier", "sous", "f"), "utf8")).toBe("x");
       if (liens) {
         expect(effacerEntree(join(d, "lien-dossier"))).toBe(true);
         expect(existsSync(join(d, "lien-dossier"))).toBe(false);

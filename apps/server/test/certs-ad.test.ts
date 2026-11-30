@@ -1,16 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { X509Certificate, createPrivateKey, createPublicKey, verify } from "node:crypto";
+import { X509Certificate, createPrivateKey, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LiveEvent } from "@vaeom/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { attendus } from "../../../deploy/certs/vaeom-certs.mjs";
+import { attendus, fichiersFournisAEffacer, lireCleAttente, restesAtomiques, viderZone } from "../../../deploy/certs/vaeom-certs.mjs";
 import {
-  AUTORITES_MAX, analyserAd, caddyEnvInterne, creerCsr, derEnfants, derLire, derOid, empreinteSpki, genererCle, lireAutorites, lireCaddyEnv,
+  AUTORITES_MAX, analyserAd, caddyEnvInterne, creerCsr, demandeExpiree, derEnfants, derLire, derOid, derTlv, empreinteSpki, genererCle, ipInterdite, lireAutorites, lireCaddyEnv,
   lireDemande, nomDns, normaliserIp, octetsIp, resumer, signeCertificats, validerNoms, verifierAutorite,
 } from "../../../deploy/certs/verif.mjs";
-import { certificatsPkcs7, reconnaitre } from "../src/certs-fichiers.js";
+import { certificatsPkcs7, estCleDer, reconnaitre } from "../src/certs-fichiers.js";
 import { type Jeu, fichiersDivers, genererJeu, pkcs7, signerCsr } from "./certs-outils.js";
 import { auth, createUser, makeApp, setupAdmin } from "./helpers.js";
 
@@ -168,7 +168,7 @@ describe("lecteur DER borné (verif.mjs) et PKCS#7 (application, option V2)", ()
     const p7 = pkcs7(j, [j.ok.cert, j.inter.cert, j.racine.cert], "DER");
     expect(certificatsPkcs7(p7).map((d) => new X509Certificate(d).fingerprint256)).toHaveLength(3);
     expect(() => certificatsPkcs7(Buffer.concat([p7, Buffer.from([0])]))).toThrow("en trop");
-    expect(() => certificatsPkcs7(fichiersDivers(j).signe)).toThrow("sans signature");
+    expect(() => certificatsPkcs7(fichiersDivers(j).signe)).toThrow(/contenu inattendu|sans signature/);
     expect(() => certificatsPkcs7(pkcs7(j, Array(11).fill(j.racine.cert), "DER"))).toThrow("10 certificats");
   });
 
@@ -345,7 +345,7 @@ describe("routes Administration → Certificat (ADR-010)", () => {
     ["POST", "/api/admin/certificat/interne", { confirmeBascule: true }],
     ["POST", "/api/admin/certificat/demande-ad/verifier", { cn: "vaeom.test", san: ["vaeom.test"] }],
     ["POST", "/api/admin/certificat/demande-ad", { cn: "vaeom.test", san: ["vaeom.test"], algo: "rsa3072" }],
-    ["DELETE", "/api/admin/certificat/demande-ad", {}],
+    ["DELETE", "/api/admin/certificat/demande-ad", { confirmeAnnulation: true }],
     ["GET", "/api/admin/certificat/demande-ad.csr", undefined],
     ["POST", "/api/admin/certificat/ad/analyse", { fichier: "AAAA" }],
     ["POST", "/api/admin/certificat/ad", { fichier: "AAAA", confirmeInstallation: true }],
@@ -427,12 +427,16 @@ describe("routes Administration → Certificat (ADR-010)", () => {
     expect(csr.body).toBe(dm.pem);
     expect(csr.body).not.toContain("PRIVATE");
     expect(audits(db, "certificat.demande_telechargee")).toHaveLength(1);
-    const an = await app.inject({ method: "DELETE", url: "/api/admin/certificat/demande-ad", headers: auth(admin), payload: {} });
+    // Revue lot-certs-ad (app L2) : confirmation explicite exigée.
+    expect((await app.inject({ method: "DELETE", url: "/api/admin/certificat/demande-ad", headers: auth(admin), payload: {} })).statusCode).toBe(400);
+    expect((await app.inject({ method: "DELETE", url: "/api/admin/certificat/demande-ad", headers: auth(admin), payload: { confirmeAnnulation: false } })).statusCode).toBe(400);
+    expect(readdirSync(join(dir, "attente"))).toEqual([]);
+    const an = await app.inject({ method: "DELETE", url: "/api/admin/certificat/demande-ad", headers: auth(admin), payload: { confirmeAnnulation: true } });
     expect(an.statusCode).toBe(200);
     expect(demandeDeposee(dir)).toMatchObject({ type: "annuler_demande_ad", empreinteSpki: dm.empreinteSpki });
     expect(audits(db, "certificat.demande_annulation")).toHaveLength(1);
     const sans = await preparer();
-    expect((await sans.app.inject({ method: "DELETE", url: "/api/admin/certificat/demande-ad", headers: auth(sans.admin), payload: {} })).statusCode).toBe(404);
+    expect((await sans.app.inject({ method: "DELETE", url: "/api/admin/certificat/demande-ad", headers: auth(sans.admin), payload: { confirmeAnnulation: true } })).statusCode).toBe(404);
     expect((await sans.app.inject({ url: "/api/admin/certificat/demande-ad.csr", headers: auth(sans.admin) })).statusCode).toBe(404);
   });
 
@@ -590,5 +594,96 @@ describe("clé de la demande : jamais lisible par l'application", () => {
     expect(d.pem).not.toContain("PRIVATE");
     // La clé publique de la demande est bien celle de la clé générée (aucune autre clé n'y figure).
     expect(empreinteSpki(createPublicKey(createPrivateKey(d.privateKey.export({ type: "pkcs8", format: "pem" }))))).toBe(d.empreinteSpki);
+  });
+});
+
+describe("revue de sécurité lot-certs-ad : correctifs", () => {
+  it("root M1 : zone d'attente vidée sans récursion ; demande.json en dossier non vide mis de côté (pas de boucle), son contenu intact", () => {
+    const d = mkdtempSync(join(tmpdir(), "vaeom-zone-"));
+    try {
+      writeFileSync(join(d, "fullchain.pem"), "x");
+      writeFileSync(join(d, "key.pem"), "x");
+      mkdirSync(join(d, "demande.json", "sous"), { recursive: true });
+      writeFileSync(join(d, "demande.json", "sous", "precieux"), "à garder");
+      viderZone((nom) => join(d, nom));
+      const restes = readdirSync(d);
+      expect(restes).not.toContain("fullchain.pem");
+      expect(restes).not.toContain("key.pem");
+      expect(restes).not.toContain("demande.json");
+      const cote = restes.find((n) => n.startsWith(".refuse-"))!;
+      expect(readFileSync(join(d, cote, "sous", "precieux"), "utf8")).toBe("à garder");
+      mkdirSync(join(d, "demande.json"));
+      viderZone((nom) => join(d, nom));
+      expect(existsSync(join(d, "demande.json"))).toBe(false);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("root L1 : caractère non ASCII refusé AVANT la mise en minuscules (signe kelvin) ; IP non spécifiée, boucle locale, IPv4 dans IPv6 refusées", () => {
+    const n = (x: string, cn = "a.test") => () => validerNoms({ cn, san: ["a.test", x] });
+    expect(n("\u212Aa.test")).toThrow("ASCII");
+    expect(() => validerNoms({ cn: "\u212Aa.test", san: ["ka.test"] })).toThrow("ASCII");
+    expect(n("t\u0430ches.test")).toThrow(); // « а » cyrillique
+    for (const ip of ["::ffff:192.0.2.20", "::ffff:c000:214", "::", "::1", "0:0:0:0:0:0:0:1", "127.0.0.1", "127.1.2.3", "0.0.0.0"]) expect(n(ip), ip).toThrow("adresse IP refusée");
+    expect(ipInterdite("192.0.2.20")).toBe(false);
+    expect(ipInterdite("2001:db8::1")).toBe(false);
+    expect(validerNoms({ cn: "a.test", san: ["a.test", "2001:db8::1", "192.0.2.20"] }).san).toHaveLength(3);
+  });
+
+  it("root L2 : date d'expiration illisible = demande expirée", () => {
+    expect(demandeExpiree("pas une date")).toBe(true);
+    expect(demandeExpiree(undefined)).toBe(true);
+    expect(demandeExpiree(new Date(Date.now() - 1000).toISOString())).toBe(true);
+    expect(demandeExpiree(new Date(Date.now() + 86_400_000).toISOString())).toBe(false);
+  });
+
+  it("root L3 : clé en attente illisible = refus (jamais une exception)", () => {
+    expect(lireCleAttente("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")).toBeNull();
+    expect(lireCleAttente(Buffer.from([0x30, 0x03, 1, 2, 3]))).toBeNull();
+    const { privateKey } = genererCle("p256");
+    expect(lireCleAttente(privateKey.export({ type: "pkcs8", format: "pem" }))?.asymmetricKeyType).toBe("ec");
+  });
+
+  it("root L4 et L5 : fichiers fournis effacés en mode local ; restes *.nouveau de demande-ad/ repérés", () => {
+    expect(fichiersFournisAEffacer("internal", true, false)).toBe(true);
+    expect(fichiersFournisAEffacer("internal", false, true)).toBe(true);
+    expect(fichiersFournisAEffacer("internal", false, false)).toBe(false);
+    expect(fichiersFournisAEffacer("fichiers", true, true)).toBe(false);
+    expect(fichiersFournisAEffacer(undefined, true, true)).toBe(false);
+    expect(restesAtomiques(["key.pem", "key.pem.nouveau", "demande.json.nouveau", "demande.json", 3])).toEqual(["key.pem.nouveau", "demande.json.nouveau"]);
+  });
+
+  it("app L1 : clé privée en DER binaire (PKCS#8, PKCS#1, SEC1, PKCS#8 chiffré) reconnue et refusée, journalisée sans contenu", async () => {
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+    const cles = [
+      rsa.export({ type: "pkcs8", format: "der" }), rsa.export({ type: "pkcs1", format: "der" }),
+      ec.export({ type: "pkcs8", format: "der" }), ec.export({ type: "sec1", format: "der" }),
+      rsa.export({ type: "pkcs8", format: "der", cipher: "aes-256-cbc", passphrase: "essai" }),
+    ];
+    for (const k of cles) {
+      expect(estCleDer(k)).toBe(true);
+      expect(reconnaitre(k).genre).toBe("cle");
+    }
+    expect(estCleDer(Buffer.from(new X509Certificate(j.ok.cert).raw))).toBe(false);
+    expect(estCleDer(fichiersDivers(j).csrDer)).toBe(false);
+    expect(estCleDer(pkcs7(j, [j.ok.cert], "DER"))).toBe(false);
+    const { app, admin, db } = await preparer({ demande: nouvelleDemande() });
+    const r = await app.inject({ method: "POST", url: "/api/admin/certificat/ad/analyse", headers: auth(admin), payload: { fichier: cles[4]!.toString("base64") } });
+    expect(r.json()).toMatchObject({ genre: "cle", ok: false });
+    const au = audits(db, "certificat.cle_refusee");
+    expect(au).toHaveLength(1);
+    expect(au[0]!.detail).toBe("clé privée refusée, non enregistrée");
+  });
+
+  it("app L3 : PKCS#7 accepté seulement avec un encapContentInfo « data » sans contenu", () => {
+    const cert = Buffer.from(new X509Certificate(j.ok.cert).raw);
+    const p7 = (encap: Buffer) => derTlv(0x30, Buffer.concat([derOid("1.2.840.113549.1.7.2"), derTlv(0xa0, derTlv(0x30, Buffer.concat([
+      Buffer.from([0x02, 0x01, 0x01]), derTlv(0x31, Buffer.alloc(0)), encap, derTlv(0xa0, cert), derTlv(0x31, Buffer.alloc(0)),
+    ])))]));
+    expect(certificatsPkcs7(p7(derTlv(0x30, derOid("1.2.840.113549.1.7.1"))))).toHaveLength(1);
+    expect(() => certificatsPkcs7(p7(derTlv(0x30, Buffer.concat([derOid("1.2.840.113549.1.7.1"), derTlv(0xa0, derTlv(0x04, Buffer.from("x")))]))))).toThrow("contenu inattendu");
+    expect(() => certificatsPkcs7(p7(derTlv(0x30, derOid("1.2.840.113549.1.9.16.1.4"))))).toThrow("contenu inattendu");
   });
 });

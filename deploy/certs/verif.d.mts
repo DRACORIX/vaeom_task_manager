@@ -79,6 +79,8 @@ export declare function pemCertificats(xs: X509Certificate[]): string;
 export declare function nomDns(n: unknown): boolean;
 export declare function normaliserIp(n: unknown): string | null;
 export declare function octetsIp(ip: string): Buffer;
+export declare function ipInterdite(ip: string): boolean;
+export declare function demandeExpiree(expire: unknown, maintenant?: number): boolean;
 export declare function validerNoms(p: { cn: unknown; san: unknown }, domaine?: string): { cn: string; san: Nom[] };
 export declare function derTlv(tag: number, contenu: Buffer): Buffer;
 export declare function derOid(s: string): Buffer;

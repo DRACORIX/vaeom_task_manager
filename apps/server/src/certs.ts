@@ -97,7 +97,8 @@ const DepotAd = z.object({
 const Noms = z.object({ cn: z.string().max(253), san: z.array(z.string().max(253)).max(NOMS_MAX) }).strict();
 // ECDSA P-256 : pris en charge par root, caché ici (décision du 2026-11-30).
 const DemandeAd = Noms.extend({ algo: z.enum(["rsa3072", "rsa2048"]) }).strict();
-const Vide = z.object({}).strict();
+// Annulation : confirmation explicite (l'AD a peut-être déjà signé ; son certificat ne pourra plus être installé).
+const Annulation = z.object({ confirmeAnnulation: z.literal(true) }).strict();
 const Interne = z.object({ confirmeBascule: z.literal(true) }).strict();
 const AjoutAutorite = z.object({ fichier: Fichier, empreinte: Empreinte, confirmeAutorite: z.literal(true) }).strict();
 const RetraitAutorite = z.object({ confirmeAutorite: z.literal(true) }).strict();
@@ -345,6 +346,7 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     };
     if (r.genre === "cle" || r.genre === "pfx") {
       // Rien n'est gardé ni journalisé du fichier : seulement le fait.
+      req.log.warn({ genre: r.genre }, "certificat : fichier contenant une clé privée refusé (non enregistré)");
       audit(db, req, "certificat.cle_refusee", r.genre === "pfx" ? "fichier PFX (contient une clé privée) refusé, non enregistré" : "clé privée refusée, non enregistrée");
       return { r, a: null, publie: base };
     }
@@ -418,7 +420,7 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   });
 
   app.delete("/api/admin/certificat/demande-ad", { config: { role: "admin", rateLimit: { max: 5, timeWindow: "1 hour" } } }, async (req) => {
-    parse(Vide, req.body ?? {});
+    parse(Annulation, req.body);
     const { etat, pub } = avantDepot(true);
     if (!etat.demandeAd) throw new HttpError(404, "Aucune demande à l'AD en attente");
     deposerDemande(req, pub, { type: "annuler_demande_ad", empreinteSpki: etat.demandeAd.empreinteSpki });

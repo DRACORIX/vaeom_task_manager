@@ -589,6 +589,30 @@ export function normaliserIp(n) {
   return null;
 }
 
+/** Caractères de U+0020 à U+007E seulement. */
+const asciiImprimable = (t) => [...t].every((c) => c >= " " && c <= "~");
+/** Message pour un nom non ASCII : forme xn-- proposée quand elle existe (nom accentué), sinon refus simple. */
+function messageNonAscii(t) {
+  const ascii = /^[^\s*]+$/.test(t) ? domainToASCII(t.toLowerCase()) : "";
+  return ascii && nomDns(ascii) && ascii.split(".").some((e) => e.startsWith("xn--"))
+    ? `« ${montrer(t)} » : nom accentué ; écrivez-le « ${ascii} »`
+    : `« ${montrer(t)} » : nom invalide (caractères ASCII seulement)`;
+}
+
+/**
+ * Adresse IP refusée dans une demande : non spécifiée (0.0.0.0/8, ::), boucle locale (127.0.0.0/8, ::1), IPv4 dans
+ * IPv6 (::ffff:0:0/96, à écrire en IPv4). Entrée : forme canonique de normaliserIp.
+ */
+export function ipInterdite(ip) {
+  if (isIP(ip) === 4) return ip.startsWith("0.") || ip.startsWith("127.");
+  const o = octetsIp(ip);
+  const zero10 = o.subarray(0, 10).every((x) => x === 0);
+  return o.every((x) => x === 0) || (o.subarray(0, 15).every((x) => x === 0) && o[15] === 1) || (zero10 && o[10] === 0xff && o[11] === 0xff);
+}
+
+/** Demande à l'AD expirée : date de fin dépassée, ou illisible (jamais tenue pour valide). */
+export const demandeExpiree = (expire, maintenant = Date.now()) => !(Date.parse(expire) > maintenant);
+
 /** Octets d'une adresse canonique (normaliserIp) : 4 (IPv4) ou 16 (IPv6). */
 export function octetsIp(ip) {
   if (isIP(ip) === 4) return Buffer.from(ip.split(".").map(Number));
@@ -617,19 +641,19 @@ export function validerNoms(p, domaine) {
   const vus = new Set();
   for (const brut of p.san) {
     if (typeof brut !== "string" || brut.length > 253) throw new ErreurCert("nom invalide (253 caractères au plus)");
-    const n = brut.trim().toLowerCase();
+    const t = brut.trim();
+    // ASCII imprimable AVANT la mise en minuscules : « K » (signe kelvin, U+212A) deviendrait « k » après toLowerCase.
+    if (!asciiImprimable(t)) throw new ErreurCert(messageNonAscii(t));
+    const n = t.toLowerCase();
     if (!n) continue;
     if (n.includes("*")) throw new ErreurCert(`« ${montrer(n)} » : les noms génériques (*) sont refusés`);
     const ip = normaliserIp(n);
     let e;
-    if (ip) e = { type: "IP", valeur: ip };
-    else if (nomDns(n)) e = { type: "DNS", valeur: n };
-    else {
-      const ascii = [...n].some((c) => c > "~") ? domainToASCII(n) : "";
-      throw new ErreurCert(ascii && nomDns(ascii)
-        ? `« ${montrer(n)} » : nom accentué ; écrivez-le « ${ascii} »`
-        : `« ${montrer(n)} » : nom invalide (lettres, chiffres, tirets et points ; ou une adresse IP)`);
-    }
+    if (ip) {
+      if (ipInterdite(ip)) throw new ErreurCert(`« ${montrer(n)} » : adresse IP refusée (non spécifiée, boucle locale ou IPv4 dans IPv6)`);
+      e = { type: "IP", valeur: ip };
+    } else if (nomDns(n)) e = { type: "DNS", valeur: n };
+    else throw new ErreurCert(`« ${montrer(n)} » : nom invalide (lettres, chiffres, tirets et points ; ou une adresse IP)`);
     const k = `${e.type}:${e.valeur}`;
     if (vus.has(k)) continue;
     vus.add(k);
@@ -637,7 +661,9 @@ export function validerNoms(p, domaine) {
   }
   if (san.length === 0) throw new ErreurCert("au moins un nom couvert est nécessaire");
   if (san.length > NOMS_MAX) throw new ErreurCert(`noms couverts : ${NOMS_MAX} au plus`);
-  const cn = typeof p.cn === "string" ? p.cn.trim().toLowerCase() : "";
+  const cnBrut = typeof p.cn === "string" ? p.cn.trim() : "";
+  if (!asciiImprimable(cnBrut)) throw new ErreurCert(messageNonAscii(cnBrut));
+  const cn = cnBrut.toLowerCase();
   if (normaliserIp(cn)) throw new ErreurCert("le nom principal (CN) doit être un nom, pas une adresse IP (une IP peut être ajoutée aux noms couverts)");
   if (!nomDns(cn)) throw new ErreurCert(`« ${montrer(cn)} » : nom principal (CN) invalide`);
   if (cn.length > CN_MAX) throw new ErreurCert(`nom principal (CN) : ${CN_MAX} caractères au plus`);

@@ -121,6 +121,36 @@ export function triLocal(o: Uint8Array): "cle" | "pfx" | null {
   if (o[0] === 0x30) {
     const v = chercher(o, [0x02, 0x01, 0x03], 2, 8);
     if (v >= 0 && chercher(o, OID_DATA, v + 3, v + 14) >= 0) return "pfx";
+    if (cleDer(o)) return "cle";
   }
   return null;
+}
+
+/** En-tête DER à `p` : étiquette, début et fin du contenu ; null si illisible ou hors des bornes. */
+function tlv(o: Uint8Array, p: number, fin: number): { tag: number; c: number; f: number } | null {
+  if (p + 2 > fin) return null;
+  let l = o[p + 1]!;
+  let c = p + 2;
+  if (l & 0x80) {
+    const n = l & 0x7f;
+    if (n < 1 || n > 3 || c + n > fin) return null;
+    l = 0;
+    for (let i = 0; i < n; i++) l = l * 256 + o[c + i]!;
+    c += n;
+  }
+  return c + l > fin ? null : { tag: o[p]!, c, f: c + l };
+}
+
+/**
+ * Clé privée en DER binaire : SEQUENCE commençant par INTEGER 0 ou 1 (PKCS#8, PKCS#1, SEC1), ou SEQUENCE de deux
+ * éléments { SEQUENCE { OID … }, OCTET STRING } (PKCS#8 chiffré). Un certificat ou une demande commence par une SEQUENCE.
+ */
+export function cleDer(o: Uint8Array): boolean {
+  const s = tlv(o, 0, o.length);
+  if (!s || s.tag !== 0x30 || s.f !== o.length) return false;
+  const a = tlv(o, s.c, s.f);
+  if (!a) return false;
+  if (a.tag === 0x02 && a.f - a.c === 1 && (o[a.c] === 0 || o[a.c] === 1)) return true;
+  const b = tlv(o, a.f, s.f);
+  return a.tag === 0x30 && o[a.c] === 0x06 && !!b && b.tag === 0x04 && b.f === s.f;
 }

@@ -2,7 +2,9 @@ import type { CertActuel, CertificatEtat, CertResume } from "@vaeom/shared";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnService, NouveauCertificat } from "../src/pages/Certificate";
-import { KINDS, TypeBadge, duree, triLocal } from "../src/pages/certificat/commun";
+import { generateKeyPairSync } from "node:crypto";
+import { KINDS, TypeBadge, cleDer, duree, triLocal } from "../src/pages/certificat/commun";
+import { creerCsr, genererCle, validerNoms } from "../../../deploy/certs/verif.mjs";
 
 /*
  * Page Certificat (ADR-010, décisions du 2026-11-30) : plus de fausse alerte en mode local (certificat de 12 h renouvelé
@@ -108,5 +110,24 @@ describe("types de fichier : badge icône + texte", () => {
     const pfx = new Uint8Array([0x30, 0x82, 0x01, 0x00, 0x02, 0x01, 0x03, 0x30, 0x82, 0x00, 0xf0, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01]);
     expect(triLocal(pfx)).toBe("pfx");
     expect(triLocal(enc("-----BEGIN CERTIFICATE-----"))).toBeNull();
+  });
+});
+
+describe("revue lot-certs-ad (app L1) : clé privée en DER binaire jamais envoyée par le navigateur", () => {
+  it("PKCS#8, PKCS#1, SEC1 et PKCS#8 chiffré reconnus ; demande (CSR) non confondue avec une clé", () => {
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+    for (const k of [
+      rsa.export({ type: "pkcs8", format: "der" }), rsa.export({ type: "pkcs1", format: "der" }),
+      ec.export({ type: "pkcs8", format: "der" }), ec.export({ type: "sec1", format: "der" }),
+      rsa.export({ type: "pkcs8", format: "der", cipher: "aes-256-cbc", passphrase: "essai" }),
+    ]) {
+      expect(cleDer(new Uint8Array(k))).toBe(true);
+      expect(triLocal(new Uint8Array(k))).toBe("cle");
+    }
+    const { privateKey, publicKey } = genererCle("p256");
+    const csr = creerCsr({ privee: privateKey, publique: publicKey, ...validerNoms({ cn: "a.test", san: ["a.test"] }) });
+    expect(cleDer(new Uint8Array(csr.der))).toBe(false);
+    expect(triLocal(new Uint8Array(csr.der))).toBeNull();
   });
 });

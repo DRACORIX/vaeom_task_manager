@@ -36,7 +36,7 @@ import { setTimeout } from "node:timers";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
 import {
-  AUTORITES_MAX, CERT_FILE, COMPOSANT_VERSION, DEMANDE_AD_JOURS, ErreurCert, KEY_FILE, LIMITES, analyser, analyserAd, blocsPem,
+  AUTORITES_MAX, CERT_FILE, COMPOSANT_VERSION, DEMANDE_AD_JOURS, ErreurCert, demandeExpiree, KEY_FILE, LIMITES, analyser, analyserAd, blocsPem,
   caddyEnvFichiers, caddyEnvInterne, creerCsr, empreinteSpki, genererCle, lireAutorites, lireCaddyEnv, lireDemande, pemCertificats,
   planReprise, resumer, validerNoms, verifierAutorite,
 } from "./verif.mjs";
@@ -206,9 +206,11 @@ function lireAttente(dfd, nom, max, uidVaeom) {
 }
 
 /**
- * Effacement prudent d'une entrée : lstat (jamais suivi), puis un lien, un fichier ou un tube est effacé lui-même
- * (jamais sa cible) ; seul un VRAI dossier est effacé récursivement (rmSync n'entre dans aucun lien qu'il contient).
- * Renvoie vrai si quelque chose a été effacé. Exporté pour les tests (vitest, sous Windows compris).
+ * Effacement prudent d'une entrée de la zone d'attente (dossier du compte vaeom) : lstat (jamais suivi), puis un lien,
+ * un fichier ou un tube est effacé lui-même (jamais sa cible). JAMAIS de récursion : vaeom pourrait remplacer un
+ * sous-dossier par un lien pendant le parcours et faire effacer par root des fichiers hors de sa zone. Un dossier n'est
+ * retiré que s'il est vide (rmdir) ; sinon erreur ENOTEMPTY. Renvoie vrai si quelque chose a été effacé. Exporté pour
+ * les tests (vitest, sous Windows compris).
  * @param {string} chemin
  */
 export function effacerEntree(chemin) {
@@ -219,21 +221,35 @@ export function effacerEntree(chemin) {
     if (e.code === "ENOENT") return false;
     throw e;
   }
-  if (st.isDirectory()) fs.rmSync(chemin, { recursive: true, force: true });
+  if (st.isDirectory()) fs.rmdirSync(chemin);
   else fs.unlinkSync(chemin);
   return true;
 }
 
-/** Effacement des trois noms fixes, relatifs au dossier ouvert ; jamais une erreur (elle est journalisée). */
-function viderAttente(dfd) {
+/**
+ * Effacement des trois noms fixes (`chemin(nom)` : chemin relatif au dossier ouvert) ; jamais une erreur (elle est
+ * journalisée). Un demande.json impossible à effacer (dossier non vide) est RENOMMÉ à côté, dans la même zone : il ne
+ * redéclenche plus vaeom-certs.path (pas de boucle) ; l'application efface ces restes elle-même. Exporté pour les tests.
+ * @param {(nom: string) => string} chemin
+ */
+export function viderZone(chemin) {
   for (const nom of [F_CERT, F_CLE, F_DEMANDE]) {
     try {
-      effacerEntree(dansAttente(dfd, nom));
+      effacerEntree(chemin(nom));
     } catch (e) {
       log(`effacement de ${nom} impossible : ${e.code ?? e.message}`);
+      if (nom !== F_DEMANDE) continue;
+      try {
+        fs.renameSync(chemin(F_DEMANDE), chemin(`.refuse-${Date.now()}`));
+        log("demande.json (dossier non vide) mis de côté dans la zone d'attente : refusé");
+      } catch (x) {
+        log(`mise de côté de demande.json impossible : ${x.code ?? x.message}`);
+      }
     }
   }
 }
+
+const viderAttente = (dfd) => viderZone((nom) => dansAttente(dfd, nom));
 
 /** Un des trois noms fixes présent dans la zone d'attente (quel qu'en soit le type) ? */
 function attenteOccupee(dfd) {
@@ -350,8 +366,39 @@ function effacerDemandeAd(raison) {
   const m = lireInfoDemandeAd();
   effacerSecret(DEMANDE_AD_CLE);
   effacerSecret(DEMANDE_AD_INFO);
+  nettoyerNouveaux();
   fs.rmSync(DEMANDE_AD_CSR, { force: true });
+  fs.rmSync(`${DEMANDE_AD_CSR}.nouveau`, { force: true });
   log(`demande à l'AD effacée (${raison})`, { empreinteSpki: m?.empreinteSpki ?? null });
+}
+
+/** Noms laissés par une écriture atomique interrompue (ecrireAtomique : « <nom>.nouveau »). Exporté pour les tests. */
+export const restesAtomiques = (noms) => noms.filter((n) => typeof n === "string" && n.endsWith(".nouveau") && !n.includes("/"));
+
+/**
+ * Clé de la demande en attente lue par node:crypto ; null si elle est illisible (fichier abîmé) : la demande est alors
+ * refusée avec « annuler la demande », jamais une erreur interne. Exporté pour les tests.
+ */
+export function lireCleAttente(brut) {
+  try {
+    return createPrivateKey(brut);
+  } catch {
+    return null;
+  }
+}
+
+/** Mode local et fichiers d'un certificat fourni encore présents (effacement interrompu) : à effacer. Exporté pour les tests. */
+export const fichiersFournisAEffacer = (mode, certPresent, clePresente) => mode === "internal" && (certPresent || clePresente);
+
+/** Restes d'une écriture atomique interrompue (*.nouveau) dans demande-ad/ : écrasés puis effacés. */
+function nettoyerNouveaux() {
+  let noms;
+  try {
+    noms = fs.readdirSync(DEMANDE_AD);
+  } catch {
+    return;
+  }
+  for (const n of restesAtomiques(noms)) effacerSecret(`${DEMANDE_AD}/${n}`);
 }
 
 /**
@@ -365,6 +412,7 @@ function entretenirDemandeAd() {
   } catch {
     return null;
   }
+  nettoyerNouveaux();
   const m = lireInfoDemandeAd();
   let cle = null;
   try {
@@ -376,7 +424,7 @@ function entretenirDemandeAd() {
     if (m || cle) effacerDemandeAd("restes d'une création interrompue");
     return null;
   }
-  if (Date.parse(m.expire) <= Date.now()) {
+  if (demandeExpiree(m.expire)) {
     effacerDemandeAd("expirée");
     return { empreinteSpki: m.empreinteSpki, cn: m.cn, expiree: new Date().toISOString() };
   }
@@ -701,7 +749,8 @@ async function installerAd(ids, conf, demande, certTexte) {
   const info = lireInfoDemandeAd();
   const cleBrute = info ? lireRoot(DEMANDE_AD_CLE) : null;
   if (!info || !cleBrute) return { ...base0, etat: "refuse", raison: "aucune demande à l'AD en attente : la créer d'abord" };
-  const cle = createPrivateKey(cleBrute);
+  const cle = lireCleAttente(cleBrute);
+  if (!cle) return { ...base0, etat: "refuse", raison: "clé de la demande en attente illisible : annuler la demande et en créer une nouvelle" };
   if (empreinteSpki(createPublicKey(cle)) !== info.empreinteSpki) return { ...base0, etat: "refuse", raison: "clé de la demande en attente incohérente : annuler la demande et en créer une nouvelle" };
   const a = analyserAd({
     certificat: certTexte,
@@ -972,6 +1021,8 @@ async function main() {
     // 2. Demande à l'AD : restes, expiration (30 jours), effacement d'une demande déjà installée (APRÈS la reprise,
     // qui a pu remettre l'ancienne clé en service).
     const expiree = entretenirDemandeAd();
+    const confDebut = confOuNull();
+    if (fichiersFournisAEffacer(confDebut?.mode, fs.existsSync(CERT_FILE), fs.existsSync(KEY_FILE))) effacerFichiersFournis();
     const expiration = expiree ? { demandeAdExpiree: expiree } : {};
     // 3. Demande en attente, ou relevé du certificat en place.
     const t = await traiter(ids);

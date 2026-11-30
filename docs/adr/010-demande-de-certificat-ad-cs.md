@@ -314,17 +314,35 @@ vérifier sur un vrai serveur avec l'unité `.path`.
 
 ### 10. Routes de l'application
 Toutes `config.role: "admin"` (pas sous-administrateur), CSRF et Origin, entrées Zod `.strict()`, limitées, couvertes
-par `access.test.ts` : `POST /api/admin/certificat/demande-ad` (créer), `DELETE …/demande-ad` (annuler),
-`GET …/demande-ad.csr` (téléchargement, `Content-Disposition: attachment`, `text/plain`), `POST …/ad/analyse` (aperçu,
-fichier en base64, 64 Kio), `POST …/ad` (dépôt), `POST|DELETE …/autorites`, `GET …/autorites/:empreinte.crt`.
-Limites de débit : création et annulation de demande **5 par heure** (chaque création fait générer une clé par root),
-dépôt 10 par heure comme l'ADR-008, autorités 10 par heure.
+par `access.test.ts` et `certs-ad.test.ts` (telles qu'implémentées, `apps/server/src/certs.ts`) :
+- `POST /api/admin/certificat/demande-ad/verifier` (noms normalisés, erreur, avertissements ; rien n'est écrit) ;
+- `POST /api/admin/certificat/demande-ad` (créer : `cn`, `san`, `algo`) ;
+- `DELETE /api/admin/certificat/demande-ad` (annuler : `{"confirmeAnnulation": true}` exigé) ;
+- `GET /api/admin/certificat/demande-ad.csr` (téléchargement, `Content-Disposition: attachment`, `text/plain`) ;
+- `POST /api/admin/certificat/ad/analyse` (aperçu, fichier en base64, 64 Kio ; rien n'est écrit) ;
+- `POST /api/admin/certificat/ad` (dépôt, `{"confirmeInstallation": true}` exigé) ;
+- `POST /api/admin/certificat/interne` (passage au mode local, `{"confirmeBascule": true}` exigé) ;
+- `POST /api/admin/certificat/autorites` (ajout : fichier, empreinte, `{"confirmeAutorite": true}`) ;
+- `DELETE /api/admin/certificat/autorites/:empreinte` (retrait, empreinte en 64 caractères hexadécimaux sans « : »,
+  `{"confirmeAutorite": true}`) ;
+- `GET /api/admin/certificat/autorites/:empreinte/fichier` (téléchargement `autorite-entreprise.crt`).
+
+Limites de débit : création et annulation de demande **5 par heure** chacune (chaque création fait générer une clé par
+root), mode local 5 par heure, dépôt 10 par heure comme l'ADR-008, autorités 10 par heure, aperçus 30 par 10 minutes,
+vérification des noms 120 par 10 minutes.
 
 ### 11. Journal d'audit
-`certificat.demande_creee` (CN, SAN, algo, empreinte SPKI), `certificat.demande_telechargee`,
-`certificat.demande_annulee`, `certificat.demande_expiree` (par le système), `certificat.ad_depose` (empreinte, sujet,
-émetteur, dates), puis les résultats de root comme dans l'ADR-008 (`installe`, `refuse`, `retour_arriere`,
-`echec_critique`), `certificat.autorite_ajoutee` / `_retiree`, `certificat.alerte_30j` / `_14j` / `_7j` / `_expire`.
+Écrit par l'application au moment de la demande (au nom de l'administrateur) :
+`certificat.demande_ad` (CN, SAN, type de clé, avertissements), `certificat.demande_telechargee`,
+`certificat.demande_annulation`, `certificat.ad_depose` (empreinte, sujet, émetteur, dates, empreinte de la clé de la
+demande), `certificat.mode_local_demande`, `certificat.autorite_demande` (ajout ou retrait, empreinte, sujet),
+`certificat.cle_refusee` (le fait seulement, jamais le contenu).
+
+Résultats du composant root, recopiés une seule fois par l'application depuis `etat.json` (au nom de l'administrateur
+qui a déposé la demande) : `certificat.demande_creee` (CN, SAN, type de clé, empreinte SPKI), `certificat.demande_annulee`,
+`certificat.installe`, `certificat.refuse`, `certificat.retour_arriere`, `certificat.echec_critique`,
+`certificat.autorite_ajoutee`, `certificat.autorite_retiree` ; et, au nom du système, `certificat.demande_expiree`.
+Prévus avec la surveillance (lot 3) : `certificat.alerte_30j` / `_14j` / `_7j` / `_expire`.
 Jamais la clé ; jamais le contenu complet d'un fichier déposé.
 
 ### 12. Déploiement

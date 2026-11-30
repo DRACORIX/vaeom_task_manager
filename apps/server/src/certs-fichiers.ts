@@ -1,4 +1,4 @@
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, createPrivateKey } from "node:crypto";
 import type { CertGenre } from "@vaeom/shared";
 import { ErreurCert, LIMITES, blocsPem, derEnfants, derLire, pemCertificats } from "../../../deploy/certs/verif.mjs";
 
@@ -30,6 +30,32 @@ function chercher(o: Buffer, motif: Buffer, de: number, a: number) {
 }
 
 /**
+ * Clé privée en DER binaire (sans en-tête PEM) : PKCS#8, PKCS#1 (RSA) ou SEC1 (EC) lue par node:crypto, ou PKCS#8
+ * chiffré reconnu à sa structure SEQUENCE { SEQUENCE { OID … }, OCTET STRING } (un certificat a trois éléments, une
+ * demande commence par une SEQUENCE suivie d'une autre SEQUENCE). Le contenu n'est jamais gardé.
+ */
+export function estCleDer(o: Buffer): boolean {
+  if (o[0] !== 0x30) return false;
+  for (const type of ["pkcs8", "pkcs1", "sec1"] as const) {
+    try {
+      createPrivateKey({ key: o, format: "der", type });
+      return true;
+    } catch {
+      // Pas ce format.
+    }
+  }
+  try {
+    const el = derLire(o, 0, o.length);
+    if (el.fin !== o.length) return false;
+    const enfants = derEnfants(o, el);
+    if (enfants.length !== 2 || enfants[0]!.tag !== 0x30 || enfants[1]!.tag !== 0x04) return false;
+    return derEnfants(o, enfants[0]!)[0]?.tag === 0x06;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * PKCS#12 (PFX) : SEQUENCE { INTEGER 3, SEQUENCE { OID data … } }. Reconnu par motif, sans analyse complète (un PFX
  * peut être encodé en BER, longueurs indéfinies comprises) : il contient une clé privée, il est refusé tel quel.
  */
@@ -55,6 +81,9 @@ export function certificatsPkcs7(o: Buffer): Buffer[] {
   const certs = champs.find((c) => c.tag === 0xa0);
   const signataires = champs[champs.length - 1];
   if (champs.length < 4 || champs[0]!.tag !== 0x02 || champs[1]!.tag !== 0x31 || champs[2]!.tag !== 0x30) throw new ErreurCert("PKCS#7 : SignedData illisible");
+  // encapContentInfo : type « data » et AUCUN contenu ([0] absent) : une chaîne de certificats, pas un message signé.
+  const encap = derEnfants(o, champs[2]!);
+  if (encap.length !== 1 || encap[0]!.tag !== 0x06 || !o.subarray(encap[0]!.debut, encap[0]!.fin).equals(OID_DATA)) throw new ErreurCert("PKCS#7 : contenu inattendu (seule une chaîne de certificats est acceptée)");
   if (!signataires || signataires.tag !== 0x31 || signataires.fin !== signataires.contenu) throw new ErreurCert("PKCS#7 : seule une chaîne de certificats (sans signature) est acceptée");
   if (champs.some((c, i) => i > 2 && i < champs.length - 1 && c.tag !== 0xa0 && c.tag !== 0xa1)) throw new ErreurCert("PKCS#7 : champ inattendu");
   if (!certs) throw new ErreurCert("PKCS#7 : aucun certificat");
@@ -100,6 +129,7 @@ export function reconnaitre(o: Buffer): Reconnu {
   const brut = o.toString("latin1");
   if (/PRIVATE KEY-----/.test(brut)) return rien("cle");
   if (estPfx(o)) return rien("pfx");
+  if (estCleDer(o)) return rien("cle");
   if (brut.includes("-----BEGIN ")) {
     const brutUtf8 = o.toString("utf8");
     const texte = (brutUtf8.charCodeAt(0) === 0xfeff ? brutUtf8.slice(1) : brutUtf8).replace(/-----(BEGIN|END) PKCS #7 SIGNED DATA-----/g, "-----$1 PKCS7-----");
