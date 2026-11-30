@@ -12,6 +12,20 @@ Une mise à jour en échec revient seule à la version précédente, avec la bas
 
 ---
 
+## Mettre à jour un serveur vers la v0.20.0
+
+La v0.20.0 apporte l'archivage revu (droit « Archiver, restaurer », migration 23) et le certificat HTTPS géré depuis l'interface (mode local, demande à l'AD, import). Depuis une v0.19.2 installée par `install.sh` :
+
+1. **Sauvegarde** (étape 2 ci-dessous).
+2. *Administration → Mises à jour* → **Mettre à jour vers 0.20.0** : le bouton fonctionne depuis la v0.19.2.
+3. La page demande ensuite de **relancer `install.sh` une fois** (nouveau composant du certificat, minuterie `vaeom-certs.timer`) ; sans cette relance, l'application marche, mais « Local » et « Demander à l'AD » restent grisés :
+   ```bash
+   sudo bash install.sh
+   ```
+4. **Vérifier** : `cat /etc/vaeom/deploy-version` affiche `3` ; `sudo vaeom statut` ; `systemctl list-timers vaeom-certs.timer` montre la prochaine exécution.
+
+Pour la demande de certificat à l'AD, suivre ensuite le tutoriel [Certificat de l'AD](certificat-ad-cs.md). L'heure du serveur doit être synchronisée (`chronyc sources`), sinon le certificat signé peut être refusé comme « pas encore valide ».
+
 ## Mettre à jour un serveur vers la v0.19.2
 
 La v0.19.2 corrige le service de mise à jour : avant elle, sur Ubuntu récent (noyau 7.0, systemd 259), le bouton et la mise à jour automatique échouaient tous avec « Échec avant remplacement : tar : code 2 (… Cannot open: Function not implemented) » (aucune donnée touchée). Elle demande donc de **relancer `install.sh` une fois** ; la procédure ci-dessous (écrite pour la v0.19.1) s'applique telle quelle, en lisant 0.19.2 à la place de 0.19.1. Depuis une v0.19.1 déjà installée par `install.sh`, il suffit des étapes 2 (sauvegarde), 3 (relance) et 4 (vérifications) ; `cat /etc/vaeom/deploy-version` doit alors afficher `2`.

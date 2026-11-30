@@ -2,7 +2,7 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
-## Non publié (prochaine version)
+## v0.20.0f — 2026-11-30
 **Certificat HTTPS : choix du mode, demande à l'AD depuis l'interface** ([ADR-010](docs/adr/010-demande-de-certificat-ad-cs.md), acceptée le 2026-11-30)
 - **Relancer `sudo bash install.sh` une fois** après la mise à jour (`DEPLOY_VERSION` 3) : composant root `vaeom-certs` étendu, nouvelle minuterie `vaeom-certs.timer` (relevé quotidien), `vaeom.service` modifié (dossier `/var/lib/vaeom-certs/demande-ad` inaccessible à l'application). Sans cette relance, tout fonctionne comme avant ; « Local » et « Demander à l'AD » restent grisés, l'import reste possible, et la page *Mises à jour* demande la relance. Aucune migration.
 - **Nouveau certificat : trois choix** dans *Administration → Certificat* : **Local, généré automatiquement** (autorité interne de Caddy, renouvelé seul), **Demander à l'AD de l'entreprise** (assistant en 4 étapes), **Importer un certificat existant** (dépôt PEM, comme avant). Le passage au certificat local passe par le composant root, avec confirmation, contrôle et retour arrière automatique ; le certificat fourni et sa clé sont ensuite effacés du serveur.
