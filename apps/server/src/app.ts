@@ -76,7 +76,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   await auditRoutes(app, db);
   await userRoutes(app, db, cfg);
   await shareRoutes(app, db);
-  await teamRoutes(app, db);
+  await teamRoutes(app, db, () => appVersion(cfg));
   await calendarRoutes(app, db);
   await labelRoutes(app, db);
   await supportRoutes(app, db);

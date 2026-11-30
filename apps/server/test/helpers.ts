@@ -41,4 +41,5 @@ export async function createUser(app: App, db: import("../src/db.js").Db, userna
   return { cookie: cookieOf(r), csrf: r.json().csrfToken } as Session;
 }
 
-export const auth = (s: Session, extra: Record<string, string> = {}) => ({ cookie: s.cookie, "x-csrf-token": s.csrf, origin: ORIGIN, ...extra });
+/** En-têtes d'une page à jour : cookie, CSRF, origine, version du serveur chargée (1.0.0 par défaut, voir makeApp). */
+export const auth = (s: Session, extra: Record<string, string> = {}) => ({ cookie: s.cookie, "x-csrf-token": s.csrf, origin: ORIGIN, "x-vaeom-version": "1.0.0", ...extra });

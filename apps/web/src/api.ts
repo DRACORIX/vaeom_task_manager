@@ -25,11 +25,21 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Version du serveur au chargement de la page (lib/live.ts), envoyée avec chaque écriture (en-tête x-vaeom-version) :
+ * un onglet resté sur l'ancienne interface après une mise à jour est refusé là où il pourrait perdre une donnée qu'il ne
+ * connaît pas (droits d'équipe : un droit ajouté par la nouvelle version).
+ */
+let pageVersion: string | null = null;
+export function setPageVersion(v: string | null) {
+  pageVersion = v;
+}
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, {
     method,
     credentials: "same-origin",
-    headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(method !== "GET" ? { "x-csrf-token": csrf } : {}) },
+    headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(method !== "GET" ? { "x-csrf-token": csrf, ...(pageVersion ? { "x-vaeom-version": pageVersion } : {}) } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (r.status === 204) return undefined as T;

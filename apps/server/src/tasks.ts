@@ -584,8 +584,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const snap = takeMove(db, id, uid);
     if (!snap) throw new HttpError(409, "Retour arrière impossible : délai dépassé ou déplacement fait par une autre personne");
     if (snap.stamp !== r.updated_at) throw new HttpError(409, "Retour arrière impossible : la tâche a changé depuis le déplacement");
-    tx(db, () => applyUndo(db, id, snap, now()));
-    audit(db, req, "tache.deplacement_annule", `tâche #${id}`); // temps réel : signals.ts
+    const told = tx(db, () => applyUndo(db, id, snap, now()));
+    // Après validation de la transaction : cloche des personnes concernées (les listes : signals.ts, après la réponse).
+    if (told.length) publish(db, told, { type: "notifications" });
+    audit(db, req, "tache.deplacement_annule", `tâche #${id}`);
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
 

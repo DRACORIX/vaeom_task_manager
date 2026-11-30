@@ -314,3 +314,52 @@ describe("temps réel : archiver et restaurer (nouveaux droits)", () => {
     expect(got()).toEqual(viewers);
   });
 });
+
+describe("revue de sécurité du lot archivage", () => {
+  it("retour arrière : un rappel reporté après le déplacement garde son report", async () => {
+    const c = await setup();
+    const t = await newTask(c, c.carl, { date: "2026-12-07", startTime: "09:00", endTime: "10:00" });
+    // Anne pose son propre rappel sur la tâche de Carl.
+    await call(c.app, c.anne, "PATCH", `/api/tasks/${t.id}`, { reminders: [{ anchor: "debut", offsetMinutes: 15, urgency: "normal" }] });
+    const rid = (c.db.prepare("SELECT id FROM reminders WHERE task_id=? AND user_id=?").get(t.id, c.id("anne")) as { id: number }).id;
+    await call(c.app, c.carl, "PATCH", `/api/tasks/${t.id}`, { date: "2026-12-09" });
+    expect((await call(c.app, c.anne, "POST", `/api/reminders/${rid}/snooze`, { minutes: 60 })).statusCode).toBe(204);
+    const snoozed = c.db.prepare("SELECT fire_at, dismissed_at FROM reminders WHERE id=?").get(rid);
+    expect((await call(c.app, c.carl, "POST", `/api/tasks/${t.id}/annuler-deplacement`)).statusCode).toBe(200);
+    expect(c.db.prepare("SELECT fire_at, dismissed_at FROM reminders WHERE id=?").get(rid)).toEqual(snoozed);
+    expect((await call(c.app, c.carl, "GET", `/api/tasks?team=${c.team.id}`)).json()[0].date).toBe("2026-12-07");
+  });
+
+  it("retour arrière : contre-proposition d'une personne supprimée depuis = prop_by NULL (comme ON DELETE SET NULL), pas d'erreur 500", async () => {
+    const c = await setup();
+    const t = await newTask(c, c.carl, { date: "2026-12-07", startTime: "09:00", endTime: "10:00" });
+    // Le responsable attribue la tâche à Anne et lui propose une autre date : il est partie (prop_by).
+    await call(c.app, c.chef, "PATCH", `/api/tasks/${t.id}`, { assigneeIds: [c.id("anne")] });
+    expect((await call(c.app, c.chef, "POST", `/api/tasks/${t.id}/attribution`, { assigneeId: c.id("anne"), action: "proposer", date: "2026-12-08" })).statusCode).toBe(200);
+    expect(c.db.prepare("SELECT prop_by FROM task_assignees WHERE task_id=?").get(t.id)).toEqual({ prop_by: c.id("chef") });
+    await call(c.app, c.carl, "PATCH", `/api/tasks/${t.id}`, { date: "2026-12-09" });
+    c.db.prepare("DELETE FROM users WHERE id=?").run(c.id("chef"));
+    const r = await call(c.app, c.carl, "POST", `/api/tasks/${t.id}/annuler-deplacement`);
+    expect(r.statusCode).toBe(200);
+    expect(c.db.prepare("SELECT state, prop_date, prop_by FROM task_assignees WHERE task_id=?").get(t.id)).toEqual({ state: "proposee", prop_date: "2026-12-08", prop_by: null });
+    expect(c.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("droits d'équipe : écriture refusée (409) à un onglet d'avant la mise à jour (version absente ou différente)", async () => {
+    const c = await setup();
+    const url = `/api/teams/${c.team.id}/members/${c.id("anne")}`;
+    const put = (headers: Record<string, string>) =>
+      c.app.inject({ method: "PUT", url, headers: { ...auth(c.admin), ...headers }, payload: { role: "membre", perms: 7 } });
+    const old = auth(c.admin) as Record<string, string>;
+    delete old["x-vaeom-version"];
+    const missing = await c.app.inject({ method: "PUT", url, headers: old, payload: { role: "membre", perms: 7 } });
+    expect(missing.statusCode).toBe(409);
+    expect(missing.json().error).toMatch(/rechargez la page/);
+    expect((await put({ "x-vaeom-version": "0.19.2" })).statusCode).toBe(409);
+    expect(c.db.prepare("SELECT perms FROM team_members WHERE user_id=?").get(c.id("anne"))).toEqual({ perms: DEFAULT_MEMBER_PERMS | PERM.replanifier });
+    expect((await put({})).statusCode).toBe(200); // version courante (1.0.0)
+    const inv = await c.app.inject({ method: "POST", url: `/api/teams/${c.team.id}/invitations`, headers: old, payload: { userId: c.id("zed"), role: "membre", perms: 3 } });
+    expect(inv.statusCode).toBe(409);
+    expect((await call(c.app, c.admin, "POST", `/api/teams/${c.team.id}/invitations`, { userId: c.id("zed"), role: "membre", perms: 3 })).statusCode).toBe(201);
+  });
+});
