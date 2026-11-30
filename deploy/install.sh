@@ -68,6 +68,9 @@ MAJ_ENV=$ETC/maj.env
 CADDY_ENV=$ETC/caddy.env
 INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
+# Version des fichiers d'installation que CE script sait poser (= deploy/DEPLOY_VERSION de sa version ; test
+# deploy-version.test.ts). Un install.sh plus ancien que la version à installer refuse (incident 2026-11-30).
+SCRIPT_DEPLOY_VERSION=4
 # Version des fichiers d'installation posés (deploy/DEPLOY_VERSION), lue par l'application et l'updater.
 INSTALLED_DEPLOY_VERSION_FILE=$ETC/deploy-version
 CERT_DIR=/etc/caddy/certs
@@ -704,6 +707,21 @@ resolve_target() {
   # Fichiers d'installation (Caddyfile, unités, polkit, commande vaeom) pris dans cette même version, depuis le miroir.
   DEPLOY_SRC=$(mktemp -d /tmp/vaeom-deploy.XXXXXX)
   mirror_git archive --format=tar "$SHA" deploy | tar -x -C "$DEPLOY_SRC" --no-same-owner --no-same-permissions
+  check_script_age
+}
+# Script plus ancien que la version installée (copie gardée dans le dossier personnel) : il poserait une partie
+# seulement des fichiers d'installation tout en notant la nouvelle version. Refus avant toute modification.
+check_script_age() {
+  local dv="" src="$DEPLOY_SRC/deploy/install.sh"
+  if [[ -f "$DEPLOY_SRC/deploy/DEPLOY_VERSION" && ! -L "$DEPLOY_SRC/deploy/DEPLOY_VERSION" ]]; then dv=$(head -c 32 "$DEPLOY_SRC/deploy/DEPLOY_VERSION"); dv=${dv%%$'\n'*}; fi
+  if [[ "$dv" =~ ^[0-9]{1,6}$ ]] && (( dv > SCRIPT_DEPLOY_VERSION )); then
+    echo "Ce install.sh est trop ancien pour la version $VERSION. Téléchargez le nouveau, puis relancez :" >&2
+    echo "  curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh" >&2
+    die "install.sh ancien (fichiers d'installation : script $SCRIPT_DEPLOY_VERSION, version $VERSION $dv) : arrêt avant la compilation, la version en service n'a pas changé"
+  fi
+  if [[ -f "$src" && ! -L "$src" && -f "${BASH_SOURCE[0]}" ]] && ! cmp -s "$src" "${BASH_SOURCE[0]}"; then
+    warn "ce install.sh diffère de celui de la version $VERSION ; conseillé : curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh"
+  fi
 }
 # Dépôt de l'updater : créé et mis à jour par vaeom-maj lui-même, dans l'environnement git fermé (comme l'updater).
 sync_updater_repo() {

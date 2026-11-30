@@ -18,11 +18,14 @@ La v0.20.0 apporte l'archivage revu (droit « Archiver, restaurer », migration 
 
 1. **Sauvegarde** (étape 2 ci-dessous).
 2. *Administration → Mises à jour* → **Mettre à jour vers 0.20.0** : le bouton fonctionne depuis la v0.19.2.
-3. La page demande ensuite de **relancer `install.sh` une fois** (nouveau composant du certificat, minuterie `vaeom-certs.timer`) ; sans cette relance, l'application marche, mais « Local » et « Demander à l'AD » restent grisés :
+3. La page demande ensuite de **relancer `install.sh` une fois** (nouveau composant du certificat, minuterie `vaeom-certs.timer`) ; sans cette relance, l'application marche, mais « Local » et « Demander à l'AD » restent grisés. **Retéléchargez d'abord le script** : une ancienne copie ne pose pas tout ([incident du 2026-11-30](../exploitation/INCIDENTS.md)).
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
+   ```
    ```bash
    sudo bash install.sh
    ```
-4. **Vérifier** : `cat /etc/vaeom/deploy-version` affiche `3` ; `sudo vaeom statut` ; `systemctl list-timers vaeom-certs.timer` montre la prochaine exécution.
+4. **Vérifier** : `cat /etc/vaeom/deploy-version` affiche `3` (`4` à partir de la v0.20.1) ; `sudo vaeom statut` ; `systemctl list-timers vaeom-certs.timer` montre la prochaine exécution.
 
 Pour la demande de certificat à l'AD, suivre ensuite le tutoriel [Certificat de l'AD](certificat-ad-cs.md). L'heure du serveur doit être synchronisée (`chronyc sources`), sinon le certificat signé peut être refusé comme « pas encore valide ».
 

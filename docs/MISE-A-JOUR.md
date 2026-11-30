@@ -126,6 +126,7 @@ Une version qui les modifie le signale aussi en gras, en tête de ses notes de v
 7. **Migrations en une transaction** : une migration ne contient ni `BEGIN`/`COMMIT`, ni `PRAGMA foreign_keys`, ni `VACUUM` (elle s'exécute dans la transaction unique du lot) ; une reconstruction de table se déclare par `fkOff` et `fkCheck`.
 8. **Durcissement de `vaeom-maj.service`** : l'updater exécute git, tar, npm, esbuild et Vite dans ce bac à sable ; une option systemd peut y refuser un appel système sur un serveur récent sans qu'aucun test ne le voie (incident v0.19.2, [registre des incidents](exploitation/INCIDENTS.md)). Toute option ajoutée s'essaie d'abord sur un serveur Ubuntu à jour avec `sudo systemd-run --wait --pipe -p User=vaeom-maj -p <option> …` autour d'une extraction et d'une compilation. `RestrictSUIDSGID`, `SystemCallFilter` et `MemoryDenyWriteExecute` sont bloqués par le test `apps/updater/test/durcissement-maj.test.ts`.
 9. **Incident constaté** sur un serveur (recette ou exploitation) : une entrée dans [exploitation/INCIDENTS.md](exploitation/INCIDENTS.md) (symptôme exact, cause, correction, garde-fou) et une ligne dans le dépannage d'[INSTALLATION.md](INSTALLATION.md).
+10. **`DEPLOY_VERSION` incrémenté** : mettre la même valeur dans `SCRIPT_DEPLOY_VERSION` en tête de `deploy/install.sh` (test `deploy-version.test.ts`). Une ancienne copie du script refuse alors la nouvelle version au lieu de poser une partie seulement des fichiers.
 
 ## Publier une version
 1. `npm run verify` vert, CHANGELOG à jour.

@@ -4,6 +4,8 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 
 ## Non publié (prochaine version)
 **Corrigé** (recette serveur de la v0.20.0)
+- **Relancer `sudo bash install.sh` une fois, avec le script retéléchargé** (`DEPLOY_VERSION` 4) : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`.
+- **Ancienne copie d'`install.sh`** : relancée après une mise à jour, elle notait la nouvelle version des fichiers d'installation sans poser ceux qu'elle ne connaissait pas (`vaeom-certs.timer` absent en v0.20.0). Le script connaît désormais sa propre version (`SCRIPT_DEPLOY_VERSION`) : trop ancien, il s'arrête avant la compilation avec la commande de téléchargement ; différent, il avertit. Page *Mises à jour* : « Téléchargez d'abord le nouveau install.sh ». Voir le [registre des incidents](docs/exploitation/INCIDENTS.md).
 - **Certificat du serveur déposé dans « Autorité de l'entreprise »** (`certnew.cer`) : au lieu de « Aucune autorité dans ce fichier », la page dit qu'il s'agit du certificat d'un serveur, qu'il se dépose à l'étape 3 de l'assistant, et où trouver l'autorité sur `/certsrv` (libellés anglais et français).
 - **Numéro de série** du certificat fourni affiché dans *Certificat en service* (pour le faire révoquer sur l'AD après un remplacement).
 - Tutoriel [Certificat de l'AD](docs/tutoriels/certificat-ad-cs.md) : passer d'une adresse IP à un nom (DNS, `VAEOM_DOMAIN`, `VAEOM_ALIASES`), heure synchronisée, **recommencer au propre et révoquer** un certificat sur l'AD (`certsrv.msc` ou `certutil -revoke`).

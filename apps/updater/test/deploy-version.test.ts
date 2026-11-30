@@ -43,6 +43,12 @@ describe("deploy/DEPLOY_VERSION", () => {
     expect(known).toBe(String(n));
   });
 
+  it("install.sh connaît la version de ses fichiers (SCRIPT_DEPLOY_VERSION = DEPLOY_VERSION) : un ancien script refuse", () => {
+    const sh = readFileSync(join(import.meta.dirname, "../../../deploy/install.sh"), "utf8");
+    expect(sh.match(/^SCRIPT_DEPLOY_VERSION=(\d+)$/m)?.[1]).toBe(version.trim());
+    expect(sh).toContain("(( dv > SCRIPT_DEPLOY_VERSION ))");
+  });
+
   it("valeurs croissantes, empreintes toutes différentes, la plus haute = la valeur actuelle", () => {
     const keys = Object.keys(prints).map(Number);
     expect(keys.every((k) => Number.isInteger(k) && k > 0)).toBe(true);

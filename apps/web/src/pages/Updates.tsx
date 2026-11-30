@@ -93,7 +93,7 @@ export function RerunInstall() {
     <div role="status" className="space-y-2 rounded-lg bg-surface-2 p-4 text-sm">
       <p className="flex items-start gap-2">
         <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" strokeWidth={1.5} />
-        Cette version demande aussi de relancer install.sh sur le serveur (unités systemd, règles, configuration).
+        Cette version demande aussi de relancer install.sh sur le serveur (unités systemd, règles, configuration). Téléchargez d'abord le nouveau install.sh : une ancienne copie ne pose pas tout.
         L'application fonctionne en attendant, mais aucune mise à jour automatique ne s'applique d'ici là.
       </p>
       <pre className="overflow-x-auto rounded bg-surface px-3 py-2"><code>sudo bash install.sh</code></pre>
