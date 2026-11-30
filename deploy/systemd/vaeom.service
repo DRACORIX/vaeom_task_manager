@@ -36,9 +36,11 @@ UMask=0027
 # Durcissement. Pas de MemoryDenyWriteExecute : le compilateur à la volée de V8 en a besoin.
 NoNewPrivileges=yes
 ProtectSystem=strict
-# Certificat déposé depuis l'administration (ADR-008) : écriture dans la seule zone d'attente ; etat.json lu (lecture seule).
+# Certificat déposé depuis l'administration (ADR-008) : écriture dans la seule zone d'attente ; etat.json, demande-ad.csr et
+# autorites.pem lus (lecture seule). demande-ad/ (clé de la demande à l'AD, ADR-010) : inaccessible ; install.sh le crée
+# AVANT de démarrer ce service (avec « - », un chemin absent au démarrage est ignoré en silence).
 ReadWritePaths=/var/lib/vaeom -/var/lib/vaeom-certs/attente
-InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs/travail -/etc/caddy/certs
+InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs/travail -/var/lib/vaeom-certs/demande-ad -/etc/caddy/certs
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

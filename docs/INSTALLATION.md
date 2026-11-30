@@ -156,7 +156,7 @@ Vérification, sans attendre le DNS :
 curl -sS --resolve vaeom.entreprise.fr:443:192.168.1.20 https://vaeom.entreprise.fr/healthz
 ```
 
-**Renouvellement** (avant la date affichée à la fin de l'installation) : le plus simple est **depuis l'interface**, *Administration → Certificat* (administrateur seulement) : glisser le certificat, la clé et la chaîne, vérifier l'aperçu, installer. Le composant root `vaeom-certs` (installé par ce script, [ADR-008](adr/008-certificats-administration.md)) revérifie tout, recharge Caddy, contrôle le certificat présenté et remet l'ancien en service en cas d'échec ; il permet aussi de passer de `internal` ou Let's Encrypt à un certificat fourni (avec confirmation). Voir [administration système](tutoriels/administration-systeme.md), « Changer le certificat depuis l'interface ».
+**Renouvellement** (avant la date affichée à la fin de l'installation) : le plus simple est **depuis l'interface**, *Administration → Certificat → Nouveau certificat* (administrateur seulement) : « Importer un certificat existant » (glisser le certificat, la clé et la chaîne, vérifier l'aperçu, installer), « Demander à l'AD de l'entreprise » (section 6 ter) ou « Local, généré automatiquement » (retour au certificat `internal`). Le composant root `vaeom-certs` (installé par ce script, [ADR-008](adr/008-certificats-administration.md)) revérifie tout, recharge Caddy, contrôle le certificat présenté et remet l'ancien en service en cas d'échec ; il permet aussi de passer de `internal` ou Let's Encrypt à un certificat fourni (avec confirmation). Voir [administration système](tutoriels/administration-systeme.md), « Changer le certificat depuis l'interface ».
 
 En console : relancer le script avec `VAEOM_CERT`, `VAEOM_KEY` et `VAEOM_CA` des nouveaux fichiers. Ou à la main, sans coupure :
 ```bash
@@ -172,13 +172,27 @@ sudo systemctl reload caddy
 
 Les postes du domaine font automatiquement confiance à l'autorité de l'AD (diffusée par GPO) : aucun avertissement, sans certificat acheté. Les appareils hors domaine, eux, avertiront.
 
+**Prérequis** : une adresse officielle qui est un **nom** (par exemple `taches.exemple.local`, pas une adresse IP), avec un enregistrement DNS A vers le serveur. Une IP peut être ajoutée en plus dans les noms couverts.
+
+### Depuis l'interface (conseillé)
+
+*Administration → Certificat → Nouveau certificat → « Demander à l'AD de l'entreprise »*. Pas à pas pour un débutant : [tutoriel « Certificat de l'AD »](tutoriels/certificat-ad-cs.md). En bref :
+1. **Créer la demande** : les noms sont repris de l'installation (modifiables, vérifiés par le serveur). Le serveur crée la clé et la garde dans une zone que l'application ne peut pas lire.
+2. **Transmettre** le fichier `demande-<nom>.csr` à l'AD : page `/certsrv` (modèle **Serveur Web**, « Codé en Base 64 », « Télécharger la chaîne de certificats »), commande `certreq`, ou administrateur de l'AD. La clé ne s'envoie jamais.
+3. **Déposer** le fichier rendu (`certnew.p7b` conseillé, ou `certnew.cer`, en Base 64 ou binaire) : il est reconnu au contenu.
+4. **Vérifier et installer** : une boîte de dialogue résume le certificat (noms, émetteur, dates, empreinte, correspondance avec la demande, chaîne). Le composant root revérifie tout, installe, contrôle, et remet l'ancien certificat en cas d'échec.
+
+Une demande non utilisée expire après 30 jours (clé effacée). Elle s'annule depuis la même page. Fonction apportée par la version qui porte `DEPLOY_VERSION` 3 : **relancer une fois `sudo bash install.sh`** après la mise à jour (sinon le choix est grisé). Décisions et sécurité : [ADR-010](adr/010-demande-de-certificat-ad-cs.md).
+
+### En console (secours)
+
 1. **Demande générée sur le serveur.** La clé privée ne quitte jamais le serveur.
    ```bash
    sudo install -d -m 700 /root/certs-ad
    sudo openssl req -new -newkey rsa:3072 -nodes -sha256 \
      -keyout /root/certs-ad/key.pem -out /root/certs-ad/serveur.csr \
-     -subj "/C=FR/O=Entreprise/CN=vaeom.entreprise.fr" \
-     -addext "subjectAltName=DNS:vaeom.entreprise.fr,DNS:vaeom,IP:192.168.1.20" \
+     -subj "/CN=taches.exemple.local" \
+     -addext "subjectAltName=DNS:taches.exemple.local,DNS:taches,IP:192.168.1.20" \
      -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth"
    sudo chmod 600 /root/certs-ad/key.pem
    sudo cat /root/certs-ad/serveur.csr      # à transmettre à l'autorité
@@ -248,13 +262,17 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
 /etc/caddy/Caddyfile              copie de deploy/Caddyfile
 /etc/caddy/certs/                 root:caddy 0750 ; certificat fourni : fullchain.pem, key.pem (root:caddy 0640) ;
   precedent/                      root 0700 : sauvegarde le temps d'une installation depuis l'interface (vidée après succès)
-/var/lib/vaeom-certs/             root:vaeom 0750 : certificat déposé depuis l'administration (ADR-008)
+/var/lib/vaeom-certs/             root:vaeom 0750 : certificat depuis l'administration (ADR-008, ADR-010)
   etat.json                       résultat et résumé public du certificat en place (root:vaeom 0640), lu par l'application
   attente/                        vaeom 0700 : fullchain.pem, key.pem, demande.json déposés par l'application, effacés par root
   travail/                        root 0700 : copie privée le temps de l'analyse
+  demande-ad/                     root 0700 (créé par install.sh, illisible par vaeom) : clé de la demande à l'AD en attente
+  demande-ad.csr                  demande à l'AD publiée (root:vaeom 0640, pas secrète)
+  autorites.pem                   autorités de l'entreprise enregistrées (root:vaeom 0640, certificats publics)
 /usr/local/libexec/vaeom-certs/   composant root (vaeom-certs.mjs, verif.mjs ; root:root), copié par install.sh seulement
 /etc/systemd/system/vaeom.service, vaeom-maj.service, caddy.service.d/vaeom.conf,
-                  vaeom-certs.service (oneshot root durci) et vaeom-certs.path (surveille attente/demande.json)
+                  vaeom-certs.service (oneshot root durci), vaeom-certs.path (surveille attente/demande.json)
+                  et vaeom-certs.timer (relevé quotidien, expiration d'une demande à l'AD après 30 jours)
 /etc/polkit-1/rules.d/50-vaeom-maj.rules   vaeom-maj : start, stop, restart, reset-failed de vaeom.service ;
                                            restart de vaeom-maj.service ; rien d'autre
 /usr/local/bin/vaeom              commande d'administration (vaeom aide)
@@ -272,6 +290,7 @@ Principe : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un
 - **Revenir aux versions publiées** après un test : `sudo VAEOM_REF=publiee bash install.sh`.
 - Unités systemd, Caddyfile, règle polkit, commande `vaeom` et **composant root du certificat** (`/usr/local/libexec/vaeom-certs`) ne changent qu'en **relançant `install.sh`** (ils sont pris dans la version installée). Les notes de version le signalent quand c'est nécessaire et, depuis la v0.19.1, la page **Mises à jour** aussi (« Cette version demande aussi de relancer install.sh ») ; la mise à jour automatique attend alors cette relance.
 - **Changement du certificat depuis l'interface** (*Administration → Certificat*) : après la mise à jour vers la **v0.18.0**, qui apporte cette fonction, **relancer une fois `sudo bash install.sh`** pour installer le composant root et ses unités. Sans cela, la page affiche « Composant d'installation absent ».
+- **Demande à l'AD et passage au certificat local depuis l'interface** : relancer une fois `sudo bash install.sh` après la mise à jour qui les apporte (`DEPLOY_VERSION` 3). Sans cela, ces deux choix restent grisés (« relancez sudo bash install.sh ») ; l'import d'un certificat reste possible.
 
 Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh` (aucun jeton). Relisez le fichier obtenu avant de le lancer en root.
 
@@ -281,7 +300,7 @@ Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX
 sudo bash install.sh --desinstaller                  # demande de taper DESINSTALLER
 sudo VAEOM_PURGE=oui bash install.sh --desinstaller  # efface AUSSI les données, l'état de l'updater et les comptes
 ```
-- Supprimés : services `vaeom` et `vaeom-maj`, composant du certificat (`vaeom-certs.service`, `vaeom-certs.path`, `/usr/local/libexec/vaeom-certs`, `/var/lib/vaeom-certs`, zone d'attente vidée d'abord par le compte `vaeom`), `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
+- Supprimés : services `vaeom` et `vaeom-maj`, composant du certificat (`vaeom-certs.service`, `vaeom-certs.path`, `vaeom-certs.timer`, `/usr/local/libexec/vaeom-certs`, `/var/lib/vaeom-certs` avec `demande-ad/`, `demande-ad.csr` et `autorites.pem`, zone d'attente vidée d'abord par le compte `vaeom`), `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
 - Conservés sans `VAEOM_PURGE=oui` : `/var/lib/vaeom` (données) et `/var/lib/vaeom-maj` (état de l'updater, cache npm).
 
 ## 12. Dépannage
@@ -311,6 +330,13 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 | Page blanche ou « Cette page n'a pas pu s'afficher » juste après une mise à jour | Onglet resté sur l'ancienne interface | Bouton **Recharger** (ou F5) ; l'onglet se recharge aussi seul une fois |
 | HTTPS ne répond pas | Caddy, certificat, DNS | `sudo vaeom journaux caddy` ; `systemctl status caddy` |
 | *Administration → Certificat* : « Composant d'installation absent » | `install.sh` pas relancé depuis la mise à jour en v0.18.0 | `sudo bash install.sh` ; vérifier `systemctl status vaeom-certs.path` |
+| *Certificat* : « Local » et « Demander à l'AD » grisés, « relancez sudo bash install.sh » | Composant root d'avant `DEPLOY_VERSION` 3 | `sudo bash install.sh`, puis recharger la page |
+| Demande à l'AD : « dossier de la demande à l'AD absent ou mal réglé » | `/var/lib/vaeom-certs/demande-ad` manquant ou mal réglé (il doit être `root:root` 0700) | `sudo bash install.sh` (le recrée avant de redémarrer l'application) |
+| Fichier de l'AD refusé : « chaîne incomplète » | Certificat seul (`.cer`) sans l'autorité | Télécharger la **chaîne** (`.p7b`) en Base 64, ou enregistrer l'autorité de l'entreprise une fois ([tutoriel](tutoriels/certificat-ad-cs.md)) |
+| Fichier de l'AD refusé : « mauvais modèle (Utilisateur) » | Demande signée avec le modèle « Utilisateur » | Redemander avec le modèle **Serveur Web** ; faire révoquer le certificat émis par erreur |
+| Fichier de l'AD refusé : « ne correspond pas à la demande en attente » | Certificat d'une autre demande (ancienne, annulée, expirée, ou faite sur un poste) | Faire signer la demande en attente (`demande-<nom>.csr`) ; sinon annuler et recommencer |
+| Demande à l'AD disparue | Expirée après 30 jours (clé effacée par le serveur ; journal « demande à l'AD expirée ») | Créer une nouvelle demande |
+| Retour à une version plus ancienne avec une demande à l'AD en attente | L'ancien composant ignore `demande-ad/` : la clé y reste | `sudo rm -rf /var/lib/vaeom-certs/demande-ad/* /var/lib/vaeom-certs/demande-ad.csr`, puis relancer `install.sh` de la version voulue |
 | Certificat déposé : « échec critique » | Même l'ancienne configuration ne repart pas | `sudo vaeom journaux certs` ; réinstaller en console (section 6 bis) ou `sudo VAEOM_TLS=internal bash install.sh` |
 | Le nom ne mène pas au serveur | Pas d'**enregistrement DNS A** pour ce nom précis (un wildcard DNS l'envoie ailleurs) | Créer l'enregistrement A ; tester avec `curl --resolve` (section 6 bis) ; `resolvectl query vaeom.entreprise.fr` |
 | « Origine refusée » à la connexion | Adresse saisie différente de l'adresse officielle | Utiliser exactement l'adresse affichée en fin d'installation ; ajouter les autres en alias (section 7) ; pour la changer : `sudo VAEOM_DOMAIN=… bash install.sh` |

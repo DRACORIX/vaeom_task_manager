@@ -88,7 +88,7 @@ export default function CertificatsAdCs() {
         ))}
       </nav>
       <p className="mb-6 max-w-3xl text-ink-2">
-        Décisions techniques détaillées et questions ouvertes : ADR-010 (docs/adr/010-demande-de-certificat-ad-cs.md), statut « proposée ».
+        Décisions techniques détaillées et questions ouvertes : ADR-010 (docs/adr/010-demande-de-certificat-ad-cs.md), acceptée le 2026-11-30 ; A, B, C et E sont implémentées (page Administration → Certificat), D viendra au lot suivant.
         Ordre conseillé : A seul tout de suite, puis B, C et E ensemble, puis D.
       </p>
       <div className="space-y-6">

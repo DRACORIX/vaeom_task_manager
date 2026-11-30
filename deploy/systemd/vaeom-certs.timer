@@ -1,0 +1,16 @@
+# Vaeom Task Manager : relevé quotidien du certificat (ADR-010 § 7), installé par deploy/install.sh.
+# Lance vaeom-certs.service sans demande : relevé du certificat en place (etat.json), expiration d'une demande à l'AD
+# restée en attente plus de 30 jours (clé effacée par root), autorités enregistrées revérifiées.
+[Unit]
+Description=Vaeom Task Manager (certificat : relevé quotidien)
+Documentation=https://github.com/DRACORIX/vaeom_task_manager/blob/production/docs/adr/010-demande-de-certificat-ad-cs.md
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+# Serveur éteint à l'heure prévue : relevé au démarrage suivant.
+Persistent=true
+Unit=vaeom-certs.service
+
+[Install]
+WantedBy=timers.target

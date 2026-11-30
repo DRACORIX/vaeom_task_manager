@@ -689,12 +689,35 @@ export const UpdateStatus = z.object({
 export type UpdateStatus = z.infer<typeof UpdateStatus>;
 export type DeployInfo = NonNullable<UpdateStatus["deploy"]>;
 
-// ── Certificat TLS déposé depuis l'administration (ADR-008) : l'état est écrit par le composant root ──
+// ── Certificat TLS : dépôt depuis l'administration (ADR-008), demande à l'AD CS et mode local (ADR-010) ──
+// L'état est écrit par le composant root ; l'application le relit, le filtre et le complète.
 export type CertResume = { sujet: string; san: string[]; emetteur: string; debut: string; fin: string; empreinte: string; serie: string };
 export type CertMode = "fichiers" | "internal" | "letsencrypt" | "inconnu";
+/** Type de la dernière demande traitée par le composant root. */
+export type CertTypeDemande = "installer" | "installer_ad" | "creer_demande_ad" | "annuler_demande_ad" | "interne" | "autorite";
+export type CertEtatDemande =
+  | "aucune" | "en_cours" | "installe" | "refuse" | "retour_arriere" | "echec_critique"
+  | "demande_creee" | "demande_annulee" | "autorite_ajoutee" | "autorite_retiree";
+export type CertActuel = {
+  mode: CertMode;
+  domaine: string;
+  aliases: string[];
+  certificat: CertResume | null;
+  /** Empreinte SHA-256 de la clé publique du certificat en service (message « c'est l'ancien certificat »). */
+  empreinteSpki: string | null;
+  /** Mode local : autorité racine de Caddy (c'est elle qu'on installe sur les postes ; 10 ans). */
+  autoriteLocale: CertResume | null;
+  releve: string;
+};
+/** Demande à l'AD en attente : résumé public (la clé reste chez root, illisible par l'application). */
+export type CertDemandeAd = { creee: string; expire: string; cn: string; san: string[]; algo: string; empreinteSpki: string; pem: string | null };
 export type CertificatEtat = {
   /** Composant root installé (zone d'attente présente) ; faux en développement ou si install.sh n'a pas été relancé. */
   composant: boolean;
+  /** Fonctions du composant root installé (etat.json) ; 2 s'il ne le dit pas (ADR-008 seul). */
+  composantVersion: number;
+  /** Demande à l'AD, mode local et autorités : composant root 3 au moins (relancer « sudo bash install.sh »). */
+  adDisponible: boolean;
   /** Une demande attend sa prise en charge par le composant root (depuis moins de 10 minutes). */
   attente: boolean;
   attenteDepuis: string | null;
@@ -705,14 +728,20 @@ export type CertificatEtat = {
   interrompu: boolean;
   domaine: string;
   etat: {
-    etat: "aucune" | "en_cours" | "installe" | "refuse" | "retour_arriere" | "echec_critique";
+    etat: CertEtatDemande;
+    type: CertTypeDemande;
     id: string | null;
     maj: string;
     raison: string | null;
     avertissements: string[];
     certificat: CertResume | null;
-    actuel: { mode: CertMode; domaine: string; aliases: string[]; certificat: CertResume | null; releve: string } | null;
+    actuel: CertActuel | null;
   } | null;
+  demandeAd: CertDemandeAd | null;
+  /** Autorités de l'entreprise enregistrées (certificats publics), avec leur empreinte à comparer hors bande. */
+  autorites: CertResume[];
+  /** Noms proposés pour une demande à l'AD : adresse officielle et autres adresses de l'installation. */
+  nomsProposes: { cn: string; san: string[] };
 };
 /** Pré-validation par l'application (aide à l'affichage seulement : le composant root revalide tout). */
 export type CertificatAnalyse = {
@@ -724,6 +753,23 @@ export type CertificatAnalyse = {
   changementEmetteur: boolean;
   bascule: boolean;
 };
+/** Nature d'un fichier déposé, reconnue au contenu (jamais au nom). */
+export type CertGenre = "chaine" | "certificat" | "autorite" | "demande" | "cle" | "pfx" | "inconnu";
+export type CertificatAnalyseAd = CertificatAnalyse & {
+  genre: CertGenre;
+  format: "pem" | "der" | "pkcs7" | null;
+  nbCertificats: number;
+  /** La clé publique du certificat est celle de la demande en attente. */
+  correspond: boolean;
+  /** Chaîne vérifiée jusqu'à une autorité racine (fichier ou autorités enregistrées). */
+  chaineComplete: boolean;
+  /** Chaîne complétée par une autorité de l'entreprise enregistrée. */
+  autoriteUtilisee: boolean;
+  algoCle: string | null;
+  autoritesDuFichier: (CertResume & { enregistree: boolean; erreurs: string[] })[];
+};
+/** Noms d'une demande à l'AD vérifiés par le serveur (forme normalisée, erreur bloquante, avertissements). */
+export type CertNoms = { cn: string; san: string[]; erreur: string | null; avertissements: string[] };
 
 export const AuditEntry = z.object({
   id: z.number().int(),
@@ -754,7 +800,7 @@ export type JournalPage<T> = { items: T[]; next: number | null };
 // tasks : tâches (listes, agenda, tableau de bord, archives) ; teams : membres, droits, étiquettes d'équipe, invitations ;
 // absences ; shares : partages de calendrier ; calendrier : jours fériés et fuseau de l'instance ; support : tickets ;
 // compte : son propre compte (rôle, profil, photo, préférences). Liste fermée : tout autre type est ignoré des deux côtés.
-export const LIVE_TYPES = ["notifications", "invitations", "tasks", "teams", "absences", "shares", "calendrier", "support", "compte"] as const;
+export const LIVE_TYPES = ["notifications", "invitations", "tasks", "teams", "absences", "shares", "calendrier", "support", "compte", "certificat"] as const;
 export type LiveType = (typeof LIVE_TYPES)[number];
 export type LiveEvent = { type: LiveType };
 

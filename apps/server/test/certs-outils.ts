@@ -63,10 +63,47 @@ export function genererJeu(): Jeu {
   signer("ekuClient", "vaeom.test", "inter", "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=clientAuth\n" + san);
   racine("autreRacine", "Autre Racine Test");
   ossl(["pkey", "-in", f("ok.key"), "-aes256", "-passout", "pass:essai", "-out", f("chiffree.key")]);
+  ossl(["pkcs12", "-export", "-inkey", f("ok.key"), "-in", f("ok.pem"), "-passout", "pass:essai", "-out", f("ok.pfx")]);
 
   return {
     dir, racine: lire("racine"), inter: lire("inter"), ok: lire("ok"), okRsa: lire("okRsa"), autreEmetteur: lire("autreEmetteur"),
     sansSan: lire("sansSan"), rsa1024: lire("rsa1024"), sha1: lire("sha1"), feuilleCa: lire("feuilleCa"), ekuClient: lire("ekuClient"),
     autreRacine: lire("autreRacine"), cleChiffree: readFileSync(f("chiffree.key"), "utf8"),
+  };
+}
+
+let serieAd = 1000;
+/** openssl dans le dossier du jeu (fichiers de test seulement). */
+export const ossl = (j: Jeu, args: string[]) => execFileSync("openssl", args, { cwd: j.dir, stdio: ["ignore", "pipe", "pipe"] });
+
+/**
+ * Signature par l'autorité de TEST d'une demande produite par l'encodeur DER de verif.mjs (comme l'AD CS avec le modèle
+ * « Serveur Web » : extensions fixées par le modèle, SAN repris de la demande).
+ */
+export function signerCsr(j: Jeu, csrPem: string, opts: { parent?: "inter" | "racine"; ext?: string } = {}): string {
+  const n = `ad${serieAd}`;
+  writeFileSync(join(j.dir, `${n}.csr`), csrPem);
+  writeFileSync(join(j.dir, `${n}.ext`), `[e]\n${opts.ext ?? FEUILLE}`);
+  const parent = opts.parent ?? "inter";
+  ossl(j, ["x509", "-req", "-in", `${n}.csr`, "-CA", `${parent}.pem`, "-CAkey", `${parent}.key`, "-set_serial", String(serieAd++), "-days", "365", "-sha256",
+    "-copy_extensions", "copyall", "-extfile", `${n}.ext`, "-extensions", "e", "-out", `${n}.pem`]);
+  return readFileSync(join(j.dir, `${n}.pem`), "utf8");
+}
+
+/** Chaîne PKCS#7 « certificats seuls » (comme le .p7b de l'AD CS), en DER ou en PEM. */
+export function pkcs7(j: Jeu, pems: string[], format: "DER" | "PEM"): Buffer {
+  const n = `p7-${serieAd++}`;
+  writeFileSync(join(j.dir, `${n}.pem`), pems.join(""));
+  return ossl(j, ["crl2pkcs7", "-nocrl", "-certfile", `${n}.pem`, "-outform", format]);
+}
+
+/** Fichiers divers pour la reconnaissance : PFX, demande en PEM et en DER, PKCS#7 signé (avec signataire). */
+export function fichiersDivers(j: Jeu) {
+  writeFileSync(join(j.dir, "msg.txt"), "bonjour");
+  return {
+    pfx: readFileSync(join(j.dir, "ok.pfx")),
+    csrDer: ossl(j, ["req", "-in", "ok.csr", "-outform", "DER"]),
+    csrPem: readFileSync(join(j.dir, "ok.csr"), "utf8"),
+    signe: ossl(j, ["cms", "-sign", "-in", "msg.txt", "-signer", "ok.pem", "-inkey", "ok.key", "-outform", "DER", "-nodetach"]),
   };
 }

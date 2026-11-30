@@ -1,9 +1,73 @@
 # ADR-010 : demande de certificat à l'autorité de l'AD (AD CS) depuis l'administration
 
 ## Statut
-**Proposée (à valider)** le 2026-11-30, complétée le même jour après une revue de sécurité indépendante (points M1 à
-M3, L4 à L9, recommandations de sécurité sur les questions ouvertes). Rien n'est implémenté. Maquette interactive (développement uniquement) :
-`/propositions/certificats-ad-cs` (`apps/web/src/propositions/certificats-ad-cs.tsx`).
+**Acceptée (2026-11-30)**. Proposée le même jour, complétée après une revue de sécurité indépendante (points M1 à M3, L4
+à L9, recommandations de sécurité sur les questions ouvertes), puis validée par l'humain avec les décisions ci-dessous.
+Maquette interactive (développement uniquement) : `/propositions/certificats-ad-cs`
+(`apps/web/src/propositions/certificats-ad-cs.tsx`).
+
+Implémentation (lots certificats 1 et 2) : `deploy/certs/verif.mjs` (noms, encodeur DER de la demande, appariement,
+autorités), `deploy/certs/vaeom-certs.mjs` (types de demande, clé et demande créées par root, mode local, autorités,
+expiration), `deploy/systemd/vaeom-certs.timer`, `deploy/systemd/vaeom.service` (`InaccessiblePaths`), `deploy/install.sh`
+(`demande-ad/` créé avant le démarrage de l'application), `apps/server/src/certs.ts` et `certs-fichiers.ts` (routes,
+lecteur DER / PKCS#7), `apps/web/src/pages/Certificate.tsx` et `apps/web/src/pages/certificat/` (choix du mode,
+assistant, boîte de confirmation, autorités). `deploy/DEPLOY_VERSION` = 3. La surveillance (§ 7 : alertes 30 / 14 / 7
+jours, bandeau, cloche) est le lot 3, pas encore fait.
+
+## Décisions (validation humaine du 2026-11-30)
+Les 8 recommandations de sécurité sont acceptées :
+1. **C1** : encodeur DER minimal en Node dans le composant root (aucun fichier de configuration openssl). La CI relit
+   chaque demande produite par les tests avec `openssl req -verify` quand openssl est présent (Linux ; aussi sous Windows
+   si openssl est installé), et un lecteur ASN.1 indépendant la relit octet par octet partout.
+2. **V2** : l'application convertit DER et PKCS#7 ; root ne lit que des blocs PEM `CERTIFICATE` et vérifie chaque
+   certificat X.509 un par un avec `node:crypto`.
+3. **RSA 3072 par défaut**, RSA 2048 en repli ; ECDSA P-256 **caché** (accepté par root, non proposé par l'application).
+4. **Demande en attente : 30 jours**, expiration appliquée par root au démarrage et chaque jour (`vaeom-certs.timer`) ;
+   annulable depuis l'interface.
+5. **A2** : autorité de l'entreprise enregistrée une fois, aux conditions M2 : action explicite de l'administrateur,
+   confirmation propre (empreinte SHA-256 complète, comparée hors bande), audit ; root revérifie `CA:TRUE`,
+   `keyCertSign`, 5 au plus ; jamais dans le magasin de confiance du système.
+6. **Toujours un clic explicite « Installer »** (champ `confirmeInstallation: true` exigé par le serveur).
+7. **Un nom est exigé** pour le parcours AD ; une IP seulement comme nom supplémentaire dans le SAN.
+8. Notifications d'expiration aux administrateurs seulement (lot 3).
+
+Décisions d'interface du même jour :
+- **Choix du mode** (proposition A) : *Administration → Certificat → Nouveau certificat* propose (1) **Local, généré
+  automatiquement** (autorité interne de Caddy), (2) **Demander à l'AD de l'entreprise** (l'assistant), (3) **Importer
+  un certificat existant** (dépôt PEM de l'ADR-008). Le passage au mode local passe par le composant root : nouveau type
+  fermé `interne` (`confirmeBascule: true` exigé), même sauvegarde, `caddy validate`, contrôles et retour arrière que
+  l'ADR-008 ; seules les lignes `VAEOM_TLS="internal"` et `VAEOM_TLS_KEY=""` changent ; le certificat fourni et sa clé
+  sont effacés de `/etc/caddy/certs` après un passage réussi. Correctif d'affichage du mode local livré avec (§ 7).
+- **Noms modifiables, contrôlés** (proposition B, **change le § 2** qui prévoyait des noms construits par root seul
+  depuis `caddy.env`) : CN et SAN sont pré-remplis avec l'adresse officielle et les autres adresses, **modifiables** par
+  l'administrateur. Le serveur PUIS root valident la syntaxe stricte (nom RFC 1123 en ASCII, nom accentué en forme
+  `xn--` ; IPv4 ou IPv6 seulement dans le SAN), CN = nom de 64 caractères au plus et présent dans le SAN, l'adresse
+  officielle doit figurer dans le SAN (sinon le certificat serait refusé à l'installation), 20 noms au plus, **aucun
+  joker** (aucune raison de délivrer un joker à un seul serveur ; un joker élargirait l'usage de la clé), doublons
+  retirés. Les noms voyagent dans une liste JSON fermée (`cn`, `san`), revalidée par root, **jamais interpolée** dans un
+  shell ou un fichier de configuration (seulement encodée en DER). Chaque demande est journalisée avec ses noms. Un nom
+  qui n'est ni l'adresse officielle ni une autre adresse de l'installation donne un avertissement non bloquant (« ce nom
+  ne mène peut-être pas à ce serveur »).
+- **Boîte de confirmation avant l'installation** (proposition C) : CN, SAN, émetteur, dates, type de clé, empreinte
+  SHA-256, « correspond à la demande en attente » ✓/✗, « chaîne complète et vérifiée » ✓/✗, autorité et son empreinte ;
+  boutons *Installer* / *Annuler*.
+- **Textes plus simples** partout (phrases courtes, pour un débutant) ; **types de fichier sans ambiguïté** : badge icône
+  + texte « Demande (.csr) — à envoyer », « Certificat (.cer/.crt) — à déposer ici », « Chaîne (.p7b) — accepté »,
+  « Clé privée — ne jamais envoyer », « PFX — refusé ».
+
+Précisions d'implémentation :
+- `keyCertSign` d'une autorité : lu dans l'extension `keyUsage` du DER **déjà accepté** par `X509Certificate`
+  (lecteur borné de `verif.mjs`, sans récursion) ; `node:crypto` n'expose pas ce bit. Seul cas où root lit du DER, sur un
+  certificat validé par OpenSSL.
+- Un certificat `.p7b` rendu par `/certsrv` en « Base 64 » sous l'en-tête `CERTIFICATE` (PKCS#7 à l'intérieur) ou
+  `PKCS #7 SIGNED DATA` est reconnu ; un PKCS#7 avec signataire est refusé (seule une chaîne « certificats seuls » est
+  acceptée).
+- Le certificat de l'autorité à ajouter transite par le nom fixe `fullchain.pem` de la zone d'attente (aucun nom
+  nouveau) ; les types sans fichier refusent tout fichier présent.
+- `etat.json` porte `composantVersion: 3` ; absent = 2 : l'application grise « Local » et « Demander à l'AD » avec
+  « relancez sudo bash install.sh », et ne revient jamais d'elle-même au flux ADR-008.
+- Limites de débit : création et annulation de demande 5 par heure (chacune), dépôt 10 par heure, autorités 10 par
+  heure, mode local 5 par heure, aperçus 30 par 10 minutes, vérification des noms 120 par 10 minutes.
 
 Prolonge l'[ADR-008](008-certificats-administration.md) (zone d'attente, composant root `vaeom-certs`, validation
 `verif.mjs`, installation et retour arrière automatique) : tout ce qui n'est pas redit ici en reste inchangé.
@@ -61,7 +125,7 @@ Décision proposée : **K3**.
 Recommandation : **C1**, avec un test qui relit la demande (`openssl req -verify -noout -text` en CI Linux, relecture DER
 en Node partout). C2 reste le repli si l'encodeur pose problème.
 
-**Contenu de la demande** (construit **par root** depuis `/etc/vaeom/caddy.env`, jamais depuis la requête) :
+**Contenu de la demande** (proposé ici : construit **par root** depuis `/etc/vaeom/caddy.env` ; **décision du 2026-11-30** : noms pré-remplis et modifiables, validés par le serveur puis par root, voir « Décisions ») :
 - Sujet : `CN=<VAEOM_DOMAIN>` seulement (pas d'`O`, `OU`, `C` : le modèle « Serveur Web » de l'AD CS prend le sujet de
   la demande ; un champ libre serait une entrée de plus).
 - SAN : `DNS:<VAEOM_DOMAIN>` puis chaque `VAEOM_ALIASES` (`DNS:` pour un nom, `IP:` pour une adresse IPv4 ou IPv6),
@@ -211,9 +275,9 @@ Recommandation : **A2, sous conditions** (revue de sécurité) :
   sa barre de validité.
 
 ### 8. Parcours de l'interface (assistant en 4 étapes)
-1. **Créer la demande** : l'interface montre, en lecture seule, ce que le serveur va mettre dans la demande (nom,
-   noms couverts, type de clé) ; un seul choix (type de clé, liste fermée). « Créer la demande » dépose
-   `{"type":"creer_demande_ad","id","at","algo"}` ; root génère clé et demande.
+1. **Créer la demande** : l'interface montre ce que le serveur va mettre dans la demande (nom, noms couverts, type de
+   clé) ; noms modifiables et contrôlés (décision du 2026-11-30), type de clé dans une liste fermée. « Créer la demande » dépose
+   `{"type":"creer_demande_ad","id","at","algo","cn","san"}` ; root génère clé et demande.
 2. **Transmettre à l'AD CS** : bouton « Télécharger la demande » (`demande-<nom>.csr`, texte qui commence par
    `-----BEGIN CERTIFICATE REQUEST-----`), bouton « Copier le texte ». Deux chemins expliqués pas à pas : page web
    `/certsrv` (« Demander un certificat » → « demande de certificat avancée » → coller → modèle **Serveur Web** →
@@ -231,7 +295,8 @@ discriminant `type` :
 | `type` | Champs en plus de `id`, `at` | Effet |
 |---|---|---|
 | `installer` (absent = ce type, compatibilité) | `empreinte`, `confirmeEmetteur`, `confirmeBascule` + fichiers `fullchain.pem`, `key.pem` | ADR-008 inchangé |
-| `creer_demande_ad` | `algo` ∈ {`rsa3072`, `rsa2048`, `p256`} | Refus si une demande existe déjà |
+| `creer_demande_ad` | `algo` ∈ {`rsa3072`, `rsa2048`, `p256`}, `cn`, `san` (liste de 20 noms au plus, revalidée) | Refus si une demande existe déjà |
+| `interne` | `confirmeBascule` (= `true`) | Passage au mode local, sauvegarde et retour arrière de l'ADR-008 |
 | `annuler_demande_ad` | `empreinteSpki` de la demande visée | Efface clé et demande |
 | `installer_ad` | `empreinte`, `confirmeEmetteur`, `confirmeBascule` + fichier `fullchain.pem` (aucune clé) | Appariement § 5, puis installation et retour arrière ADR-008 |
 | `autorite` | `action` ∈ {`ajouter`, `retirer`}, `empreinte`, `confirmeAutorite` + fichier `autorite.pem` pour l'ajout | Magasin § 6 |
@@ -249,17 +314,35 @@ vérifier sur un vrai serveur avec l'unité `.path`.
 
 ### 10. Routes de l'application
 Toutes `config.role: "admin"` (pas sous-administrateur), CSRF et Origin, entrées Zod `.strict()`, limitées, couvertes
-par `access.test.ts` : `POST /api/admin/certificat/demande-ad` (créer), `DELETE …/demande-ad` (annuler),
-`GET …/demande-ad.csr` (téléchargement, `Content-Disposition: attachment`, `text/plain`), `POST …/ad/analyse` (aperçu,
-fichier en base64, 64 Kio), `POST …/ad` (dépôt), `POST|DELETE …/autorites`, `GET …/autorites/:empreinte.crt`.
-Limites de débit : création et annulation de demande **5 par heure** (chaque création fait générer une clé par root),
-dépôt 10 par heure comme l'ADR-008, autorités 10 par heure.
+par `access.test.ts` et `certs-ad.test.ts` (telles qu'implémentées, `apps/server/src/certs.ts`) :
+- `POST /api/admin/certificat/demande-ad/verifier` (noms normalisés, erreur, avertissements ; rien n'est écrit) ;
+- `POST /api/admin/certificat/demande-ad` (créer : `cn`, `san`, `algo`) ;
+- `DELETE /api/admin/certificat/demande-ad` (annuler : `{"confirmeAnnulation": true}` exigé) ;
+- `GET /api/admin/certificat/demande-ad.csr` (téléchargement, `Content-Disposition: attachment`, `text/plain`) ;
+- `POST /api/admin/certificat/ad/analyse` (aperçu, fichier en base64, 64 Kio ; rien n'est écrit) ;
+- `POST /api/admin/certificat/ad` (dépôt, `{"confirmeInstallation": true}` exigé) ;
+- `POST /api/admin/certificat/interne` (passage au mode local, `{"confirmeBascule": true}` exigé) ;
+- `POST /api/admin/certificat/autorites` (ajout : fichier, empreinte, `{"confirmeAutorite": true}`) ;
+- `DELETE /api/admin/certificat/autorites/:empreinte` (retrait, empreinte en 64 caractères hexadécimaux sans « : »,
+  `{"confirmeAutorite": true}`) ;
+- `GET /api/admin/certificat/autorites/:empreinte/fichier` (téléchargement `autorite-entreprise.crt`).
+
+Limites de débit : création et annulation de demande **5 par heure** chacune (chaque création fait générer une clé par
+root), mode local 5 par heure, dépôt 10 par heure comme l'ADR-008, autorités 10 par heure, aperçus 30 par 10 minutes,
+vérification des noms 120 par 10 minutes.
 
 ### 11. Journal d'audit
-`certificat.demande_creee` (CN, SAN, algo, empreinte SPKI), `certificat.demande_telechargee`,
-`certificat.demande_annulee`, `certificat.demande_expiree` (par le système), `certificat.ad_depose` (empreinte, sujet,
-émetteur, dates), puis les résultats de root comme dans l'ADR-008 (`installe`, `refuse`, `retour_arriere`,
-`echec_critique`), `certificat.autorite_ajoutee` / `_retiree`, `certificat.alerte_30j` / `_14j` / `_7j` / `_expire`.
+Écrit par l'application au moment de la demande (au nom de l'administrateur) :
+`certificat.demande_ad` (CN, SAN, type de clé, avertissements), `certificat.demande_telechargee`,
+`certificat.demande_annulation`, `certificat.ad_depose` (empreinte, sujet, émetteur, dates, empreinte de la clé de la
+demande), `certificat.mode_local_demande`, `certificat.autorite_demande` (ajout ou retrait, empreinte, sujet),
+`certificat.cle_refusee` (le fait seulement, jamais le contenu).
+
+Résultats du composant root, recopiés une seule fois par l'application depuis `etat.json` (au nom de l'administrateur
+qui a déposé la demande) : `certificat.demande_creee` (CN, SAN, type de clé, empreinte SPKI), `certificat.demande_annulee`,
+`certificat.installe`, `certificat.refuse`, `certificat.retour_arriere`, `certificat.echec_critique`,
+`certificat.autorite_ajoutee`, `certificat.autorite_retiree` ; et, au nom du système, `certificat.demande_expiree`.
+Prévus avec la surveillance (lot 3) : `certificat.alerte_30j` / `_14j` / `_7j` / `_expire`.
 Jamais la clé ; jamais le contenu complet d'un fichier déposé.
 
 ### 12. Déploiement
@@ -296,7 +379,8 @@ Jamais la clé ; jamais le contenu complet d'un fichier déposé.
   diffère de celui en service ; ajout d'autorité = action explicite, confirmée et auditée (§ 6) ; retour arrière et
   journal permettent de constater et corriger. Le reste : contenu de la demande fixé par root depuis `caddy.env`, une
   seule demande, expirée en 30 jours, appariement SPKI obligatoire, signature par l'AD CS toujours humaine.
-- **A05 Injection** : aucun texte du client dans la CSR, aucun argument de commande issu de la requête ; fichiers reconnus
+- **A05 Injection** : noms de la CSR venus du client (décision du 2026-11-30) mais validés par le serveur puis par root
+  (syntaxe stricte, liste fermée) et seulement encodés en DER ; aucun argument de commande issu de la requête ; fichiers reconnus
   au contenu, lecteur DER borné (profondeur, longueurs, nombre), dans l'application sans privilège. Root n'analyse ni
   PKCS#7 ni DER arbitraire : il analyse des **certificats X.509 un par un** avec `node:crypto` (`X509Certificate`, donc
   OpenSSL en interne), extraits de blocs PEM `CERTIFICATE`, comme dans l'ADR-008.
@@ -312,7 +396,8 @@ Jamais la clé ; jamais le contenu complet d'un fichier déposé.
 
 ## Ce que root ne fait JAMAIS (en plus de l'ADR-008)
 - Lire une clé privée venue de l'application dans le parcours AD, ou laisser lire la clé en attente par un autre compte.
-- Prendre un nom, un sujet, une extension ou un type de clé hors liste fermée dans la demande de l'application.
+- Prendre un nom qui n'a pas passé sa propre validation (syntaxe stricte, adresse officielle dans le SAN), un sujet
+  autre que `CN`, une extension ou un type de clé hors liste fermée dans la demande de l'application.
 - Contacter l'AD CS, une adresse AIA ou CRL, ou tout autre hôte (`IPAddressAllow=localhost` reste).
 - Signer quoi que ce soit lui-même, ou ajouter une autorité au magasin de confiance du système.
 - Garder plus d'une clé en attente, réutiliser une clé annulée ou expirée, ou une clé en service pour une nouvelle demande.

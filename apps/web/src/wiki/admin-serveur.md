@@ -23,17 +23,46 @@ Tout est inscrit au journal.
 `vaeom journaux` n'accepte que ces options : `app`, `maj`, `caddy` ou `certs` (sinon tous les services), `-f` (suivre), `-n N` (nombre de lignes, 200 par défaut) et `--since` (date, durée comme `-1h`, ou `today`). Toute autre option est refusée.
 
 ## Certificat HTTPS
-Un **administrateur** renouvelle le certificat depuis **Administration → Certificat**, sans accès au serveur :
-1. glisser le certificat, la clé privée (non chiffrée) et la chaîne, au format PEM (ou une chaîne complète), ou **Choisir des fichiers…** ; le rôle de chaque fichier est reconnu à son contenu ;
-2. lire l'aperçu : noms couverts, émetteur, dates, empreinte, chaîne ; les **erreurs** bloquent (clé qui ne correspond pas, adresse officielle non couverte, moins de 7 jours de validité, algorithme faible, certificat qui n'est pas prévu pour un serveur), les **avertissements** informent (moins de 30 jours, autre adresse non couverte, autorité inconnue du serveur, chaîne remise dans l'ordre) ;
-3. confirmer si l'**autorité change** ou si l'installation **quitte le certificat interne ou Let's Encrypt** (il ne sera plus renouvelé automatiquement) ; le bouton *Installer* s'active alors après 5 secondes.
+Un **administrateur** change le certificat depuis **Administration → Certificat**, sans accès au serveur. Bouton **Nouveau certificat**, puis un des trois choix :
 
-Le serveur revérifie tout, installe le certificat, recharge HTTPS et contrôle le résultat ; en cas de problème, **l'ancien certificat revient seul** (« retour arrière »). La page suit l'avancement en direct : installé, refusé (rien n'a changé), retour arrière, ou échec critique. Le journal garde l'empreinte et les dates, jamais la clé. Le rechargement coupe le temps réel quelques secondes ; les navigateurs se reconnectent seuls.
+| Choix | Pour qui | Ce qui se passe |
+|---|---|---|
+| **Local, généré automatiquement** | Test, petit réseau | Le serveur fabrique le certificat et le renouvelle seul. Le navigateur avertit tant que l'autorité du serveur n'est pas installée sur les postes. |
+| **Demander à l'AD de l'entreprise** | Réseau Windows avec AD | Le serveur prépare une demande. Vous la faites signer par l'AD. Vous déposez le fichier reçu. Les postes du domaine l'acceptent sans avertissement. |
+| **Importer un certificat existant** | Vous avez déjà le certificat et sa clé | Vous déposez les fichiers PEM. |
 
-- La page indique « **Composant d'installation absent** » tant que `sudo bash install.sh` n'a pas été relancé après la mise à jour en v0.18.0. Vérifier ensuite avec `sudo vaeom statut` (ligne `vaeom-certs.path`).
+### Demander à l'AD, en 4 étapes
+1. **Créer la demande.** Les noms sont repris de l'installation. Corrigez-les si besoin (un nom peut ne pas mener au serveur : la page vous prévient). Laissez « RSA 3072 ».
+2. **Transmettre.** Téléchargez le fichier `.csr` (ou copiez son texte) et donnez-le à l'AD : page `/certsrv`, modèle **Serveur Web**, « Codé en Base 64 », « Télécharger la chaîne de certificats ».
+3. **Déposer** le fichier rendu par l'AD (`certnew.p7b` de préférence, ou `certnew.cer`). La page dit tout de suite si c'est le bon.
+4. **Vérifier et installer.** Une fenêtre résume le certificat. Vérifiez, puis cliquez **Installer**.
+
+La clé privée est créée **par le serveur** et y reste. Personne ne la voit, pas même cette page. Une demande non utilisée s'efface après 30 jours ; on peut aussi l'annuler.
+
+### Quel fichier va où
+| Badge | Fichier | Que faire |
+|---|---|---|
+| Demande (.csr) — à envoyer | `demande-….csr` | À donner à l'AD |
+| Chaîne (.p7b) — accepté | `certnew.p7b` | À déposer à l'étape 3 (conseillé) |
+| Certificat (.cer/.crt) — à déposer ici | `certnew.cer` | À déposer à l'étape 3 |
+| Clé privée — ne jamais envoyer | `….key` | Ne jamais l'envoyer ni la déposer dans ce parcours |
+| PFX — refusé | `….pfx`, `….p12` | Refusé : il contient une clé privée |
+
+**Autorité de l'entreprise** : enregistrez-la une fois (depuis le `.p7b`, ou son fichier) pour qu'un simple `.cer` suffise ensuite. Avant d'enregistrer, comparez son **empreinte** avec celle que donne l'administrateur de l'AD (téléphone, en personne). Elle se télécharge aussi pour les appareils hors domaine.
+
+### Importer un certificat existant
+1. Glissez le certificat, la clé privée (non chiffrée) et la chaîne, au format PEM (ou une chaîne complète), ou **Choisir des fichiers…**. Le rôle de chaque fichier est reconnu à son contenu.
+2. Lisez l'aperçu. Les **erreurs** bloquent (clé qui ne correspond pas, adresse officielle non couverte, moins de 7 jours de validité, algorithme faible, certificat qui n'est pas prévu pour un serveur). Les **avertissements** informent.
+3. Confirmez si l'**autorité change** ou si l'installation **quitte le certificat local ou Let's Encrypt**. Le bouton *Installer* s'active après 5 secondes.
+
+### Après l'installation
+Le serveur revérifie tout, installe le certificat, recharge HTTPS et contrôle le résultat. En cas de problème, **l'ancien certificat revient seul** (« retour arrière »). La page suit l'avancement en direct. Le journal garde l'empreinte et les dates, jamais la clé. Le rechargement coupe le temps réel quelques secondes ; les navigateurs se reconnectent seuls.
+
+En mode local ou Let's Encrypt, la page affiche « **Renouvelé automatiquement** » : pas de compte à rebours (le certificat local ne vit que 12 heures, c'est normal). Elle donne la validité de l'autorité du serveur, celle à installer sur les postes.
+
+- « **Composant d'installation absent** », ou choix « Local » et « Demander à l'AD » **grisés** : relancer `sudo bash install.sh` sur le serveur après la mise à jour. Vérifier ensuite avec `sudo vaeom statut`.
 - Suivre ce que fait le serveur : `sudo vaeom journaux certs`.
-- Format PFX : pas encore pris en charge, le convertir en PEM (la page donne la commande).
-- **Échec critique** (rare : même l'ancien certificat ne repart pas) : en console, `sudo bash install.sh` avec les fichiers du certificat (voir le guide d'administration système).
+- **Échec critique** (rare : même l'ancien certificat ne repart pas) : en console, `sudo bash install.sh` avec les fichiers du certificat, ou `sudo VAEOM_TLS=internal bash install.sh` (voir le guide d'administration système).
 
 ## Sauvegarder
 À programmer chaque jour (cron) :

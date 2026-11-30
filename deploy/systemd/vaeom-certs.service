@@ -1,6 +1,9 @@
 # Vaeom Task Manager : installation d'un certificat déposé depuis l'administration (ADR-008), installée par
-# deploy/install.sh. Composant root MINIMAL, démarré par vaeom-certs.path (jamais par l'application elle-même) et au
-# démarrage de la machine (reprise d'un traitement interrompu par un arrêt : configuration d'avant restaurée).
+# deploy/install.sh. Composant root MINIMAL, démarré par vaeom-certs.path (jamais par l'application elle-même), au
+# démarrage de la machine (reprise d'un traitement interrompu par un arrêt : configuration d'avant restaurée) et chaque
+# jour par vaeom-certs.timer (relevé ; expiration d'une demande à l'AD en attente depuis 30 jours, ADR-010).
+# ADR-010 : crée aussi la clé et la demande à l'AD (dans /var/lib/vaeom-certs/demande-ad/, root 0700, que vaeom ne peut
+# pas lire), installe le certificat rendu par l'AD CS, passe au mode local, gère les autorités de l'entreprise.
 # Pas de verrou fichier : systemd ne lance jamais deux fois à la fois un service oneshot.
 # Programme : /usr/local/libexec/vaeom-certs/ (root:root, copié par install.sh depuis SON miroir des sources) ; jamais
 # /opt/vaeom (écrit par l'updater). Il ne change qu'en relançant install.sh.
@@ -26,7 +29,7 @@ UMask=0077
 Environment=NODE_OPTIONS= TZ=UTC
 
 # Durcissement. Écriture seulement : certificats de Caddy, état et zone privée du composant (zone d'attente comprise,
-# pour l'effacer), /etc/vaeom pour remplacer caddy.env par renommage atomique (lignes VAEOM_TLS et VAEOM_TLS_KEY seules).
+# pour l'effacer ; demande-ad/, demande-ad.csr et autorites.pem), /etc/vaeom pour remplacer caddy.env par renommage atomique (lignes VAEOM_TLS et VAEOM_TLS_KEY seules).
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs /etc/vaeom

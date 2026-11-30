@@ -158,12 +158,13 @@ describe("demande et caddy.env (composant root)", () => {
   const ok = { id: "a".repeat(32), at: new Date().toISOString(), empreinte: `${"AB:".repeat(31)}AB`, confirmeEmetteur: false, confirmeBascule: false };
 
   it("demande : exactement les champs attendus, rien d'autre (aucun chemin, domaine ni commande)", () => {
-    expect(lireDemande(JSON.stringify(ok))).toEqual(ok);
+    // ADR-010 : le type « installer » (absent du fichier, compatibilité ADR-008) est ajouté à la lecture.
+    expect(lireDemande(JSON.stringify(ok))).toEqual({ type: "installer", ...ok });
     expect(() => lireDemande(JSON.stringify({ ...ok, chemin: "/etc/shadow" }))).toThrow("champs inattendus");
     expect(() => lireDemande(JSON.stringify({ ...ok, id: "../../x" }))).toThrow("identifiant");
     expect(() => lireDemande(JSON.stringify({ ...ok, confirmeBascule: "oui" }))).toThrow("confirmations");
     expect(() => lireDemande(JSON.stringify({ ...ok, empreinte: "x" }))).toThrow("empreinte");
-    expect(() => lireDemande(`${JSON.stringify(ok)}${" ".repeat(1100)}`)).toThrow("trop longue");
+    expect(() => lireDemande(`${JSON.stringify(ok)}${" ".repeat(8200)}`)).toThrow("trop longue");
     expect(() => lireDemande("[]")).toThrow();
     expect(() => lireDemande("{")).toThrow("illisible");
   });
@@ -368,7 +369,7 @@ describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => 
     expect(lireManifeste(m, null)).toBeNull();
   });
 
-  it("effacement prudent : un fichier, un vrai dossier (récursivement) ; un lien est effacé lui-même, jamais sa cible", () => {
+  it("effacement prudent (revue lot-certs-ad, M1) : un fichier, un dossier VIDE ; jamais de récursion ; un lien est effacé lui-même, jamais sa cible", () => {
     const d = mkdtempSync(join(tmpdir(), "vaeom-effacer-"));
     try {
       const dehors = join(d, "dehors");
@@ -378,6 +379,8 @@ describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => 
       expect(effacerEntree(join(d, "demande.json"))).toBe(true);
       expect(existsSync(join(d, "demande.json"))).toBe(false);
       expect(effacerEntree(join(d, "absent"))).toBe(false);
+      mkdirSync(join(d, "vide"));
+      expect(effacerEntree(join(d, "vide"))).toBe(true);
       mkdirSync(join(d, "dossier", "sous"), { recursive: true });
       writeFileSync(join(d, "dossier", "sous", "f"), "x");
       let liens = true;
@@ -387,8 +390,9 @@ describe("revue v0.18.0 : composant root (logique testable hors Ubuntu)", () => 
       } catch {
         liens = false; // Windows sans le droit de créer des liens : le reste est vérifié
       }
-      expect(effacerEntree(join(d, "dossier"))).toBe(true);
-      expect(existsSync(join(d, "dossier"))).toBe(false);
+      // Dossier non vide : refusé, rien n'est parcouru ni effacé dedans.
+      expect(() => effacerEntree(join(d, "dossier"))).toThrow();
+      expect(readFileSync(join(d, "dossier", "sous", "f"), "utf8")).toBe("x");
       if (liens) {
         expect(effacerEntree(join(d, "lien-dossier"))).toBe(true);
         expect(existsSync(join(d, "lien-dossier"))).toBe(false);
