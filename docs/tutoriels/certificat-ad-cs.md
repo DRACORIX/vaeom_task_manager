@@ -9,7 +9,14 @@ Résultat : les postes du domaine ouvrent l'application **sans avertissement**. 
 ## Avant de commencer
 
 - Vous êtes **administrateur** de l'application (un sous-administrateur ne voit pas cette page).
-- L'adresse officielle est un **nom** (`taches.exemple.local`), pas une adresse IP. Sinon, relancez `sudo bash install.sh` avec un nom.
+- L'adresse officielle est un **nom** (`taches.exemple.local`), pas une adresse IP : sinon la demande est refusée (« L'adresse officielle est une adresse IP »). Pour passer d'une IP à un nom :
+  1. Créez dans le DNS de l'AD un enregistrement A, par exemple `taches.exemple.local` → `192.0.2.20`, et vérifiez depuis un poste : `nslookup taches.exemple.local`.
+  2. Relancez l'installation avec ce nom ; l'IP reste utilisable et redirige vers le nom :
+     ```bash
+     sudo VAEOM_DOMAIN=taches.exemple.local VAEOM_ALIASES="192.0.2.20" bash install.sh
+     ```
+  3. Rechargez la page *Certificat* : le nom principal et les noms couverts sont pré-remplis avec le nom et l'IP.
+- L'heure du serveur est synchronisée (`chronyc sources` : une ligne `^*`), sinon le certificat signé peut être refusé comme « pas encore valide ».
 - Le serveur a été mis à jour, puis **`sudo bash install.sh` a été relancé une fois** (sinon les choix sont grisés).
 - Vous savez qui administre l'AD, ou vous avez accès à la page `/certsrv`.
 
@@ -110,6 +117,16 @@ Si l'AD ne rend parfois que le `.cer`, enregistrez **une fois** l'autorité de l
 3. Cliquez **Enregistrer cette autorité**.
 
 L'autorité sert seulement à compléter la chaîne. Le serveur ne lui fait pas confiance pour autre chose. Le bouton **Télécharger pour les postes (.crt)** donne le fichier à installer sur les appareils hors domaine.
+
+## Recommencer au propre, révoquer un certificat
+
+- **Demande pas encore signée** : dans l'assistant, **Annuler la demande** ; la clé est effacée par le serveur. Recommencez à l'étape 1.
+- **Certificat déjà signé par l'AD mais pas installé** (mauvais noms, mauvais modèle, test) : il ne sert à rien tant qu'il n'est pas déposé. Pour le rendre inutilisable, **faites-le révoquer sur l'AD** :
+  1. Sur le serveur de l'autorité : console **Autorité de certification** (`certsrv.msc`) → **Certificats délivrés**.
+  2. Repérez-le (colonnes *Nom commun*, *Date d'effet* ; ou son numéro de série) → clic droit → **Toutes les tâches** → **Révoquer le certificat** → motif **Cessation d'activité** ou **Remplacé**.
+  3. Facultatif : **Certificats révoqués** → clic droit → **Toutes les tâches** → **Publier** (nouvelle liste de révocation tout de suite).
+  En ligne de commande sur l'autorité : `certutil -revoke <numéro de série> 4` (4 = remplacé).
+- **Certificat installé que l'on remplace** : refaites une demande (étape 1) puis installez le nouveau ; ensuite faites révoquer l'ancien comme ci-dessus. Son **numéro de série** est affiché dans *Certificat en service*.
 
 ## Renouveler
 

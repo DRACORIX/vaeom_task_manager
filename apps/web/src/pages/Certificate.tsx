@@ -129,6 +129,8 @@ export function EnService({ a, maintenant }: { a: CertActuel; maintenant: number
           {c.sujet.trim() && <Ligne k="Sujet">{c.sujet}</Ligne>}
           <Ligne k="Noms couverts">{c.san.length ? c.san.join(", ") : "aucun"}</Ligne>
           <Ligne k="Émetteur">{a.mode === "internal" ? "Autorité locale de Caddy" : c.emetteur}</Ligne>
+          {/* Numéro de série : celui que l'administrateur de l'AD cherche pour révoquer l'ancien certificat. */}
+          {a.mode !== "internal" && c.serie && <Ligne k="Numéro de série"><span className="break-all font-mono text-xs">{c.serie}</span></Ligne>}
           <Ligne k="Certificat du moment">renouvelé il y a {duree(maintenant - Date.parse(c.debut))} · durée de vie {duree(Date.parse(c.fin) - Date.parse(c.debut))}{a.mode === "internal" ? " (normal dans ce mode)" : ""}</Ligne>
           {a.mode === "internal" && (
             <Ligne k="Autorité racine de Caddy">{a.autoriteLocale ? <>valable jusqu'au {jourDate(a.autoriteLocale.fin)} · à installer sur les postes pour éviter l'avertissement du navigateur</> : "pas encore relevée"}</Ligne>

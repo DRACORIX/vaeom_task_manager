@@ -2,6 +2,12 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## Non publié (prochaine version)
+**Corrigé** (recette serveur de la v0.20.0)
+- **Certificat du serveur déposé dans « Autorité de l'entreprise »** (`certnew.cer`) : au lieu de « Aucune autorité dans ce fichier », la page dit qu'il s'agit du certificat d'un serveur, qu'il se dépose à l'étape 3 de l'assistant, et où trouver l'autorité sur `/certsrv` (libellés anglais et français).
+- **Numéro de série** du certificat fourni affiché dans *Certificat en service* (pour le faire révoquer sur l'AD après un remplacement).
+- Tutoriel [Certificat de l'AD](docs/tutoriels/certificat-ad-cs.md) : passer d'une adresse IP à un nom (DNS, `VAEOM_DOMAIN`, `VAEOM_ALIASES`), heure synchronisée, **recommencer au propre et révoquer** un certificat sur l'AD (`certsrv.msc` ou `certutil -revoke`).
+
 ## v0.20.0f — 2026-11-30
 **Certificat HTTPS : choix du mode, demande à l'AD depuis l'interface** ([ADR-010](docs/adr/010-demande-de-certificat-ad-cs.md), acceptée le 2026-11-30)
 - **Relancer `sudo bash install.sh` une fois** après la mise à jour (`DEPLOY_VERSION` 3) : composant root `vaeom-certs` étendu, nouvelle minuterie `vaeom-certs.timer` (relevé quotidien), `vaeom.service` modifié (dossier `/var/lib/vaeom-certs/demande-ad` inaccessible à l'application). Sans cette relance, tout fonctionne comme avant ; « Local » et « Demander à l'AD » restent grisés, l'import reste possible, et la page *Mises à jour* demande la relance. Aucune migration.

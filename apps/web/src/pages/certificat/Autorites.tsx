@@ -65,7 +65,12 @@ export function Autorites({ etat, occupe, onEtat }: { etat: CertificatEtat; occu
       const candidates = a.autoritesDuFichier.filter((x) => !x.enregistree && x.erreurs.length === 0);
       if (!candidates.length) {
         const deja = a.autoritesDuFichier.some((x) => x.enregistree);
-        return setMessage(deja ? "Cette autorité est déjà enregistrée." : a.autoritesDuFichier[0]?.erreurs.join(" ; ") || "Aucune autorité dans ce fichier (il faut le certificat de l'autorité, ou la chaîne .p7b).");
+        if (deja) return setMessage("Cette autorité est déjà enregistrée.");
+        const erreurs = a.autoritesDuFichier[0]?.erreurs.join(" ; ");
+        if (erreurs) return setMessage(erreurs);
+        // Erreur fréquente : le certificat du serveur (certnew.cer) déposé ici au lieu de l'étape 3 de l'assistant.
+        if (a.genre === "certificat") return setMessage(`${f.name} est le certificat d'un serveur, pas celui de l'autorité. Déposez-le à l'étape 3 « Déposer le fichier reçu » de l'assistant. Le certificat de l'autorité se télécharge sur /certsrv : « Download a CA certificate, certificate chain, or CRL » → « Base 64 » → « Download CA certificate ».`);
+        return setMessage("Aucune autorité dans ce fichier (il faut le certificat de l'autorité, ou la chaîne .p7b).");
       }
       setProposee({ autorite: candidates[candidates.length - 1]!, fichier: b64 });
     } catch (e) {
@@ -100,7 +105,7 @@ export function Autorites({ etat, occupe, onEtat }: { etat: CertificatEtat; occu
       <ErrorText error={retirer.error ?? telecharger.error} />
       {etat.adDisponible && (
         <div className="space-y-2 rounded-lg border-2 border-dashed border-control/50 p-3 text-sm">
-          <p className="text-ink-2">Ajouter : sur la page <span className="font-mono">/certsrv</span> de l'AD, « Télécharger un certificat d'autorité de certification » → « Base 64 ». Ou déposez la chaîne .p7b : l'autorité y est déjà.</p>
+          <p className="text-ink-2">Ajouter : sur la page <span className="font-mono">/certsrv</span> de l'AD, « Télécharger un certificat d'autorité de certification » (en anglais : « Download a CA certificate, certificate chain, or CRL ») → « Base 64 » → « Download CA certificate ». Ou déposez la chaîne .p7b : l'autorité y est déjà. Le certificat du serveur (certnew.cer) ne se dépose pas ici, mais à l'étape 3 de l'assistant.</p>
           <button type="button" className="btn-secondary" disabled={occupe} onClick={() => choix.current?.click()}><Upload aria-hidden />Déposer le certificat de l'autorité…</button>
           <input ref={choix} type="file" accept=".cer,.crt,.pem,.p7b,.der" className="sr-only" tabIndex={-1} aria-hidden
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void lire(f); e.target.value = ""; }} />

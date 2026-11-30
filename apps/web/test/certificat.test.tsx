@@ -1,8 +1,10 @@
 import type { CertActuel, CertificatEtat, CertResume } from "@vaeom/shared";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnService, NouveauCertificat } from "../src/pages/Certificate";
 import { generateKeyPairSync } from "node:crypto";
+import { Autorites } from "../src/pages/certificat/Autorites";
 import { KINDS, TypeBadge, cleDer, duree, triLocal } from "../src/pages/certificat/commun";
 import { creerCsr, genererCle, validerNoms } from "../../../deploy/certs/verif.mjs";
 
@@ -10,6 +12,7 @@ import { creerCsr, genererCle, validerNoms } from "../../../deploy/certs/verif.m
  * Page Certificat (ADR-010, décisions du 2026-11-30) : plus de fausse alerte en mode local (certificat de 12 h renouvelé
  * par Caddy), choix du mode d'un nouveau certificat, badges de type de fichier, tri local (clé et PFX jamais envoyés).
  */
+vi.mock("../src/api", () => ({ api: { analyseAdFile: vi.fn(async () => ({ genre: "certificat", autoritesDuFichier: [] })) } }));
 afterEach(() => cleanup());
 
 const NOW = Date.parse("2026-11-30T10:00:00Z");
@@ -129,5 +132,15 @@ describe("revue lot-certs-ad (app L1) : clé privée en DER binaire jamais envoy
     const csr = creerCsr({ privee: privateKey, publique: publicKey, ...validerNoms({ cn: "a.test", san: ["a.test"] }) });
     expect(cleDer(new Uint8Array(csr.der))).toBe(false);
     expect(triLocal(new Uint8Array(csr.der))).toBeNull();
+  });
+});
+
+describe("recette serveur 2026-11-30 : certificat du serveur déposé dans « Autorité »", () => {
+  it("message qui dit où le déposer et où trouver l'autorité", async () => {
+    const { container } = render(<QueryClientProvider client={new QueryClient()}><Autorites etat={etat()} occupe={false} onEtat={() => {}} /></QueryClientProvider>);
+    const input = container.querySelector("input[type=file]") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x30, 0x82, 0x01, 0x00])], "certnew.cer")] } });
+    await waitFor(() => expect(container.textContent).toContain("certnew.cer est le certificat d'un serveur, pas celui de l'autorité"));
+    expect(container.textContent).toContain("Download CA certificate");
   });
 });
