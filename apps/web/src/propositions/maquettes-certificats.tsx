@@ -22,6 +22,8 @@ const CSR_EXTRAIT = [
 ].join("\n");
 const CERTREQ = `certreq -submit -attrib "CertificateTemplate:WebServer" ${CSR_NOM} certificat.cer`;
 const AC = "AC racine Exemple";
+// Empreinte fictive (32 octets), affichée en entier pour une comparaison hors bande.
+const EMPREINTE_AC = "9F:3A:71:C2:05:DE:48:B1:6A:0E:93:27:F4:5C:88:1D:B0:62:E9:3F:14:A7:5B:C6:D8:2E:90:43:7A:FC:11:41";
 
 const jours = (iso: string) => Math.floor((Date.parse(iso) - NOW) / 86_400_000);
 const dateFr = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -316,20 +318,34 @@ const EXEMPLES: Exemple[] = [
   { nom: "ancien-certificat.cer", verdict: { kind: "cert", ok: false, titre: "Ce certificat ne correspond pas à la demande en attente", detail: "Sa clé est celle du certificat actuellement en service : c'est l'ancien certificat, ou une autre demande.", quoi: "Faites signer la demande créée à l'étape 1 (demande-….csr) et déposez le résultat." } },
   { nom: "certificat-utilisateur.cer", verdict: { kind: "cert", ok: false, titre: "Certificat émis avec le mauvais modèle", detail: "Il est au nom d'une personne et ne permet pas l'authentification d'un serveur (modèle « Utilisateur »).", quoi: "Redemandez avec le modèle « Serveur Web », et faites révoquer celui-ci par l'administrateur de l'AD." } },
   { nom: "photo.png", verdict: { kind: "inconnu", ok: false, titre: "Fichier non reconnu", detail: "Ni certificat, ni chaîne, ni demande.", quoi: "Déposez le fichier .p7b ou .cer rendu par l'AD CS." } },
+  { nom: "serveur.pfx", verdict: { kind: "cle", ok: false, titre: "Fichier PFX : il contient une clé privée", detail: "Le fichier n'a pas été transmis au serveur. Un PFX (.pfx, .p12) regroupe un certificat et sa clé privée : ce n'est pas ce que rend l'AD CS pour une demande.", quoi: "Ne l'envoyez pas ; déposez le fichier .p7b ou .cer rendu par l'AD CS, et supprimez les copies de ce PFX." } },
 ];
 
-/** Reconnaissance au contenu (maquette : en-têtes seulement ; l'appariement avec la clé est simulé). */
-function reconnaitre(octets: Uint8Array): Verdict {
-  const texte = new TextDecoder("utf-8", { fatal: false }).decode(octets.slice(0, 4096));
+/** Position d'une suite d'octets entre `from` et `to` (exclu), ou -1. */
+function chercher(octets: Uint8Array, motif: number[], from: number, to: number) {
+  for (let i = from; i < Math.min(to, octets.length - motif.length + 1); i++) if (motif.every((b, j) => octets[i + j] === b)) return i;
+  return -1;
+}
+
+// OID en DER : data 1.2.840.113549.1.7.1 et signedData 1.2.840.113549.1.7.2
+const OID_DATA = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
+const OID_SIGNED = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+
+/**
+ * Reconnaissance au contenu (maquette : en-têtes seulement ; l'appariement avec la clé est simulé).
+ * Le fichier entier (64 Kio au plus) est examiné : une clé placée après des certificats est détectée.
+ */
+export function reconnaitre(octets: Uint8Array): Verdict {
+  const texte = new TextDecoder("utf-8", { fatal: false }).decode(octets);
   if (/PRIVATE KEY-----/.test(texte)) return EXEMPLES[4]!.verdict;
   if (/BEGIN (NEW )?CERTIFICATE REQUEST/.test(texte)) return EXEMPLES[3]!.verdict;
   if (texte.includes("-----BEGIN PKCS7-----")) return VERDICT_CHAINE;
   if (texte.includes("-----BEGIN CERTIFICATE-----")) return VERDICT_CERT;
   if (octets[0] === 0x30) {
-    // OID signedData 1.2.840.113549.1.7.2 en DER : 06 09 2A 86 48 86 F7 0D 01 07 02
-    const oid = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
-    const has = octets.slice(0, 64).some((_, i) => oid.every((b, j) => octets[i + j] === b));
-    return has ? VERDICT_CHAINE : EXEMPLES[2]!.verdict;
+    // PKCS#12 (PFX) : SEQUENCE { INTEGER 3, SEQUENCE { OID data … } } : refusé, il contient une clé privée.
+    const version = chercher(octets, [0x02, 0x01, 0x03], 2, 8);
+    if (version >= 0 && chercher(octets, OID_DATA, version + 3, version + 12) >= 0) return EXEMPLES[8]!.verdict;
+    return chercher(octets, OID_SIGNED, 0, 64) >= 0 ? VERDICT_CHAINE : EXEMPLES[2]!.verdict;
   }
   return EXEMPLES[7]!.verdict;
 }
@@ -487,7 +503,7 @@ export function MockSuivi() {
   const attente = sc === "attente";
   const fichiers: { k: Kind; nom: string; role: string; debut?: string; fin?: string; action?: ReactNode }[] = [
     { k: "cert", nom: "fullchain.pem (feuille)", role: "En service, présenté par Caddy", debut, fin },
-    { k: "autorite", nom: AC, role: "Complète la chaîne ; à installer sur les postes hors domaine", debut: "2021-03-01T00:00:00Z", fin: "2041-03-01T00:00:00Z",
+    { k: "autorite", nom: AC, role: `Complète la chaîne ; à installer sur les postes hors domaine. Empreinte SHA-256 à comparer avec celle de l'administrateur de l'AD : ${EMPREINTE_AC}`, debut: "2021-03-01T00:00:00Z", fin: "2041-03-01T00:00:00Z",
       action: <button type="button" className="btn-ghost h-8 px-2 text-sm"><Download aria-hidden />.crt</button> },
     { k: "cle", nom: "key.pem", role: "Sur le serveur seulement, lisible par Caddy", action: <span className="inline-flex items-center gap-1 text-xs text-ink-2"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />jamais téléchargeable</span> },
     ...(attente ? [
@@ -571,6 +587,9 @@ export function MockSuivi() {
 export function MockAutorite() {
   const [enregistree, setEnregistree] = useState(true);
   const [retrait, setRetrait] = useState(false);
+  // Ajout : action explicite, avec sa propre confirmation (empreinte complète à comparer hors bande).
+  const [ajout, setAjout] = useState(false);
+  const [compare, setCompare] = useState(false);
   return (
     <MockFrame caption="Administration → Certificat → Autorité de l'entreprise">
       <div className="space-y-3 rounded-xl border hairline bg-surface p-4">
@@ -580,7 +599,8 @@ export function MockAutorite() {
             <TypeBadge k="autorite" />
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium text-ink">{AC}</p>
-              <p className="text-ink-2">Autorité racine · RSA 4096 · empreinte SHA-256 <span className="font-mono text-xs">9f:3a:…:41</span></p>
+              <p className="text-ink-2">Autorité racine · RSA 4096 · empreinte SHA-256 :</p>
+              <p className="break-all font-mono text-xs text-ink">{EMPREINTE_AC}</p>
               <div className="mt-1"><Validite debut="2021-03-01T00:00:00Z" fin="2041-03-01T00:00:00Z" /></div>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -600,7 +620,24 @@ export function MockAutorite() {
           <div className="space-y-2 rounded-lg border-2 border-dashed border-control/50 p-4 text-sm">
             <p className="text-ink">Aucune autorité enregistrée.</p>
             <p className="text-ink-2">Où la trouver : page <span className="font-mono">/certsrv</span> → « Télécharger un certificat d'autorité de certification, une chaîne de certificats ou une liste de révocation » → « Base 64 » → « Télécharger le certificat d'autorité ». Ou déposez la chaîne <span className="font-mono">.p7b</span> : l'autorité y est déjà.</p>
-            <button type="button" className="btn-secondary" onClick={() => setEnregistree(true)}><Upload aria-hidden />Déposer le certificat de l'autorité</button>
+            {!ajout ? (
+              <button type="button" className="btn-secondary" onClick={() => setAjout(true)}><Upload aria-hidden />Déposer le certificat de l'autorité</button>
+            ) : (
+              <div role="alert" className="space-y-2 rounded-lg border border-accent/50 bg-accent-soft/40 p-3">
+                <p className="flex flex-wrap items-center gap-2 text-ink"><TypeBadge k="autorite" /><strong>{AC}</strong> · autorité (CA:TRUE, signature de certificats)</p>
+                <p className="text-ink-2">Empreinte SHA-256 du fichier déposé :</p>
+                <p className="break-all font-mono text-xs text-ink">{EMPREINTE_AC}</p>
+                <label className="flex items-start gap-2 text-ink">
+                  <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+                  <span>J'ai comparé cette empreinte avec celle donnée par l'administrateur de l'AD (par téléphone ou en personne) : elles sont identiques.</span>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn-primary" disabled={!compare} onClick={() => { setEnregistree(true); setAjout(false); setCompare(false); }}><Landmark aria-hidden />Enregistrer cette autorité</button>
+                  <button type="button" className="btn-ghost" onClick={() => { setAjout(false); setCompare(false); }}><X aria-hidden />Annuler</button>
+                </div>
+                <p className="meta">L'ajout est inscrit au journal (empreinte, sujet, auteur) et revérifié par le serveur.</p>
+              </div>
+            )}
           </div>
         )}
       </div>

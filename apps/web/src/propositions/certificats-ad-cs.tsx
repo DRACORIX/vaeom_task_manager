@@ -66,12 +66,12 @@ export const PROPOSALS: Proposal[] = [
     title: "Autorité de l'entreprise enregistrée une fois",
     problem: "Si l'AD CS ne rend que le certificat (.cer), la chaîne est incomplète ; les appareils hors domaine n'ont pas l'autorité.",
     what: [
-      "Déposer une fois l'autorité racine (ou la reprendre d'un .p7b) : un certificat seul suffit ensuite, la chaîne est complétée par le serveur.",
-      "Téléchargement de l'autorité (.crt) avec son empreinte, pour les postes hors domaine.",
-      "Jamais ajoutée au magasin de confiance d'Ubuntu ; jamais de téléchargement réseau (AIA) par le serveur.",
+      "Déposer une fois l'autorité racine (ou la reprendre d'un .p7b) : un certificat seul suffit ensuite, la chaîne est reconstruite par le serveur depuis les certificats.",
+      "Action à part, avec sa propre confirmation : l'empreinte complète est affichée, à comparer avec celle de l'administrateur de l'AD ; ajout inscrit au journal ; 5 autorités au plus, CA:TRUE et keyCertSign revérifiés par le serveur.",
+      "Téléchargement de l'autorité (.crt) avec son empreinte, pour les postes hors domaine. Jamais ajoutée au magasin de confiance d'Ubuntu ; jamais de téléchargement réseau (AIA) par le serveur.",
     ],
     deps: "C.",
-    risks: "Faibles : confusion racine / intermédiaire (contrôle CA:TRUE et signature) ; une autorité retirée empêche de compléter un certificat seul.",
+    risks: "Moyens : une application compromise pourrait enregistrer sa propre autorité et faire installer un certificat non reconnu (déni de service, sans vol de clé) ; d'où la confirmation, le journal, l'empreinte affichée et la confirmation d'un changement d'émetteur.",
     Mock: MockAutorite,
   },
 ];
