@@ -9,6 +9,7 @@ import { PROPOSALS, SLUG, TITLE } from "../src/propositions/centaines-de-taches"
 import { makeFakeTasks } from "../src/propositions/donnees-fictives";
 import * as Certs from "../src/propositions/certificats-ad-cs";
 import { answerText, storageKey, suggestedLots } from "../src/propositions/kit";
+import { reconnaitre } from "../src/propositions/maquettes-certificats";
 
 const SRC = join(import.meta.dirname, "..", "src");
 // Page chargée à la demande (lazy) : sous charge (suite complète), le premier affichage peut dépasser 1 s.
@@ -96,6 +97,23 @@ describe("page « Certificats : demande à l'AD CS »", () => {
     expect(new Set(Certs.PROPOSALS.map((p) => p.id)).size).toBe(Certs.PROPOSALS.length);
     for (const p of Certs.PROPOSALS) expect(p.lot && p.cost && p.deps && p.risks).toBeTruthy();
     expect(answerText(Certs.TITLE, Certs.PROPOSALS, { A: { choice: "valide", comment: "" } })).toContain("certificats 1 · correctif d'affichage (A)");
+  });
+
+  it("reconnaissance : clé privée cherchée dans tout le fichier, PFX refusé, chaîne PKCS#7 reconnue", () => {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const cert = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    // Clé placée après plus de 4 Kio de certificats : doit être détectée.
+    const cleApres = enc(cert.repeat(120) + "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+    expect(cleApres.length).toBeGreaterThan(4096);
+    expect(reconnaitre(cleApres).kind).toBe("cle");
+    expect(reconnaitre(cleApres).ok).toBe(false);
+    // PKCS#12 : SEQUENCE { INTEGER 3, SEQUENCE { OID data … } }
+    const pfx = new Uint8Array([0x30, 0x82, 0x01, 0x00, 0x02, 0x01, 0x03, 0x30, 0x82, 0x00, 0xf0, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0]);
+    expect(reconnaitre(pfx).titre).toBe("Fichier PFX : il contient une clé privée");
+    expect(reconnaitre(pfx).ok).toBe(false);
+    const p7b = new Uint8Array([0x30, 0x82, 0x01, 0x00, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0]);
+    expect(reconnaitre(p7b).kind).toBe("chaine");
+    expect(reconnaitre(enc(cert)).kind).toBe("cert");
   });
 
   it("aucun nom d'hôte réel : seulement des adresses d'exemple", () => {

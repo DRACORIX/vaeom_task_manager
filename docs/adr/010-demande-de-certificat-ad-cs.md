@@ -1,7 +1,8 @@
 # ADR-010 : demande de certificat à l'autorité de l'AD (AD CS) depuis l'administration
 
 ## Statut
-**Proposée (à valider)** le 2026-11-30. Rien n'est implémenté. Maquette interactive (développement uniquement) :
+**Proposée (à valider)** le 2026-11-30, complétée le même jour après une revue de sécurité indépendante (points M1 à
+M3, L4 à L9, recommandations de sécurité sur les questions ouvertes). Rien n'est implémenté. Maquette interactive (développement uniquement) :
 `/propositions/certificats-ad-cs` (`apps/web/src/propositions/certificats-ad-cs.tsx`).
 
 Prolonge l'[ADR-008](008-certificats-administration.md) (zone d'attente, composant root `vaeom-certs`, validation
@@ -37,6 +38,10 @@ Prolonge l'[ADR-008](008-certificats-administration.md) (zone d'attente, composa
 Décision proposée : **K3**.
 - `vaeom.service` reçoit `InaccessiblePaths=-/var/lib/vaeom-certs/demande-ad` (comme `travail/`). Le dossier parent
   reste `root:vaeom` 0750 : `vaeom` ne peut ni le renommer ni le remplacer.
+- **`install.sh` crée `demande-ad/` (`root:root` 0700) avant de (re)démarrer `vaeom.service`** : avec le préfixe `-`,
+  systemd ignore **en silence** un chemin absent, et la protection `InaccessiblePaths` ne s'appliquerait pas si le
+  dossier était créé plus tard. Le composant root refuse de créer une demande si le dossier n'existe pas déjà avec ces
+  droits (il ne le crée jamais lui-même). La désinstallation efface `demande-ad/`, `demande-ad.csr` et `autorites.pem`.
 - Génération par `node:crypto` `generateKeyPairSync` (pas d'appel à openssl pour la clé), écriture `O_CREAT|O_EXCL`,
   mode 0600, `fsync`. La clé **ne sort jamais** de cette zone sauf pour être installée dans `/etc/caddy/certs/key.pem`
   par le même composant.
@@ -66,6 +71,13 @@ en Node partout). C2 reste le repli si l'encodeur pose problème.
   c'est le certificat rendu qui est vérifié (ADR-008, point 9), pas la demande.
 - Signature SHA-256.
 - **Type de clé** : la requête ne peut choisir que dans une liste fermée, revalidée par root.
+- **Détails d'encodage (C1)** : demande PKCS#10 version 0 ; sujet `CN` en `UTF8String`, **64 caractères au plus**
+  (limite X.520 : root refuse de créer la demande si `VAEOM_DOMAIN` est plus long, avec un message clair) ; extensions
+  portées par l'attribut `extensionRequest` (OID 1.2.840.113549.1.9.14) ; SAN `dNSName` en `IA5String` (ASCII seul :
+  un nom internationalisé doit être en forme `xn--`), `iPAddress` en `OCTET STRING` de **4 octets** (IPv4) ou **16 octets**
+  (IPv6) ; longueurs DER en forme définie minimale. La CI (Linux) relit chaque demande produite par les tests avec
+  `openssl req -verify -noout -text` (signature valide, CN, SAN et extensions attendus) ; sous Windows, relecture DER en
+  Node.
 
 | Type | Compatibilité AD CS | Avis |
 |---|---|---|
@@ -79,8 +91,13 @@ en Node partout). C2 reste le repli si l'encodeur pose problème.
 - **Expiration** : 30 jours après la création (signature humaine parfois lente). Au premier passage de root après ce
   délai (relevé quotidien, voir § 7), la clé est effacée et l'état passe à `demande_expiree`.
 - **Annulation** depuis l'interface : la demande `annuler_demande_ad` fait effacer la clé par root.
-- **Effacement** : clé et demande effacées aussi après une installation réussie (la clé est alors dans
-  `/etc/caddy/certs/key.pem`) ; gardées après un refus (on peut redéposer le bon fichier) ou un retour arrière.
+- **Effacement** : clé et demande effacées aussi après une installation réussie, mais **seulement après le dernier
+  contrôle de santé** (certificat présenté et `/healthz` en 200) **et l'effacement de la sauvegarde `precedent/`** : un
+  arrêt brutal entre deux étapes laisse au pire deux copies de la clé, toutes deux lisibles par root seul (dans
+  `demande-ad/` et `/etc/caddy/certs/key.pem`), ce qui est acceptable ; la reprise au démarrage (ADR-008) termine
+  l'effacement. Clé et demande gardées après un refus (on peut redéposer le bon fichier) ou un retour arrière.
+- **Expiration appliquée par root**, au démarrage de la machine et à chaque relevé quotidien (§ 7), jamais seulement
+  par l'application.
 - La demande (CSR) elle-même n'est pas secrète : root la publie dans `/var/lib/vaeom-certs/demande-ad.csr`
   (`root:vaeom` 0640) avec son résumé dans `etat.json`.
 
@@ -95,7 +112,7 @@ Ce que l'AD CS rend, selon le choix fait dans `/certsrv` ou `certreq` :
 | `certnew.p7b` « chaîne de certificats » (DER, ou PEM `-----BEGIN PKCS7-----`) | OID `signedData` 1.2.840.113549.1.7.2 | Oui, certificats extraits ; **recommandé** (contient l'autorité) |
 | Demande `.csr` / `.req` (`-----BEGIN CERTIFICATE REQUEST-----` / `NEW CERTIFICATE REQUEST`) | En-tête | Non : « Ceci est votre demande, pas le certificat » |
 | Clé privée (`PRIVATE KEY`) | En-tête | Non, et **non transmise au serveur** : « Ceci est une clé privée : ne l'envoyez jamais » |
-| `.pfx` / `.p12` | Structure PKCS#12 | Non dans ce parcours (la clé est déjà sur le serveur) |
+| `.pfx` / `.p12` | Structure PKCS#12 : `SEQUENCE { INTEGER 3, SEQUENCE { OID data 1.2.840.113549.1.7.1 …` | Non : « Fichier PFX : il contient une clé privée. Ne l'envoyez pas ; déposez le fichier .p7b ou .cer rendu par l'AD CS » |
 
 | | Qui convertit DER et PKCS#7 en PEM | Avis |
 |---|---|---|
@@ -108,6 +125,16 @@ Le cahier initial évoquait une conversion par root : **à trancher** (question 
 Limites : 64 Kio par fichier, 10 certificats, un seul fichier par dépôt (plus un éventuel certificat d'autorité, § 6).
 Reconnaissance **au contenu**, jamais au nom ni à l'extension (un `.cer` peut être PEM ou DER). Texte hors blocs ignoré et
 signalé (ADR-008). Toute autre structure : refus « fichier non reconnu ».
+
+Notes d'implémentation (revue de sécurité) :
+- Recherche d'une clé privée (`PRIVATE KEY`, y compris `ENCRYPTED PRIVATE KEY`) sur **tout** le fichier (64 Kio au
+  plus), pas seulement son début : un bloc de clé placé après des certificats doit être détecté.
+- Le **serveur** refuse lui aussi tout bloc `PRIVATE KEY` et toute structure PKCS#12 sur les routes du parcours AD (le
+  navigateur n'est qu'une aide) ; un tel fichier n'est **jamais** écrit sur disque ni journalisé (le journal note
+  seulement « clé privée refusée », sans contenu ni empreinte).
+- Lecteur DER de l'application : refus des longueurs indéfinies (`0x80`, interdites en DER), des longueurs qui dépassent
+  le tampon ou l'élément parent, d'une profondeur supérieure à 8, de plus de 10 certificats, et de tout octet restant
+  après la structure ; aucune récursion non bornée.
 
 ### 5. Appariement avec la demande en attente
 - Le dépôt AD ne contient **aucune clé** : la demande `installer_ad` ne porte que l'empreinte de la feuille ; root prend la
@@ -131,10 +158,22 @@ signalé (ADR-008). Toute autre structure : refus « fichier non reconnu ».
 | A2 | **Autorité de l'entreprise enregistrée une fois** : l'administrateur dépose la racine (et les intermédiaires) de l'AD une fois ; ensuite un certificat seul suffit, la chaîne est complétée par root | **Proposée**, en plus de l'acceptation du `.p7b` |
 | A3 | Compléter la chaîne en téléchargeant l'AIA indiqué dans le certificat | **Écartée** : root sortirait sur le réseau (`IPAddressAllow=localhost`) vers une adresse choisie par le certificat |
 
-- Autorités enregistrées : certificats publics seulement, `CA:TRUE`, 5 au plus, stockés par root dans
-  `/var/lib/vaeom-certs/autorites.pem` (`root:vaeom` 0640) après revalidation ; ajout et retrait journalisés.
-- Le `.p7b` d'un dépôt peut aussi alimenter ce magasin (proposition à l'écran : « enregistrer cette autorité pour les
-  prochaines fois »).
+Recommandation : **A2, sous conditions** (revue de sécurité) :
+- **Action explicite de l'administrateur**, séparée de l'installation d'un certificat, avec sa **propre confirmation**
+  (l'empreinte SHA-256 de l'autorité est affichée en entier avant validation, à comparer hors bande avec celle que donne
+  l'administrateur de l'AD) et une **ligne d'audit** (`certificat.autorite_ajoutee`, empreinte, sujet, auteur).
+- Root revérifie à chaque ajout et à chaque lecture : `basicConstraints CA:TRUE`, `keyUsage` contenant `keyCertSign`,
+  algorithmes de l'ADR-008, 5 autorités au plus ; root **journalise** (journald) chaque autorité ajoutée avec son
+  empreinte.
+- Root **reconstruit la chaîne depuis le DER** (feuille, puis chaque autorité trouvée par lien de signature vérifié),
+  jamais à partir du texte déposé.
+- **Jamais** dans le magasin de confiance du système (ci-dessous).
+- Autorités enregistrées : certificats publics seulement, stockées par root dans `/var/lib/vaeom-certs/autorites.pem`
+  (`root:vaeom` 0640) ; retrait journalisé (`certificat.autorite_retiree`).
+- Le `.p7b` d'un dépôt peut aussi alimenter ce magasin, mais **jamais automatiquement** : l'écran propose « enregistrer
+  cette autorité pour les prochaines fois », qui déclenche l'action explicite ci-dessus (confirmation et audit compris).
+- L'interface affiche en permanence l'**empreinte** de chaque autorité enregistrée (panneau de suivi), pour une
+  comparaison hors bande.
 - **Root n'ajoute jamais l'autorité au magasin de confiance d'Ubuntu** (`/usr/local/share/ca-certificates`) : le serveur
   n'en a pas besoin pour présenter son certificat, et ce serait un droit de plus (faire confiance à tout ce que l'AD
   signe, pour toutes les connexions sortantes du serveur).
@@ -152,6 +191,13 @@ signalé (ADR-008). Toute autre structure : refus « fichier non reconnu ».
   30, 14 et 7 jours restants, puis expiré. Affichées dans *Administration → Certificat* et en bandeau du **tableau de
   bord des administrateurs** (jamais des autres), avec le lien « Renouveler » qui ouvre l'assistant. Une ligne au journal
   par seuil franchi (`certificat.alerte_30j` …), une seule fois par certificat.
+- **Répartition des écritures** : root n'écrit que `etat.json` (relevé, état de la demande, y compris
+  `demande_expiree`) ; c'est **l'application** qui écrit le journal d'audit, en recopiant une seule fois chaque
+  événement constaté dans `etat.json` (même mécanisme que `certificat_audite` dans l'ADR-008). Ainsi
+  `certificat.demande_expiree` est écrit par l'application, au nom du système, quand elle voit l'état posé par root.
+- **Mémoire « une fois par seuil »** : réglage de l'application (table `settings`, clé `certificat_alertes`), valeur
+  `{empreinte de la feuille, seuils déjà journalisés}` ; un nouveau certificat (autre empreinte) remet la liste à zéro.
+  Rien n'est stocké côté root pour les alertes.
 - Modes `internal` et Let's Encrypt : **aucun compte à rebours**. L'interface affiche « Renouvelé automatiquement par
   Caddy », le dernier renouvellement relevé, l'émetteur, et pour `internal` la validité de l'**autorité locale de Caddy**
   (racine, 10 ans) au lieu de celle de la feuille de 12 h. Alerte seulement si le certificat présenté est **expiré** (le
@@ -188,16 +234,26 @@ discriminant `type` :
 | `creer_demande_ad` | `algo` ∈ {`rsa3072`, `rsa2048`, `p256`} | Refus si une demande existe déjà |
 | `annuler_demande_ad` | `empreinteSpki` de la demande visée | Efface clé et demande |
 | `installer_ad` | `empreinte`, `confirmeEmetteur`, `confirmeBascule` + fichier `fullchain.pem` (aucune clé) | Appariement § 5, puis installation et retour arrière ADR-008 |
-| `autorite` | `action` ∈ {`ajouter`, `retirer`}, `empreinte` + fichier `autorite.pem` pour l'ajout | Magasin § 6 |
+| `autorite` | `action` ∈ {`ajouter`, `retirer`}, `empreinte`, `confirmeAutorite` + fichier `autorite.pem` pour l'ajout | Magasin § 6 |
 
 Une `key.pem` présente dans la zone d'attente avec `installer_ad` : **refus** (la clé ne doit jamais venir de
 l'application dans ce parcours).
+
+Avec `installer_ad`, **`confirmeEmetteur` est exigé dès que l'émetteur de la feuille diffère de celui du certificat en
+service** (même règle que l'ADR-008, revérifiée par root) : un certificat signé par une autorité nouvellement
+enregistrée ne passe pas sans que l'administrateur l'ait vu et confirmé.
+
+`vaeom-certs.path` : envisager `StartLimitIntervalSec` / `StartLimitBurst` (par exemple 5 démarrages en 10 minutes)
+pour qu'une application compromise qui déposerait des demandes en boucle ne fasse pas tourner root sans fin ; à
+vérifier sur un vrai serveur avec l'unité `.path`.
 
 ### 10. Routes de l'application
 Toutes `config.role: "admin"` (pas sous-administrateur), CSRF et Origin, entrées Zod `.strict()`, limitées, couvertes
 par `access.test.ts` : `POST /api/admin/certificat/demande-ad` (créer), `DELETE …/demande-ad` (annuler),
 `GET …/demande-ad.csr` (téléchargement, `Content-Disposition: attachment`, `text/plain`), `POST …/ad/analyse` (aperçu,
 fichier en base64, 64 Kio), `POST …/ad` (dépôt), `POST|DELETE …/autorites`, `GET …/autorites/:empreinte.crt`.
+Limites de débit : création et annulation de demande **5 par heure** (chaque création fait générer une clé par root),
+dépôt 10 par heure comme l'ADR-008, autorités 10 par heure.
 
 ### 11. Journal d'audit
 `certificat.demande_creee` (CN, SAN, algo, empreinte SPKI), `certificat.demande_telechargee`,
@@ -213,26 +269,46 @@ Jamais la clé ; jamais le contenu complet d'un fichier déposé.
 - Tant que `install.sh` n'est pas relancé, l'ancien composant **refuse** une demande à `type` inconnu (champs exacts) et
   vide la zone d'attente : sans danger. L'application lit `composantVersion` et affiche l'assistant **désactivé** avec
   « Relancez `sudo bash install.sh` pour activer la demande à l'AD » ; le dépôt ADR-008 reste disponible.
+- **`composantVersion` absent de `etat.json`** : l'application le tient pour la version 2 (celle de l'ADR-008) et
+  désactive l'assistant. Elle ne **revient jamais** d'elle-même au flux ADR-008 en envoyant une clé à la place d'une
+  demande AD : le parcours AD n'a pas de clé côté application, et n'en aura jamais.
+- **Composant root rétrogradé avec une demande en attente** (réinstallation d'une version plus ancienne) : l'ancien
+  composant ignore `demande-ad/`, la clé y reste. Nettoyage manuel documenté dans le dépannage d'INSTALLATION :
+  `sudo rm -rf /var/lib/vaeom-certs/demande-ad/* /var/lib/vaeom-certs/demande-ad.csr`, puis relancer `install.sh` de la
+  version voulue.
 - Documentation : § 6 ter d'INSTALLATION devient « depuis l'interface » (le parcours manuel reste en secours), tutoriel
   d'administration, wiki embarqué.
 
 ## Menaces (OWASP Top 10 2025)
 - **A01 Contrôle d'accès** : administrateur seul ; le sous-administrateur ne voit ni la demande ni le magasin d'autorités.
   Téléchargement de la CSR et de la racine : administrateur seul (non secrets, mais inutiles à d'autres).
-- **A04 Conception** : la clé ne passe jamais par l'application (gain net sur l'ADR-008, où elle transite) ; contenu de la
-  demande fixé par root depuis `caddy.env` ; une seule demande, expirée en 30 jours ; appariement SPKI obligatoire ;
-  une application compromise peut au pire **créer** ou **annuler** une demande (déni de service mineur, journalisé),
-  pas obtenir un certificat : la signature reste un geste humain à l'AD CS.
+- **A04 Conception** : le gain de K3 est la **confidentialité de la clé** : elle ne passe jamais par l'application
+  (gain net sur l'ADR-008, où elle transite), donc une application compromise ne peut pas la voler. Ce n'est **pas** une
+  garantie qu'une application compromise « ne peut que créer ou annuler une demande ». Elle peut aussi :
+  - lire la clé publique de la demande (publique par nature), fabriquer **sa propre autorité**, signer un certificat pour
+    cette clé, enregistrer son autorité par `type: "autorite"` puis envoyer `installer_ad` : le serveur présenterait un
+    certificat que les postes ne reconnaissent pas (**déni de service**, avertissement dans les navigateurs ; pas
+    d'interception, puisque la clé reste celle de root) ;
+  - utiliser le flux `installer` de l'ADR-008, qui reste ouvert, avec une clé et un certificat à elle (risque déjà décrit
+    dans l'ADR-008).
+  Atténuations : root journalise chaque autorité ajoutée avec son empreinte ; l'interface affiche l'empreinte de
+  l'autorité de l'entreprise pour une comparaison hors bande ; `confirmeEmetteur` exigé quand l'émetteur de la feuille
+  diffère de celui en service ; ajout d'autorité = action explicite, confirmée et auditée (§ 6) ; retour arrière et
+  journal permettent de constater et corriger. Le reste : contenu de la demande fixé par root depuis `caddy.env`, une
+  seule demande, expirée en 30 jours, appariement SPKI obligatoire, signature par l'AD CS toujours humaine.
 - **A05 Injection** : aucun texte du client dans la CSR, aucun argument de commande issu de la requête ; fichiers reconnus
-  au contenu, lecteur DER borné (profondeur, longueurs, nombre), dans l'application sans privilège ; root ne lit que des
-  blocs PEM `CERTIFICATE`.
+  au contenu, lecteur DER borné (profondeur, longueurs, nombre), dans l'application sans privilège. Root n'analyse ni
+  PKCS#7 ni DER arbitraire : il analyse des **certificats X.509 un par un** avec `node:crypto` (`X509Certificate`, donc
+  OpenSSL en interne), extraits de blocs PEM `CERTIFICATE`, comme dans l'ADR-008.
 - **A08 Intégrité** : root revalide tout (ADR-008) ; magasin d'autorités revalidé à chaque lecture ; fichiers installés
   reconstruits depuis le DER.
 - **A09 Journalisation** : événements § 11, journald pour root ; alertes d'expiration journalisées une fois par seuil.
-- **Risque résiduel** : une application compromise pourrait faire créer une demande et la soumettre elle-même à l'AD CS si
-  elle disposait d'identifiants AD (elle n'en a pas, et le serveur ne contacte jamais l'AD CS) ; elle pourrait aussi
-  enregistrer une fausse « autorité » : sans effet sur la confiance (root ne l'ajoute à aucun magasin), elle ne sert qu'à
-  compléter une chaîne qui doit encore se vérifier par signature.
+- **Risque résiduel** :
+  - déni de service par un certificat d'une autorité non reconnue (ci-dessus, A04), visible, journalisé, réversible ;
+  - une application compromise disposant d'identifiants AD pourrait faire signer la demande par la vraie AD CS : elle
+    n'en a pas, et le serveur ne contacte jamais l'AD CS ; même alors, la clé resterait chez root (pas d'interception) ;
+  - une fausse « autorité » enregistrée n'entre dans aucun magasin de confiance : elle ne sert qu'à compléter une chaîne,
+    qui doit encore se vérifier par signature, et son empreinte est affichée et journalisée.
 
 ## Ce que root ne fait JAMAIS (en plus de l'ADR-008)
 - Lire une clé privée venue de l'application dans le parcours AD, ou laisser lire la clé en attente par un autre compte.
@@ -240,7 +316,9 @@ Jamais la clé ; jamais le contenu complet d'un fichier déposé.
 - Contacter l'AD CS, une adresse AIA ou CRL, ou tout autre hôte (`IPAddressAllow=localhost` reste).
 - Signer quoi que ce soit lui-même, ou ajouter une autorité au magasin de confiance du système.
 - Garder plus d'une clé en attente, réutiliser une clé annulée ou expirée, ou une clé en service pour une nouvelle demande.
-- Analyser du DER ou du PKCS#7 (si V2 est retenue) : seulement des blocs PEM `CERTIFICATE`.
+- Analyser du PKCS#7 ou du DER arbitraire (si V2 est retenue) : il ne lit que des blocs PEM `CERTIFICATE`, et analyse
+  chaque certificat X.509 un par un avec `node:crypto` (OpenSSL en interne), comme dans l'ADR-008.
+- Effacer la clé en attente avant le dernier contrôle de santé, ou créer lui-même le dossier `demande-ad/`.
 
 ## Conséquences
 - **[+]** Parcours complet sans SSH ni openssl côté administrateur ; la clé ne quitte jamais le serveur ni root.
@@ -259,16 +337,28 @@ Jamais la clé ; jamais le contenu complet d'un fichier déposé.
 - Complétion de chaîne par AIA (A3) : § 6.
 
 ## Questions ouvertes (à trancher par l'humain)
-1. Fabrication de la CSR : encodeur DER en Node (C1, recommandé) ou `openssl req` par root (C2) ?
-2. Conversion DER / PKCS#7 : par l'application (V2, recommandé) ou par root (V1, demandé au départ) ?
+Chaque question porte la **recommandation sécurité** de la revue indépendante ; la décision reste celle de l'humain.
+
+1. Fabrication de la CSR : encodeur DER en Node (C1) ou `openssl req` par root (C2) ?
+   *Recommandation sécurité : C1* (aucun programme externe, encodage vérifié en CI par `openssl req -verify`).
+2. Conversion DER / PKCS#7 : par l'application (V2) ou par root (V1, demandé au départ) ?
+   *Recommandation sécurité : V2* (l'analyse de données hostiles reste hors de root).
 3. Type de clé par défaut RSA 3072 ; proposer ECDSA P-256 (modèle v2+ à vérifier sur votre AD CS) ou le cacher ?
+   *Recommandation sécurité : RSA 3072 par défaut ; ECDSA P-256 caché ou en option avancée seulement.*
 4. Durée de vie d'une demande en attente : 30 jours ?
+   *Recommandation sécurité : 30 jours, appliqués par root au démarrage et à chaque relevé quotidien.*
 5. Magasin « autorité de l'entreprise » (A2) : oui, ou exiger le `.p7b` à chaque fois (A1) ?
-6. Installation directe sans aperçu intermédiaire quand tout est vert, ou toujours un clic « Installer » (recommandé) ?
+   *Recommandation sécurité : A2 avec les conditions du § 6* (action explicite, confirmation propre, audit, contrôles
+   `CA:TRUE` et `keyCertSign`, 5 au plus, chaîne reconstruite depuis le DER, jamais dans le magasin du système).
+6. Installation directe sans aperçu intermédiaire quand tout est vert, ou toujours un clic « Installer » ?
+   *Recommandation sécurité : toujours un clic explicite « Installer ».*
 7. Adresse officielle en IP seule (`CN=192.0.2.20`) : accepter (SAN `IP:`), ou exiger un nom pour le parcours AD ?
+   *Recommandation sécurité : exiger un nom pour le parcours AD ; une IP seulement comme alias supplémentaire dans le SAN.*
 8. Notifications aux administrateurs pour les alertes 30/14/7 jours (cloche) en plus du bandeau et du journal ?
+   *Recommandation sécurité : oui si souhaité, aux administrateurs seulement.*
 
 ## À vérifier sur un vrai serveur et une vraie AD CS (non testable en CI)
 - Acceptation de la CSR par le modèle « Serveur Web » (RSA 3072, puis P-256 sur un modèle v2+) ; extensions conservées.
 - Formats rendus par `/certsrv` (Base 64 et DER, certificat seul et `.p7b`) et par `certreq -retrieve`.
-- `vaeom-certs.timer` sous le durcissement de l'ADR-008 ; `InaccessiblePaths` effectif pour `vaeom`.
+- `vaeom-certs.timer` sous le durcissement de l'ADR-008 ; `InaccessiblePaths` effectif pour `vaeom` (dossier créé par
+  `install.sh` avant le démarrage du service) ; `StartLimitBurst` avec l'unité `.path`.
