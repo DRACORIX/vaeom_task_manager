@@ -178,7 +178,7 @@ export function ProposalSection({ p, answer, onAnswer }: { p: Proposal; answer: 
 }
 
 /** Récapitulatif, lots suggérés et bouton « Copier ma réponse ». */
-export function Summary({ title, proposals, answers }: { title: string; proposals: Proposal[]; answers: Answers }) {
+export function Summary({ title, proposals, answers, note = "Versions indicatives : le lot « notifications » (autre page de propositions) peut s'intercaler, comme le conseille l'étude." }: { title: string; proposals: Proposal[]; answers: Answers; note?: string }) {
   const [copied, setCopied] = useState<"oui" | "non" | null>(null);
   const text = answerText(title, proposals, answers);
   const lots = suggestedLots(proposals, answers);
@@ -222,7 +222,7 @@ export function Summary({ title, proposals, answers }: { title: string; proposal
             {lots.map((l) => <li key={l.lot}><span className="text-ink">{l.lot}</span> : {l.ids.join(", ")}</li>)}
           </ol>
         )}
-        <p className="mt-2 text-sm text-ink-3">Versions indicatives : le lot « notifications » (autre page de propositions) peut s'intercaler, comme le conseille l'étude.</p>
+        <p className="mt-2 text-sm text-ink-3">{note}</p>
       </div>
       <div className="space-y-2">
         <label htmlFor="reponse" className="label">Réponse à coller dans la conversation</label>

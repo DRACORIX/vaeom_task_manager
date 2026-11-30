@@ -7,6 +7,7 @@ import { ToastProvider } from "../src/components/Toast";
 import Propositions, { REGISTRY } from "../src/propositions";
 import { PROPOSALS, SLUG, TITLE } from "../src/propositions/centaines-de-taches";
 import { makeFakeTasks } from "../src/propositions/donnees-fictives";
+import * as Certs from "../src/propositions/certificats-ad-cs";
 import { answerText, storageKey, suggestedLots } from "../src/propositions/kit";
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -81,5 +82,41 @@ describe("page « Centaines de tâches »", () => {
     const router = createMemoryRouter([{ path: "/propositions/*", element: <ToastProvider><Propositions /></ToastProvider> }], { initialEntries: [`/propositions/${SLUG}`] });
     render(<RouterProvider router={router} />);
     expect(await screen.findByText(/9 sans réponse/, {}, slow)).toBeTruthy();
+  });
+});
+
+describe("page « Certificats : demande à l'AD CS »", () => {
+  const show = () => {
+    const router = createMemoryRouter([{ path: "/propositions/*", element: <ToastProvider><Propositions /></ToastProvider> }], { initialEntries: [`/propositions/${Certs.SLUG}`] });
+    return render(<RouterProvider router={router} />);
+  };
+
+  it("le registre liste la page ; propositions uniques, avec coût, lot et risques", () => {
+    expect(REGISTRY.map((e) => e.slug)).toContain(Certs.SLUG);
+    expect(new Set(Certs.PROPOSALS.map((p) => p.id)).size).toBe(Certs.PROPOSALS.length);
+    for (const p of Certs.PROPOSALS) expect(p.lot && p.cost && p.deps && p.risks).toBeTruthy();
+    expect(answerText(Certs.TITLE, Certs.PROPOSALS, { A: { choice: "valide", comment: "" } })).toContain("certificats 1 · correctif d'affichage (A)");
+  });
+
+  it("aucun nom d'hôte réel : seulement des adresses d'exemple", () => {
+    const src = ["certificats-ad-cs.tsx", "maquettes-certificats.tsx"].map((f) => readFileSync(join(SRC, "propositions", f), "utf8")).join("\n");
+    // Noms d'hôte (pas les noms de fichiers comme certnew.cer) : seules les adresses d'exemple sont permises.
+    const hosts = src.match(/\b[a-z0-9.-]+\.(local|fr|com|net|org|corp|lan|intra)\b/g) ?? [];
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const h of hosts) expect(h, h).toMatch(/(^|\.)exemple\.local$/);
+  });
+
+  it("dépôt : une clé privée est signalée et jamais acceptée ; la chaîne .p7b mène à l'étape 4", { timeout: 40_000 }, async () => {
+    show();
+    expect(await screen.findByRole("heading", { level: 1, name: Certs.TITLE }, slow)).toBeTruthy();
+    const c = screen.getByRole("region", { name: Certs.PROPOSALS.find((p) => p.id === "C")!.title });
+    await act(async () => fireEvent.click(within(c).getByRole("button", { name: /serveur\.key/ })));
+    expect(within(c).getByRole("alert").textContent).toContain("Ceci est une clé privée : ne l'envoyez jamais");
+    expect(within(c).queryByRole("button", { name: /Continuer/ })).toBeNull();
+    await act(async () => fireEvent.click(within(c).getByRole("button", { name: /certnew\.p7b/ })));
+    expect(within(c).getByRole("alert").textContent).toContain("C'est bien le certificat attendu");
+    await act(async () => fireEvent.click(within(c).getByRole("button", { name: /Continuer/ })));
+    expect(within(c).getByRole("heading", { name: "4. Vérifier et installer" })).toBeTruthy();
+    expect((within(c).getByRole("button", { name: /Installer ce certificat/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
