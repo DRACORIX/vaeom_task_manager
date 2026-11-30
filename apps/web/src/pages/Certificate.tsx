@@ -1,77 +1,33 @@
-import type { CertificatAnalyse, CertificatEtat, CertResume } from "@vaeom/shared";
+import type { CertActuel, CertificatEtat } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, FileKey, LoaderCircle, ShieldCheck, TriangleAlert, Upload, X } from "lucide-react";
-import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { CircleCheck, CircleX, FileKey, Info, Landmark, LoaderCircle, MonitorCog, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { api } from "../api";
 import { ErrorText, PageHeader } from "../components/Form";
+import { AssistantAd } from "./certificat/AssistantAd";
+import { Autorites } from "./certificat/Autorites";
+import { Dialogue } from "./certificat/Dialogue";
+import { ImportPem, MODE } from "./certificat/ImportPem";
+import { Ligne, Messages, RenouveleAuto, Resume, date, duree, jourDate } from "./certificat/commun";
 
-type Slot = "certificat" | "cle" | "chaine";
-type Fichier = { nom: string; texte: string };
-const SLOTS: { id: Slot; label: string; aide: string }[] = [
-  { id: "certificat", label: "Certificat", aide: "certificat du serveur, ou chaîne complète" },
-  { id: "cle", label: "Clé privée", aide: "non chiffrée" },
-  { id: "chaine", label: "Chaîne intermédiaire", aide: "facultative si déjà incluse" },
-];
-const MAX_FICHIER = 70 * 1024;
-const ATTENTE_CONFIRMATION = 5;
-const MODE: Record<string, string> = {
-  fichiers: "certificat fourni (fichiers)",
-  internal: "certificat interne (autorité de Caddy)",
-  letsencrypt: "Let's Encrypt (renouvelé automatiquement par Caddy)",
-  inconnu: "configuration inattendue",
-};
 const RESULTAT: Record<string, { texte: string; ton: string }> = {
   aucune: { texte: "Aucune demande traitée", ton: "text-ink-2" },
-  en_cours: { texte: "Installation en cours…", ton: "text-accent" },
-  installe: { texte: "Certificat installé et contrôlé", ton: "text-ok" },
-  refuse: { texte: "Demande refusée par le serveur", ton: "text-danger" },
-  retour_arriere: { texte: "Échec : ancien certificat remis en service (retour arrière)", ton: "text-danger" },
+  en_cours: { texte: "Traitement en cours…", ton: "text-accent" },
+  installe: { texte: "Installé et contrôlé", ton: "text-ok" },
+  refuse: { texte: "Refusé par le serveur", ton: "text-danger" },
+  retour_arriere: { texte: "Échec : l'ancien certificat est remis en service (retour arrière)", ton: "text-danger" },
   echec_critique: { texte: "ÉCHEC CRITIQUE : intervention sur le serveur nécessaire", ton: "text-danger" },
+  demande_creee: { texte: "Demande à l'AD créée", ton: "text-ok" },
+  demande_annulee: { texte: "Demande à l'AD annulée", ton: "text-ink-2" },
+  autorite_ajoutee: { texte: "Autorité de l'entreprise enregistrée", ton: "text-ok" },
+  autorite_retiree: { texte: "Autorité de l'entreprise retirée", ton: "text-ink-2" },
 };
-const date = (s: string) => new Date(s).toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" });
-const jours = (s: string) => Math.floor((Date.parse(s) - Date.now()) / 86_400_000);
+const TYPE: Record<string, string> = {
+  installer: "Import d'un certificat", installer_ad: "Certificat de l'AD", creer_demande_ad: "Demande à l'AD", annuler_demande_ad: "Annulation de la demande à l'AD",
+  interne: "Passage au certificat local", autorite: "Autorité de l'entreprise",
+};
 
-/** Rôle d'un fichier PEM d'après son contenu (jamais d'après son nom). */
-function classer(texte: string): Slot | "pfx" | null {
-  if (texte.includes("PRIVATE KEY-----")) return "cle";
-  if (texte.includes("-----BEGIN CERTIFICATE-----")) return "certificat";
-  // PKCS#12 / PFX (binaire) : prévu dans une version ultérieure.
-  if (texte.charCodeAt(0) === 0x30 || texte.includes("�")) return "pfx";
-  return null;
-}
-
-function Ligne({ k, children }: { k: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-1 border-b hairline py-2 last:border-0 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
-      <dt className="text-ink-2">{k}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
-  );
-}
-
-function Resume({ r }: { r: CertResume }) {
-  const reste = jours(r.fin);
-  return (
-    <dl className="text-sm">
-      <Ligne k="Sujet">{r.sujet}</Ligne>
-      <Ligne k="Noms couverts (SAN)">{r.san.length ? r.san.join(", ") : "aucun"}</Ligne>
-      <Ligne k="Émetteur">{r.emetteur}</Ligne>
-      <Ligne k="Valable">du {date(r.debut)} au {date(r.fin)}{" "}
-        <span className={reste < 30 ? "text-danger" : "text-ink-2"}>({reste < 0 ? "expiré" : `${reste} jours restants`})</span>
-      </Ligne>
-      <Ligne k="Empreinte SHA-256"><code className="break-all font-mono text-xs">{r.empreinte}</code></Ligne>
-    </dl>
-  );
-}
-
-function Messages({ items, ton, icone }: { items: string[]; ton: string; icone: ReactNode }) {
-  if (!items.length) return null;
-  return (
-    <ul className={`space-y-1 text-sm ${ton}`}>
-      {items.map((m) => <li key={m} className="flex items-start gap-2">{icone}<span>{m}</span></li>)}
-    </ul>
-  );
-}
+type Choix = "local" | "ad" | "import";
 
 export function Certificate() {
   const qc = useQueryClient();
@@ -85,15 +41,19 @@ export function Certificate() {
     },
   });
   const s = q.data;
+  const [choix, setChoix] = useState<Choix | null>(null);
   // Un traitement interrompu (plus de 10 minutes sans nouvelle) ne bloque plus le dépôt : le serveur le tient pour périmé.
   const occupe = !!s && (s.attente || (s.etat?.etat === "en_cours" && !s.interrompu));
   const bloque = s?.attente && s.attenteDepuis && q.dataUpdatedAt - Date.parse(s.attenteDepuis) > 120_000 && s.etat?.etat !== "en_cours";
   const res = s?.etat ? RESULTAT[s.etat.etat] : null;
   const actuel = s?.etat?.actuel;
+  const majEtat = (e: CertificatEtat) => qc.setQueryData(["certificat"], e);
+  // Une demande à l'AD en attente : l'assistant s'ouvre de lui-même (étape 2).
+  const vue: Choix | null = choix ?? (s?.demandeAd && s.adDisponible ? "ad" : null);
 
   return (
     <>
-      <PageHeader title="Certificat" intro="Certificat HTTPS de l'installation. Le serveur vérifie tout avant de l'installer, et remet l'ancien en service si Caddy ne repart pas." />
+      <PageHeader title="Certificat" intro="Certificat HTTPS du serveur. Le serveur vérifie tout avant d'installer, et remet l'ancien en service si besoin." />
       <div className="grid max-w-6xl items-start gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-5">
           <section className="card space-y-3" aria-labelledby="h-actuel">
@@ -102,21 +62,17 @@ export function Certificate() {
             {s && !s.composant && (
               <div role="status" className="space-y-1 rounded-lg bg-surface-2 p-4 text-sm">
                 <p className="font-medium">Composant d'installation absent</p>
-                <p className="text-ink-2">Le dépôt depuis l'interface demande le composant root <code>vaeom-certs</code>, installé par <code>sudo bash install.sh</code> (à relancer après la mise à jour qui l'apporte). En développement, il n'existe pas.</p>
+                <p className="text-ink-2">Les changements depuis l'interface demandent le composant <code>vaeom-certs</code>. Il s'installe avec <code>sudo bash install.sh</code> sur le serveur. En développement, il n'existe pas.</p>
               </div>
             )}
-            {s?.composant && !actuel && <p className="text-sm text-ink-2">État du certificat en place pas encore relevé par le serveur.</p>}
-            {actuel && (
-              <>
-                <p className="text-sm">Mode : <strong>{MODE[actuel.mode] ?? actuel.mode}</strong> · adresse <strong>{actuel.domaine}</strong></p>
-                {actuel.certificat ? <Resume r={actuel.certificat} /> : <p className="text-sm text-ink-2">Certificat présenté illisible ou absent.</p>}
-                <p className="meta">Relevé le {date(actuel.releve)}</p>
-              </>
-            )}
+            {s?.composant && !actuel && <p className="text-sm text-ink-2">État du certificat pas encore relevé par le serveur.</p>}
+            {actuel && <EnService a={actuel} maintenant={q.dataUpdatedAt} />}
           </section>
-          {s?.composant && (
-            <Depot etat={s} occupe={!!occupe} onDepose={(e) => qc.setQueryData(["certificat"], e)} />
-          )}
+          {s?.composant && <NouveauCertificat etat={s} choix={vue} setChoix={setChoix} />}
+          {s?.composant && vue === "local" && <ModeLocal etat={s} occupe={occupe} onEtat={majEtat} fermer={() => setChoix(null)} />}
+          {s?.composant && vue === "ad" && s.adDisponible && <AssistantAd etat={s} occupe={occupe} onEtat={majEtat} />}
+          {s?.composant && vue === "import" && <ImportPem etat={s} occupe={occupe} onDepose={majEtat} />}
+          {s?.composant && (vue === "ad" || s.autorites.length > 0) && <Autorites etat={s} occupe={occupe} onEtat={majEtat} />}
         </div>
         <section className="card space-y-3" aria-labelledby="h-demande" aria-live="polite">
           <h2 id="h-demande">Dernière demande</h2>
@@ -124,14 +80,17 @@ export function Certificate() {
             <p className="text-sm text-ink-3">Aucune</p>
           ) : (
             <>
+              <p className="meta">{TYPE[s.etat.type] ?? s.etat.type}</p>
               <p role="status" className={`flex items-center gap-2 text-sm font-medium ${res.ton}`}>
-                {occupe ? <LoaderCircle aria-hidden className="size-4 animate-spin [animation-duration:2s]" strokeWidth={1.5} /> : s.etat.etat === "installe" ? <CircleCheck aria-hidden className="size-4" strokeWidth={1.5} /> : null}
-                {s.interrompu ? "Traitement interrompu : relancez le dépôt" : s.attente && s.etat.etat !== "en_cours" ? "Demande déposée, en attente de prise en charge…" : res.texte}
+                {occupe ? <LoaderCircle aria-hidden className="size-4 animate-spin [animation-duration:2s]" strokeWidth={1.5} />
+                  : res.ton === "text-ok" ? <CircleCheck aria-hidden className="size-4" strokeWidth={1.5} />
+                    : res.ton === "text-danger" ? <CircleX aria-hidden className="size-4" strokeWidth={1.5} /> : null}
+                {s.interrompu ? "Traitement interrompu : recommencez" : s.attente && s.etat.etat !== "en_cours" ? "Demande déposée, en attente de prise en charge…" : res.texte}
               </p>
-              {bloque && <p className="text-sm text-danger">La demande n'est pas prise en charge : vérifier le composant sur le serveur (<code>vaeom journaux certs</code>).</p>}
+              {bloque && <p className="text-sm text-danger">La demande n'est pas prise en charge : vérifiez le composant sur le serveur (<code>vaeom journaux certs</code>).</p>}
               {s.etat.raison && <p className="text-sm">{s.etat.raison}</p>}
               <Messages items={s.etat.avertissements} ton="text-ink-2" icone={<TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />} />
-              {s.etat.certificat && <Resume r={s.etat.certificat} />}
+              {s.etat.certificat && <Resume r={s.etat.certificat} validite={false} />}
               <p className="meta">Mis à jour le {date(s.etat.maj)}</p>
             </>
           )}
@@ -141,162 +100,124 @@ export function Certificate() {
   );
 }
 
-function Depot({ etat, occupe, onDepose }: { etat: CertificatEtat; occupe: boolean; onDepose: (e: CertificatEtat) => void }) {
-  const [fichiers, setFichiers] = useState<Partial<Record<Slot, Fichier>>>({});
-  const [message, setMessage] = useState<string | null>(null);
-  const [survol, setSurvol] = useState(false);
-  const [confEmetteur, setConfEmetteur] = useState(false);
-  const [confBascule, setConfBascule] = useState(false);
-  // Instant de la confirmation d'un changement risqué, et horloge du compte à rebours.
-  const [confirmeA, setConfirmeA] = useState(0);
-  const [maintenant, setMaintenant] = useState(0);
-  const choix = useRef<HTMLInputElement>(null);
-  const choixSlot = useRef<Partial<Record<Slot, HTMLInputElement | null>>>({});
-
-  const corpsDe = (fx: Partial<Record<Slot, Fichier>>) => ({ certificat: fx.certificat?.texte ?? "", chaine: fx.chaine?.texte, cle: fx.cle?.texte ?? "" });
-  const corps = () => corpsDe(fichiers);
-  const analyse = useMutation({ mutationFn: (b: ReturnType<typeof corpsDe>) => api.analyseCertificate(b) });
-  const depot = useMutation({
-    mutationFn: () => api.depositCertificate({ ...corps(), confirmeEmetteur: confEmetteur, confirmeBascule: confBascule }),
-    onSuccess: (e) => {
-      // La clé ne reste pas dans la page une fois transmise.
-      changer({});
-      onDepose(e);
-    },
-  });
-
-  const pret = !!fichiers.certificat && !!fichiers.cle;
-  /** Nouveaux fichiers : confirmations remises à zéro, aperçu recalculé par le serveur dès que certificat et clé sont là. */
-  const changer = (fx: Partial<Record<Slot, Fichier>>) => {
-    setFichiers(fx);
-    setConfEmetteur(false);
-    setConfBascule(false);
-    setConfirmeA(0);
-    if (fx.certificat && fx.cle) analyse.mutate(corpsDe(fx));
-    else analyse.reset();
-  };
-
-  const a: CertificatAnalyse | undefined = analyse.data;
-  const risque = !!a && (a.changementEmetteur || a.bascule);
-  const confirme = !!a && (!a.changementEmetteur || confEmetteur) && (!a.bascule || confBascule);
-  // Erreurs de confirmation : remplacées par les cases à cocher ci-dessous.
-  const erreurs = a?.erreurs.filter((m) => !(a.changementEmetteur && m.startsWith("émetteur différent")) && !(a.bascule && m.startsWith("passage du mode"))) ?? [];
-  const valide = !!a && erreurs.length === 0;
-
-  // Compte à rebours après confirmation d'un changement risqué (autre émetteur, changement de mode).
-  const enAttente = risque && confirme && confirmeA > 0;
-  useEffect(() => {
-    if (!enAttente) return;
-    const t = setInterval(() => setMaintenant(Date.now()), 250);
-    return () => clearInterval(t);
-  }, [enAttente]);
-  const compte = enAttente ? Math.max(0, ATTENTE_CONFIRMATION - Math.floor((Math.max(maintenant, confirmeA) - confirmeA) / 1000)) : 0;
-  const cocher = (set: (v: boolean) => void) => (v: boolean) => {
-    set(v);
-    const t = Date.now();
-    setConfirmeA(v ? t : 0);
-    setMaintenant(t);
-  };
-
-  const ajouter = async (liste: FileList | File[], force?: Slot) => {
-    setMessage(null);
-    const suivants = { ...fichiers };
-    for (const f of Array.from(liste)) {
-      if (f.size > MAX_FICHIER) {
-        setMessage(`${f.name} : fichier trop volumineux (64 Kio au plus)`);
-        continue;
-      }
-      const texte = await f.text();
-      const genre = classer(texte);
-      if (genre === "pfx") {
-        setMessage(`${f.name} : format PFX / PKCS#12 pas encore pris en charge. Le convertir en PEM sur un poste : openssl pkcs12 -in fichier.pfx -nokeys -out certificat.pem puis -nocerts -nodes -out cle.pem`);
-        continue;
-      }
-      if (!genre) {
-        setMessage(`${f.name} : ni certificat ni clé PEM reconnu`);
-        continue;
-      }
-      const slot = force ?? (genre === "certificat" && suivants.certificat ? "chaine" : genre);
-      suivants[slot] = { nom: f.name, texte };
-    }
-    changer(suivants);
-  };
-
-  const deposer = (e: DragEvent) => {
-    e.preventDefault();
-    setSurvol(false);
-    if (!occupe && e.dataTransfer.files.length) void ajouter(e.dataTransfer.files);
-  };
-
+/**
+ * Certificat en service. Modes renouvelés par Caddy (local, Let's Encrypt) : aucun compte à rebours ni couleur d'alerte,
+ * « Renouvelé automatiquement » ; en mode local, validité de l'autorité racine de Caddy (et pas du certificat de 12 h).
+ * Alerte seulement si le certificat présenté est réellement expiré (renouvellement en échec).
+ */
+export function EnService({ a, maintenant }: { a: CertActuel; maintenant: number }) {
+  const c = a.certificat;
+  const auto = a.mode === "internal" || a.mode === "letsencrypt";
+  const expire = !!c && Date.parse(c.fin) <= maintenant;
   return (
-    <section className="card space-y-4" aria-labelledby="h-depot">
-      <div>
-        <h2 id="h-depot" className="flex items-center gap-2"><FileKey aria-hidden className="size-5" strokeWidth={1.5} />Installer un nouveau certificat</h2>
-        <p className="text-sm text-ink-2">Fichiers PEM : certificat, clé privée non chiffrée et chaîne intermédiaire (ou une chaîne complète). Le certificat doit couvrir <strong>{etat.domaine}</strong>.</p>
-      </div>
-      {occupe && <p role="status" className="text-sm text-ink-2">Une demande est en cours : attendre son résultat avant d'en déposer une autre.</p>}
-      <div
-        role="group"
-        aria-label="Zone de dépôt des fichiers du certificat"
-        aria-describedby="depot-aide"
-        onDragOver={(e) => { e.preventDefault(); if (!occupe) setSurvol(true); }}
-        onDragLeave={() => setSurvol(false)}
-        onDrop={deposer}
-        className={`flex flex-col items-center gap-3 rounded-lg border-2 border-dashed p-6 text-center ${survol ? "border-accent bg-accent-soft/40" : "border-control/50"} ${occupe ? "opacity-60" : ""}`}
-      >
-        <Upload aria-hidden className="size-6 text-ink-2" strokeWidth={1.5} />
-        <p id="depot-aide" className="text-sm text-ink-2">Glissez ici les fichiers (le rôle de chacun est reconnu à son contenu), ou</p>
-        <button type="button" className="btn-secondary" disabled={occupe} onClick={() => choix.current?.click()}>Choisir des fichiers…</button>
-        <input ref={choix} type="file" multiple accept=".pem,.crt,.cer,.key,.txt,.pfx,.p12" className="sr-only" tabIndex={-1} aria-hidden
-          onChange={(e) => { if (e.target.files) void ajouter(e.target.files); e.target.value = ""; }} />
-      </div>
-      {message && <p role="alert" className="text-sm text-danger">{message}</p>}
-      <ul className="divide-y divide-[var(--line)] text-sm">
-        {SLOTS.map((sl) => {
-          const f = fichiers[sl.id];
+    <>
+      <p className="flex flex-wrap items-center gap-2 text-sm">Mode : <strong>{MODE[a.mode] ?? a.mode}</strong> · adresse <strong>{a.domaine}</strong>{auto && <RenouveleAuto />}</p>
+      {auto && !expire && (
+        <p className="flex items-start gap-2 rounded-lg bg-ok-soft/60 p-3 text-sm">
+          <Info aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />
+          <span>Aucune action nécessaire. {a.mode === "internal" ? "Caddy fabrique un certificat de quelques heures et le remplace seul, bien avant sa fin." : "Caddy renouvelle seul le certificat auprès de Let's Encrypt."}</span>
+        </p>
+      )}
+      {auto && expire && (
+        <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-soft p-3 text-sm">
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />
+          <span><strong>Certificat expiré</strong> : le renouvellement automatique a échoué. Consultez <code>vaeom journaux caddy</code> sur le serveur.</span>
+        </p>
+      )}
+      {!c ? <p className="text-sm text-ink-2">Certificat présenté illisible ou absent.</p> : auto ? (
+        <dl className="text-sm">
+          {c.sujet.trim() && <Ligne k="Sujet">{c.sujet}</Ligne>}
+          <Ligne k="Noms couverts">{c.san.length ? c.san.join(", ") : "aucun"}</Ligne>
+          <Ligne k="Émetteur">{a.mode === "internal" ? "Autorité locale de Caddy" : c.emetteur}</Ligne>
+          <Ligne k="Certificat du moment">renouvelé il y a {duree(maintenant - Date.parse(c.debut))} · durée de vie {duree(Date.parse(c.fin) - Date.parse(c.debut))}{a.mode === "internal" ? " (normal dans ce mode)" : ""}</Ligne>
+          {a.mode === "internal" && (
+            <Ligne k="Autorité racine de Caddy">{a.autoriteLocale ? <>valable jusqu'au {jourDate(a.autoriteLocale.fin)} · à installer sur les postes pour éviter l'avertissement du navigateur</> : "pas encore relevée"}</Ligne>
+          )}
+        </dl>
+      ) : <Resume r={c} />}
+      <p className="meta">Relevé le {date(a.releve)}</p>
+    </>
+  );
+}
+
+/** Choix du mode pour un nouveau certificat : local (Caddy), demande à l'AD, ou import (décision du 2026-11-30). */
+export function NouveauCertificat({ etat, choix, setChoix }: { etat: CertificatEtat; choix: Choix | null; setChoix: (c: Choix | null) => void }) {
+  const options: { id: Choix; titre: string; texte: string; Icon: typeof Landmark; v3: boolean }[] = [
+    { id: "local", titre: "Local, généré automatiquement", texte: "Caddy fabrique et renouvelle seul le certificat. Le navigateur avertit tant que l'autorité de Caddy n'est pas installée sur les postes.", Icon: MonitorCog, v3: true },
+    { id: "ad", titre: "Demander à l'AD de l'entreprise", texte: "Le serveur prépare une demande. Vous la faites signer par l'AD, puis vous déposez le fichier reçu. Reconnu par les postes du domaine.", Icon: Landmark, v3: true },
+    { id: "import", titre: "Importer un certificat existant", texte: "Vous avez déjà le certificat et sa clé privée (fichiers PEM).", Icon: FileKey, v3: false },
+  ];
+  return (
+    <section className="card space-y-3" aria-labelledby="h-nouveau">
+      <h2 id="h-nouveau">Nouveau certificat</h2>
+      <p className="text-sm text-ink-2">Choisissez comment obtenir le certificat.</p>
+      {!etat.adDisponible && (
+        <p role="status" className="rounded-lg bg-surface-2 p-3 text-sm">Pour activer « Local » et « Demander à l'AD », relancez <code>sudo bash install.sh</code> sur le serveur (une fois). L'import reste possible.</p>
+      )}
+      <div className="grid gap-3 md:grid-cols-3" role="group" aria-label="Mode du nouveau certificat">
+        {options.map((o) => {
+          const off = o.v3 && !etat.adDisponible;
           return (
-            <li key={sl.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-              <span className="w-44 font-medium">{sl.label} <span className="meta block font-normal">{sl.aide}</span></span>
-              <span className={`min-w-0 flex-1 truncate ${f ? "" : "text-ink-3"}`}>{f?.nom ?? "aucun fichier"}</span>
-              <button type="button" className="btn-ghost" disabled={occupe} onClick={() => choixSlot.current[sl.id]?.click()} aria-label={`Choisir le fichier : ${sl.label}`}>Choisir…</button>
-              <input ref={(el) => { choixSlot.current[sl.id] = el; }} type="file" accept=".pem,.crt,.cer,.key,.txt" className="sr-only" tabIndex={-1} aria-hidden
-                onChange={(e) => { if (e.target.files) void ajouter(e.target.files, sl.id); e.target.value = ""; }} />
-              {f && <button type="button" className="btn-icon hover:text-danger" aria-label={`Retirer : ${sl.label}`} title="Retirer" onClick={() => changer({ ...fichiers, [sl.id]: undefined })}><X aria-hidden /></button>}
-            </li>
+            <button key={o.id} type="button" aria-pressed={choix === o.id} disabled={off} onClick={() => setChoix(choix === o.id ? null : o.id)}
+              className={`flex h-full flex-col items-start gap-1 rounded-lg border p-3 text-left text-sm disabled:opacity-60 ${choix === o.id ? "border-accent bg-accent-soft" : "hairline bg-surface hover:bg-surface-2"}`}>
+              <span className="flex items-center gap-2 font-medium text-ink"><o.Icon aria-hidden className="size-4" strokeWidth={1.5} />{o.titre}</span>
+              <span className="text-ink-2">{o.texte}</span>
+              {o.id === "local" && etat.etat?.actuel?.mode === "internal" && <span className="meta">Déjà utilisé</span>}
+              {o.id === "ad" && etat.demandeAd && <span className="meta">Une demande est en attente</span>}
+            </button>
           );
         })}
-      </ul>
+      </div>
+    </section>
+  );
+}
 
-      {pret && analyse.isPending && <p role="status" className="flex items-center gap-2 text-sm text-ink-2"><LoaderCircle aria-hidden className="size-4 animate-spin" strokeWidth={1.5} />Vérification…</p>}
-      <ErrorText error={analyse.error ?? depot.error} />
-      {a && (
-        <div className="space-y-3 rounded-lg bg-surface-2 p-4" aria-live="polite">
-          <h3 className="label">Aperçu (vérifié de nouveau par le serveur avant installation)</h3>
-          {a.resume && <Resume r={a.resume} />}
-          {a.chaine.length > 1 && <p className="text-sm text-ink-2">Chaîne : {a.chaine.map((c) => c.sujet).join(" → ")}</p>}
-          <Messages items={erreurs} ton="text-danger" icone={<X aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />} />
-          <Messages items={a.avertissements} ton="text-ink-2" icone={<TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />} />
-          {valide && a.changementEmetteur && (
-            <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm">
-              <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confEmetteur} onChange={(e) => cocher(setConfEmetteur)(e.target.checked)} />
-              <span><strong>Émetteur différent</strong> du certificat actuel ({etat.etat?.actuel?.certificat?.emetteur ?? "inconnu"}). Je confirme que ce changement d'autorité est voulu et que les postes reconnaissent la nouvelle.</span>
-            </label>
-          )}
-          {valide && a.bascule && (
-            <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm">
-              <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confBascule} onChange={(e) => cocher(setConfBascule)(e.target.checked)} />
-              <span><strong>Changement de mode</strong> : l'installation utilise aujourd'hui « {MODE[etat.etat?.actuel?.mode ?? "inconnu"]} ». Je confirme le passage au certificat fourni ; il ne sera plus renouvelé automatiquement et devra être remplacé avant sa date de fin.</span>
-            </label>
-          )}
-          {valide && (
-            <div className="flex flex-wrap items-center gap-3 border-t hairline pt-3">
-              <button type="button" className="btn-primary" disabled={!confirme || compte > 0 || depot.isPending || occupe} onClick={() => depot.mutate()}>
-                <ShieldCheck aria-hidden />{compte > 0 ? `Installer (${compte})` : "Installer ce certificat"}
-              </button>
-              <span className="text-sm text-ink-2">Caddy est rechargé : les connexions temps réel se rétablissent seules en quelques secondes.</span>
-            </div>
-          )}
-        </div>
+/** Passage au certificat local (autorité interne de Caddy), par le composant root, avec confirmation et retour arrière. */
+function ModeLocal({ etat, occupe, onEtat, fermer }: { etat: CertificatEtat; occupe: boolean; onEtat: (e: CertificatEtat) => void; fermer: () => void }) {
+  const [dialogue, setDialogue] = useState(false);
+  const [confirme, setConfirme] = useState(false);
+  const passer = useMutation({ mutationFn: api.certificateLocal, onSuccess: (e) => { setDialogue(false); onEtat(e); } });
+  const mode = etat.etat?.actuel?.mode ?? "inconnu";
+  const deja = mode === "internal";
+  const texte: ReactNode = (
+    <ul className="list-disc space-y-1 pl-5">
+      <li>Caddy fabrique le certificat et le renouvelle seul. Rien à surveiller.</li>
+      <li>Les postes doivent avoir l'autorité de Caddy, sinon le navigateur avertit (voir le guide d'installation).</li>
+      {mode === "fichiers" && <li>Le certificat fourni actuel et sa clé sont effacés du serveur après le passage.</li>}
+      <li>Si Caddy ne repart pas, l'ancienne configuration est remise en service automatiquement.</li>
+    </ul>
+  );
+  return (
+    <section className="card space-y-3" aria-labelledby="h-local">
+      <h2 id="h-local" className="flex items-center gap-2"><MonitorCog aria-hidden className="size-5" strokeWidth={1.5} />Certificat local, généré automatiquement</h2>
+      {deja ? (
+        <p className="text-sm">Ce mode est déjà utilisé. Rien à faire.</p>
+      ) : (
+        <>
+          <div className="text-sm text-ink-2">{texte}</div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-primary" disabled={occupe || passer.isPending} onClick={() => { setConfirme(false); setDialogue(true); }}><MonitorCog aria-hidden />Passer au certificat local…</button>
+            <button type="button" className="btn-ghost" onClick={fermer}><X aria-hidden />Annuler</button>
+          </div>
+          {passer.isSuccess && <p role="status" className="text-sm text-ink-2">Passage demandé. Suivez le résultat dans « Dernière demande ».</p>}
+        </>
+      )}
+      {dialogue && (
+        <Dialogue titre="Passer au certificat local ?" onClose={() => setDialogue(false)}
+          actions={<>
+            <button type="button" className="btn-ghost" onClick={() => setDialogue(false)}><X aria-hidden />Annuler</button>
+            <button type="button" className="btn-primary" disabled={!confirme || passer.isPending} onClick={() => passer.mutate()}>
+              {passer.isPending ? <LoaderCircle aria-hidden className="animate-spin [animation-duration:2s]" /> : <MonitorCog aria-hidden />}Passer au certificat local
+            </button>
+          </>}>
+          <p>Aujourd'hui : <strong>{MODE[mode] ?? mode}</strong>.</p>
+          {texte}
+          <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3">
+            <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confirme} onChange={(e) => setConfirme(e.target.checked)} />
+            <span>Je confirme le passage au certificat local.</span>
+          </label>
+          <ErrorText error={passer.error} />
+        </Dialogue>
       )}
     </section>
   );

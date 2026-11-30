@@ -12,14 +12,22 @@
 // validations 2 à 9 (verif.mjs), installation atomique, caddy validate, rechargement de Caddy, contrôles
 // (empreinte présentée sur 127.0.0.1:443 avec SNI, /healthz), retour arrière automatique, etat.json atomique.
 //
+// ADR-010 (champ « type » de la demande, champs exacts par type) : création d'une demande à l'AD CS (clé générée ICI,
+// gardée dans demande-ad/, root 0700, jamais lisible par l'application), annulation, installation du certificat rendu
+// par l'AD CS (appariement avec la clé en attente, aucune clé venue de l'application), passage au mode local (autorité
+// interne de Caddy), autorités de l'entreprise (ajout / retrait, revérifiées à chaque lecture). Expiration d'une
+// demande en attente après 30 jours, appliquée au démarrage et au relevé quotidien (vaeom-certs.timer).
+//
 // Ce que ce programme ne fait JAMAIS : suivre un lien ; ouvrir dans la zone d'attente autre chose que trois noms fixes ;
-// lire un chemin, un nom de domaine, une commande ou une option dans la demande ; passer un contenu déposé à un shell ;
-// écrire ailleurs que dans /etc/caddy/certs, /var/lib/vaeom-certs et les lignes VAEOM_TLS / VAEOM_TLS_KEY de
-// /etc/vaeom/caddy.env ; journaliser la clé privée ; faire autre chose que recharger caddy.service.
+// lire un chemin, une commande ou une option dans la demande (les noms d'une demande à l'AD sont revalidés et seulement
+// encodés en DER) ; passer un contenu déposé à un shell ; écrire ailleurs que dans /etc/caddy/certs, /var/lib/vaeom-certs
+// et les lignes VAEOM_TLS / VAEOM_TLS_KEY de /etc/vaeom/caddy.env ; journaliser une clé privée ; analyser du PKCS#7 ou
+// du DER arbitraire ; contacter un autre hôte que 127.0.0.1 ; ajouter une autorité au magasin de confiance du système ;
+// créer lui-même le dossier demande-ad/ ; faire autre chose que recharger caddy.service.
 import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import console from "node:console";
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, createPrivateKey, createPublicKey } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -27,12 +35,26 @@ import process from "node:process";
 import { setTimeout } from "node:timers";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
-import { CERT_FILE, ErreurCert, KEY_FILE, LIMITES, analyser, caddyEnvFichiers, lireCaddyEnv, lireDemande, planReprise, resumer } from "./verif.mjs";
+import {
+  AUTORITES_MAX, CERT_FILE, COMPOSANT_VERSION, DEMANDE_AD_JOURS, ErreurCert, KEY_FILE, LIMITES, analyser, analyserAd, blocsPem,
+  caddyEnvFichiers, caddyEnvInterne, creerCsr, empreinteSpki, genererCle, lireAutorites, lireCaddyEnv, lireDemande, pemCertificats,
+  planReprise, resumer, validerNoms, verifierAutorite,
+} from "./verif.mjs";
 
 const ETAT_DIR = "/var/lib/vaeom-certs";
 const ATTENTE = `${ETAT_DIR}/attente`;
 const TRAVAIL = `${ETAT_DIR}/travail`;
 const ETAT = `${ETAT_DIR}/etat.json`;
+// Demande à l'AD en attente (ADR-010) : dossier root 0700 créé par install.sh AVANT le démarrage de vaeom.service
+// (InaccessiblePaths pour l'application) ; jamais créé ici. Clé (0600) et résumé (0600) ; demande publiée à part.
+const DEMANDE_AD = `${ETAT_DIR}/demande-ad`;
+const DEMANDE_AD_CLE = `${DEMANDE_AD}/key.pem`;
+const DEMANDE_AD_INFO = `${DEMANDE_AD}/demande.json`;
+const DEMANDE_AD_CSR = `${ETAT_DIR}/demande-ad.csr`;
+const AUTORITES = `${ETAT_DIR}/autorites.pem`;
+// Autorité racine de l'autorité interne de Caddy (mode local) : lue pour afficher sa validité, jamais modifiée.
+const CADDY_RACINE = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt";
+const JOUR = 86_400_000;
 // Ancien verrou fichier (v0.18.0), persistant : supprimé. systemd sérialise déjà les lancements d'un service oneshot.
 const ANCIEN_VERROU = `${ETAT_DIR}/verrou`;
 const CERT_DIR = "/etc/caddy/certs";
@@ -258,10 +280,129 @@ function lireEtat() {
   }
 }
 
+/**
+ * État public, écrit à chaque passage : résultat de la dernière demande, certificat en place, demande à l'AD en
+ * attente (résumé public, jamais la clé), autorités enregistrées (résumés), fonctions offertes (composantVersion).
+ * La dernière demande à l'AD expirée est gardée d'un passage à l'autre : l'application la journalise une fois.
+ */
 function ecrireEtat(etat, gidVaeom) {
-  const complet = { version: 1, maj: new Date().toISOString(), ...etat };
+  let demandeAdExpiree = etat.demandeAdExpiree;
+  if (demandeAdExpiree === undefined) demandeAdExpiree = lireEtat()?.demandeAdExpiree ?? null;
+  const complet = {
+    version: 1, composantVersion: COMPOSANT_VERSION, maj: new Date().toISOString(), type: "installer", ...etat,
+    demandeAd: resumeDemandeAd(), demandeAdExpiree, autorites: resumeAutorites(),
+  };
   ecrireAtomique(ETAT, `${JSON.stringify(complet, null, 2)}\n`, 0o640, 0, gidVaeom);
 }
+
+// --- Demande à l'AD en attente (ADR-010) ---------------------------------------------------------------------------------
+/** Dossier de la demande : vrai dossier de root en 0700, créé par install.sh. Jamais créé ici (Refus s'il manque). */
+function dossierDemandeAd() {
+  let st;
+  try {
+    st = fs.lstatSync(DEMANDE_AD);
+  } catch {
+    throw new Refus("dossier de la demande à l'AD absent : relancer « sudo bash install.sh »");
+  }
+  if (!st.isDirectory() || st.uid !== 0 || (st.mode & 0o777) !== 0o700) throw new Refus("dossier de la demande à l'AD mal réglé (root 0700 attendu) : relancer « sudo bash install.sh »");
+}
+
+/** Résumé de la demande en attente (fichier de root), ou null. */
+function lireInfoDemandeAd() {
+  try {
+    const b = lireRoot(DEMANDE_AD_INFO);
+    if (!b) return null;
+    const m = JSON.parse(b.toString("utf8"));
+    if (!m || typeof m.empreinteSpki !== "string" || typeof m.expire !== "string" || typeof m.cn !== "string" || !Array.isArray(m.san)) return null;
+    return m;
+  } catch {
+    return null;
+  }
+}
+
+function resumeDemandeAd() {
+  const m = lireInfoDemandeAd();
+  if (!m) return null;
+  return { etat: "en_attente", creee: m.creee, expire: m.expire, cn: m.cn, san: m.san.map((e) => `${e.type}:${e.valeur}`), algo: m.algo, empreinteSpki: m.empreinteSpki };
+}
+
+/** Écrasement (au mieux) puis effacement d'un fichier de root ; jamais un lien suivi. */
+function effacerSecret(p) {
+  try {
+    const st = fs.lstatSync(p);
+    if (st.isFile()) {
+      const fd = fs.openSync(p, C.O_WRONLY | C.O_NOFOLLOW);
+      try {
+        fs.writeSync(fd, Buffer.alloc(st.size));
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    fs.unlinkSync(p);
+  } catch (e) {
+    if (e.code !== "ENOENT") log(`effacement de ${p} impossible : ${e.code ?? e.message}`);
+  }
+}
+
+/** Clé, résumé et demande publiée effacés (annulation, expiration, installation réussie, restes incohérents). */
+function effacerDemandeAd(raison) {
+  const m = lireInfoDemandeAd();
+  effacerSecret(DEMANDE_AD_CLE);
+  effacerSecret(DEMANDE_AD_INFO);
+  fs.rmSync(DEMANDE_AD_CSR, { force: true });
+  log(`demande à l'AD effacée (${raison})`, { empreinteSpki: m?.empreinteSpki ?? null });
+}
+
+/**
+ * Au début de chaque passage (démarrage, relevé quotidien, demande) : restes incohérents effacés (clé sans résumé, ou
+ * l'inverse : création interrompue), demande expirée effacée (30 jours), demande déjà installée effacée (la clé en
+ * service est la sienne : installation réussie, effacement interrompu). Renvoie le résumé d'une demande expirée, ou null.
+ */
+function entretenirDemandeAd() {
+  try {
+    if (!fs.lstatSync(DEMANDE_AD).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  const m = lireInfoDemandeAd();
+  let cle = null;
+  try {
+    cle = lireRoot(DEMANDE_AD_CLE);
+  } catch (e) {
+    log(`clé de la demande illisible : ${e.message}`);
+  }
+  if (!m || !cle) {
+    if (m || cle) effacerDemandeAd("restes d'une création interrompue");
+    return null;
+  }
+  if (Date.parse(m.expire) <= Date.now()) {
+    effacerDemandeAd("expirée");
+    return { empreinteSpki: m.empreinteSpki, cn: m.cn, expiree: new Date().toISOString() };
+  }
+  try {
+    const enService = lireRoot(KEY_FILE);
+    if (enService && empreinteSpki(createPublicKey(createPrivateKey(enService))) === m.empreinteSpki) effacerDemandeAd("installée");
+  } catch {
+    // Clé en service illisible : rien à conclure.
+  }
+  return null;
+}
+
+// --- Autorités de l'entreprise (ADR-010 § 6) -----------------------------------------------------------------------------
+function autoritesEnregistrees() {
+  try {
+    const b = lireRoot(AUTORITES);
+    const r = lireAutorites(b ? b.toString("utf8") : "");
+    for (const x of r.refusees) log("autorité enregistrée ignorée", x);
+    return r.valides;
+  } catch (e) {
+    log(`autorités enregistrées illisibles : ${String(e?.message ?? e).slice(0, 200)}`);
+    return [];
+  }
+}
+
+const resumeAutorites = () => autoritesEnregistrees().map(resumer);
 
 // --- Commandes : chemins absolus, arguments fixes, aucun shell ----------------------------------------------------------
 function lancer(cmd, args, opts = {}) {
@@ -272,14 +413,15 @@ function lancer(cmd, args, opts = {}) {
   });
 }
 
-async function caddyValide(conf) {
+/** caddy validate avec les valeurs TLS FIXES du mode visé (fichiers : chemins fixes ; local : internal). */
+async function caddyValide(conf, tlsVise = { tls: CERT_FILE, cle: KEY_FILE }) {
   const maison = `${TRAVAIL}/caddy`;
   dossierRoot(maison, 0o700);
   const r = await lancer(CADDY, ["validate", "--config", CADDYFILE, "--adapter", "caddyfile"], {
     timeout: 30_000,
     env: {
       PATH: PATH_SYS, HOME: maison, XDG_DATA_HOME: `${maison}/data`, XDG_CONFIG_HOME: `${maison}/config`,
-      VAEOM_DOMAIN: conf.domaine, VAEOM_ALIASES: conf.aliases.join(" "), VAEOM_TLS: CERT_FILE, VAEOM_TLS_KEY: KEY_FILE,
+      VAEOM_DOMAIN: conf.domaine, VAEOM_ALIASES: conf.aliases.join(" "), VAEOM_TLS: tlsVise.tls, VAEOM_TLS_KEY: tlsVise.cle,
     },
   });
   fs.rmSync(maison, { recursive: true, force: true });
@@ -331,8 +473,16 @@ function sante(domaine) {
 
 const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Contrôles après rechargement (30 s au plus) : Caddy actif, empreinte attendue présentée (si donnée), /healthz en 200. */
-async function controler(domaine, empreinte) {
+/** Le certificat présenté vient de l'autorité interne de Caddy (mode local). */
+const deCaddyInterne = (c) => /Caddy Local Authority/.test(c.issuer);
+
+/**
+ * Contrôles après rechargement (30 s au plus) : Caddy actif, certificat attendu présenté (empreinte, ou condition pour
+ * le mode local ; rien si null), /healthz en 200.
+ * @param {string} domaine
+ * @param {string | ((c: X509Certificate) => boolean) | null} attendu
+ */
+async function controler(domaine, attendu) {
   const fin = Date.now() + DELAI_CONTROLE_MS;
   let derniere = "contrôle non effectué";
   while (Date.now() < fin) {
@@ -340,7 +490,8 @@ async function controler(domaine, empreinte) {
     else {
       const c = await empreintePresentee(domaine);
       if (!c) derniere = "aucune poignée de main TLS sur 127.0.0.1:443";
-      else if (empreinte && c.fingerprint256 !== empreinte) derniere = "le certificat présenté n'est pas le nouveau";
+      else if (typeof attendu === "string" && c.fingerprint256 !== attendu) derniere = "le certificat présenté n'est pas le nouveau";
+      else if (typeof attendu === "function" && !attendu(c)) derniere = "le certificat présenté n'est pas celui de l'autorité interne de Caddy";
       else {
         const s = await sante(domaine);
         if (s === 200) return null;
@@ -362,13 +513,57 @@ function resumeFichier() {
   }
 }
 
-async function actuel(conf) {
-  let certificat = conf.mode === "fichiers" ? resumeFichier() : null;
-  if (!certificat) {
-    const c = await empreintePresentee(conf.domaine);
-    certificat = c ? resumer(c) : null;
+/** Fichier public d'un autre compte (autorité de Caddy) : jamais un lien, fichier ordinaire, 16 Kio au plus. */
+function lirePublic(p) {
+  let fd;
+  try {
+    fd = fs.openSync(p, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK);
+  } catch {
+    return null;
   }
-  return { mode: conf.mode, domaine: conf.domaine, aliases: conf.aliases, certificat, releve: new Date().toISOString() };
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > 16 * 1024) return null;
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Empreinte de la clé publique d'un certificat (appariement, message « c'est l'ancien certificat »). */
+const spkiDe = (x) => {
+  try {
+    return empreinteSpki(x.publicKey);
+  } catch {
+    return null;
+  }
+};
+
+async function actuel(conf) {
+  let x = null;
+  if (conf.mode === "fichiers") {
+    try {
+      const b = lireRoot(CERT_FILE);
+      x = b ? new X509Certificate(b) : null;
+    } catch {
+      x = null;
+    }
+  }
+  x ??= await empreintePresentee(conf.domaine);
+  // Mode local : validité de l'autorité racine de Caddy (10 ans), plutôt que celle du certificat de 12 heures.
+  let autoriteLocale = null;
+  if (conf.mode === "internal") {
+    try {
+      const b = lirePublic(CADDY_RACINE);
+      autoriteLocale = b ? resumer(new X509Certificate(b)) : null;
+    } catch {
+      autoriteLocale = null;
+    }
+  }
+  return {
+    mode: conf.mode, domaine: conf.domaine, aliases: conf.aliases, certificat: x ? resumer(x) : null, empreinteSpki: x ? spkiDe(x) : null,
+    autoriteLocale, releve: new Date().toISOString(),
+  };
 }
 
 function lireConf() {
@@ -423,15 +618,20 @@ async function traiter(ids) {
     } catch (e) {
       throw new Refus(e instanceof ErreurCert ? e.message : "demande illisible");
     }
-    ecrireEtat({ etat: "en_cours", id: demande.id, raison: null, avertissements: [], certificat: null, actuel: lireEtat()?.actuel ?? null }, ids.gidVaeom);
+    ecrireEtat({ etat: "en_cours", type: demande.type, id: demande.id, raison: null, avertissements: [], certificat: null, actuel: lireEtat()?.actuel ?? null }, ids.gidVaeom);
     const brutCert = lireAttente(dfd, F_CERT, LIMITES.certificats, ids.uidVaeom);
     const brutCle = lireAttente(dfd, F_CLE, LIMITES.cle, ids.uidVaeom);
-    if (!brutCert || !brutCle) throw new Refus("certificat ou clé absent de la zone d'attente");
+    // Fichiers attendus selon le type : jamais de clé venue de l'application en dehors du dépôt ADR-008.
+    const besoin = attendus(demande);
+    if (besoin.cert && !brutCert) throw new Refus("certificat absent de la zone d'attente");
+    if (!besoin.cert && brutCert) throw new Refus("fichier de certificat inattendu pour cette demande");
+    if (besoin.cle && !brutCle) throw new Refus("clé absente de la zone d'attente");
+    if (!besoin.cle && brutCle) throw new Refus(demande.type === "installer_ad" ? "clé privée refusée : dans le parcours AD, la clé est celle créée par le serveur" : "clé inattendue pour cette demande");
     // Copie en zone privée AVANT toute analyse : plus aucune lecture dans la zone de vaeom ensuite.
     dossierRoot(TRAVAIL, 0o700);
     viderTravail();
-    ecrireAtomique(`${TRAVAIL}/${F_CERT}`, brutCert, 0o600, 0, 0);
-    ecrireAtomique(`${TRAVAIL}/${F_CLE}`, brutCle, 0o600, 0, 0);
+    if (brutCert) ecrireAtomique(`${TRAVAIL}/${F_CERT}`, brutCert, 0o600, 0, 0);
+    if (brutCle) ecrireAtomique(`${TRAVAIL}/${F_CLE}`, brutCle, 0o600, 0, 0);
     // La clé ne reste pas dans /var/lib/vaeom-certs/attente.
     viderAttente(dfd);
   } catch (e) {
@@ -447,10 +647,18 @@ async function traiter(ids) {
   return { demande, conf, certTexte, cleTexte };
 }
 
+/** Refus commun aux types qui changent la configuration TLS. */
+function refusConfiguration(conf) {
+  if (conf.mode === "inconnu") return "configuration TLS inattendue dans /etc/vaeom/caddy.env : relancer deploy/install.sh";
+  return null;
+}
+
 async function installer(ids, conf, demande, certTexte, cleTexte) {
   const enPlace = await actuel(conf);
-  if (conf.mode === "inconnu") return { id: demande.id, actuel: enPlace, avertissements: [], certificat: null, etat: "refuse", raison: "configuration TLS inattendue dans /etc/vaeom/caddy.env : relancer deploy/install.sh" };
-  if (isIP(conf.domaine)) return { id: demande.id, actuel: enPlace, avertissements: [], certificat: null, etat: "refuse", raison: "adresse officielle en IP : un certificat fourni s'utilise avec un nom (relancer deploy/install.sh avec un nom de domaine)" };
+  const base0 = { id: demande.id, type: demande.type, actuel: enPlace, avertissements: [], certificat: null };
+  const ko = refusConfiguration(conf);
+  if (ko) return { ...base0, etat: "refuse", raison: ko };
+  if (isIP(conf.domaine)) return { ...base0, etat: "refuse", raison: "adresse officielle en IP : un certificat fourni s'utilise avec un nom (relancer deploy/install.sh avec un nom de domaine)" };
 
   let racines;
   try {
@@ -467,11 +675,74 @@ async function installer(ids, conf, demande, certTexte, cleTexte) {
     confirmations: { emetteur: demande.confirmeEmetteur, bascule: demande.confirmeBascule },
     racines,
   });
-  const base = { id: demande.id, avertissements: a.avertissements, certificat: a.resume, actuel: enPlace };
+  const base = { ...base0, avertissements: a.avertissements, certificat: a.resume };
   if (!a.ok) return { ...base, etat: "refuse", raison: a.erreurs.join(" ; ") };
   if (a.resume.empreinte !== demande.empreinte) return { ...base, etat: "refuse", raison: "l'empreinte de la demande ne correspond pas au certificat déposé" };
   log("certificat valide", { empreinte: a.resume.empreinte, sujet: a.resume.sujet, emetteur: a.resume.emetteur, debut: a.resume.debut, fin: a.resume.fin, bascule: a.bascule, changementEmetteur: a.changementEmetteur });
+  return appliquer(ids, conf, demande, base, { fichiers: { fullchain: a.fullchain, cle: a.cle }, env: caddyEnvFichiers(conf.texte), tls: { tls: CERT_FILE, cle: KEY_FILE }, attendu: a.resume.empreinte });
+}
 
+/**
+ * Installation du certificat rendu par l'AD CS (ADR-010 § 5) : la clé est celle de la demande en attente (demande-ad/),
+ * jamais une clé venue de l'application ; la feuille doit porter exactement sa clé publique. Chaîne complétée par les
+ * autorités enregistrées, reconstruite depuis le DER.
+ */
+async function installerAd(ids, conf, demande, certTexte) {
+  const enPlace = await actuel(conf);
+  const base0 = { id: demande.id, type: demande.type, actuel: enPlace, avertissements: [], certificat: null };
+  const ko = refusConfiguration(conf);
+  if (ko) return { ...base0, etat: "refuse", raison: ko };
+  if (isIP(conf.domaine)) return { ...base0, etat: "refuse", raison: "adresse officielle en IP : la demande à l'AD exige un nom (relancer deploy/install.sh avec un nom de domaine)" };
+  try {
+    dossierDemandeAd();
+  } catch (e) {
+    return { ...base0, etat: "refuse", raison: e.message };
+  }
+  const info = lireInfoDemandeAd();
+  const cleBrute = info ? lireRoot(DEMANDE_AD_CLE) : null;
+  if (!info || !cleBrute) return { ...base0, etat: "refuse", raison: "aucune demande à l'AD en attente : la créer d'abord" };
+  const cle = createPrivateKey(cleBrute);
+  if (empreinteSpki(createPublicKey(cle)) !== info.empreinteSpki) return { ...base0, etat: "refuse", raison: "clé de la demande en attente incohérente : annuler la demande et en créer une nouvelle" };
+  const a = analyserAd({
+    certificat: certTexte,
+    spkiAttente: info.empreinteSpki,
+    spkiEnService: enPlace.empreinteSpki ?? null,
+    autorites: autoritesEnregistrees().map((x) => x.toString()),
+    domaine: conf.domaine,
+    aliases: conf.aliases,
+    actuel: { mode: conf.mode, emetteur: conf.mode === "fichiers" ? (resumeFichier()?.emetteur ?? null) : null },
+    confirmations: { emetteur: demande.confirmeEmetteur, bascule: demande.confirmeBascule },
+  });
+  const base = { ...base0, avertissements: a.avertissements, certificat: a.resume };
+  if (!a.ok) return { ...base, etat: "refuse", raison: a.erreurs.join(" ; ") };
+  if (a.resume.empreinte !== demande.empreinte) return { ...base, etat: "refuse", raison: "l'empreinte de la demande ne correspond pas au certificat déposé" };
+  log("certificat de l'AD valide", { empreinte: a.resume.empreinte, sujet: a.resume.sujet, emetteur: a.resume.emetteur, fin: a.resume.fin, empreinteSpki: info.empreinteSpki, autoriteUtilisee: a.autoriteUtilisee });
+  return appliquer(ids, conf, demande, base, {
+    fichiers: { fullchain: a.fullchain, cle: cle.export({ type: "pkcs8", format: "pem" }).toString() },
+    env: caddyEnvFichiers(conf.texte), tls: { tls: CERT_FILE, cle: KEY_FILE }, attendu: a.resume.empreinte,
+  });
+}
+
+/**
+ * Passage au mode local (autorité interne de Caddy, ADR-010 / décision du 2026-11-30) : seules les lignes VAEOM_TLS
+ * (« internal ») et VAEOM_TLS_KEY (vide) changent ; même sauvegarde, validation, contrôle et retour arrière que l'ADR-008.
+ */
+async function passerInterne(ids, conf, demande) {
+  const enPlace = await actuel(conf);
+  const base = { id: demande.id, type: demande.type, actuel: enPlace, avertissements: [], certificat: null };
+  const ko = refusConfiguration(conf);
+  if (ko) return { ...base, etat: "refuse", raison: ko };
+  if (conf.mode === "internal") return { ...base, etat: "refuse", raison: "le certificat local (autorité interne de Caddy) est déjà utilisé" };
+  if (demande.confirmeBascule !== true) return { ...base, etat: "refuse", raison: "passage au certificat local non confirmé" };
+  log("passage au certificat local", { depuis: conf.mode });
+  return appliquer(ids, conf, demande, base, { fichiers: null, env: caddyEnvInterne(conf.texte), tls: { tls: "internal", cle: "" }, attendu: deCaddyInterne });
+}
+
+/**
+ * Sauvegarde, changement, validation, rechargement, contrôles et retour arrière automatique (ADR-008), communs à
+ * l'installation d'un certificat (avec ou sans AD) et au passage au mode local (fichiers inchangés).
+ */
+async function appliquer(ids, conf, demande, base, cible) {
   // 1. Sauvegarde de la configuration en place (zone de root 0700).
   dossierRoot(CERT_DIR, 0o750);
   fs.chownSync(CERT_DIR, 0, ids.gidCaddy);
@@ -484,7 +755,7 @@ async function installer(ids, conf, demande, certTexte, cleTexte) {
     ecrireAtomique(`${PRECEDENT}/${F_CERT}`, ancienCert, 0o600, 0, 0);
     ecrireAtomique(`${PRECEDENT}/${F_CLE}`, ancienneCle, 0o600, 0, 0);
   }
-  const nouvelEnv = caddyEnvFichiers(conf.texte);
+  const nouvelEnv = cible.env;
   const envChange = nouvelEnv !== conf.texte;
   if (envChange) ecrireAtomique(`${PRECEDENT}/caddy.env`, conf.texte, 0o600, 0, 0);
   // Manifeste EN DERNIER, avant tout changement : sa présence (même identifiant que l'état « en_cours ») dit qu'une
@@ -515,23 +786,109 @@ async function installer(ids, conf, demande, certTexte, cleTexte) {
   };
 
   try {
-    // 2. Nouveaux fichiers (root:caddy 0640), fsync puis renommage atomique.
-    ecrireAtomique(CERT_FILE, a.fullchain, 0o640, 0, ids.gidCaddy);
-    ecrireAtomique(KEY_FILE, a.cle, 0o640, 0, ids.gidCaddy);
-    // 3. Passage au mode « fichiers » : valeurs FIXES, anciennes lignes gardées dans precedent/caddy.env.
+    // 2. Nouveaux fichiers (root:caddy 0640), fsync puis renommage atomique. Mode local : fichiers inchangés.
+    if (cible.fichiers) {
+      ecrireAtomique(CERT_FILE, cible.fichiers.fullchain, 0o640, 0, ids.gidCaddy);
+      ecrireAtomique(KEY_FILE, cible.fichiers.cle, 0o640, 0, ids.gidCaddy);
+    }
+    // 3. Lignes VAEOM_TLS / VAEOM_TLS_KEY : valeurs FIXES, anciennes lignes gardées dans precedent/caddy.env.
     if (envChange) ecrireAtomique(CADDY_ENV, nouvelEnv, 0o640, 0, ids.gidCaddy);
     // 4. Validation de la configuration, puis rechargement.
-    if (!(await caddyValide(conf))) return await retour("configuration Caddy refusée par « caddy validate »");
+    if (!(await caddyValide(conf, cible.tls))) return await retour("configuration Caddy refusée par « caddy validate »");
     const r = await recharger();
     if (!r.ok) return await retour("rechargement de Caddy en échec");
     // 5. Contrôles.
-    const ko = await controler(conf.domaine, a.resume.empreinte);
+    const ko = await controler(conf.domaine, cible.attendu);
     if (ko) return await retour(ko);
   } catch (e) {
     return await retour(`erreur pendant l'installation : ${String(e?.message ?? e).slice(0, 200)}`);
   }
   // Sauvegarde effacée par main() APRÈS l'écriture de l'état final (une interruption avant reste ainsi réparable).
-  return { ...base, etat: "installe", raison: null, actuel: await actuel(lireConf()) };
+  const apres = await actuel(lireConf());
+  return { ...base, etat: "installe", raison: null, certificat: base.certificat ?? apres.certificat, actuel: apres };
+}
+
+/** Création de la demande à l'AD (ADR-010 § 1 à 3) : nouvelle clé (node:crypto), demande PKCS#10 encodée en DER. */
+function creerDemandeAd(ids, conf, demande, enPlace) {
+  const base = { id: demande.id, type: demande.type, actuel: enPlace, avertissements: [], certificat: null };
+  try {
+    dossierDemandeAd();
+    if (lireInfoDemandeAd() || fs.existsSync(DEMANDE_AD_CLE)) throw new Refus("une demande à l'AD est déjà en attente : l'annuler d'abord");
+    // Noms revalidés ICI avec l'adresse officielle lue par root (jamais celle de la demande).
+    const noms = validerNoms({ cn: demande.cn, san: demande.san.map((e) => e.valeur) }, conf.domaine);
+    const { privateKey, publicKey } = genererCle(demande.algo);
+    const csr = creerCsr({ privee: privateKey, publique: publicKey, ...noms });
+    // Clé d'abord (0600, root), puis le résumé, puis la demande publiée : une création interrompue est effacée au passage suivant.
+    ecrireAtomique(DEMANDE_AD_CLE, privateKey.export({ type: "pkcs8", format: "pem" }).toString(), 0o600, 0, 0);
+    const creee = new Date();
+    const info = { creee: creee.toISOString(), expire: new Date(creee.getTime() + DEMANDE_AD_JOURS * JOUR).toISOString(), cn: noms.cn, san: noms.san, algo: demande.algo, empreinteSpki: csr.empreinteSpki };
+    ecrireAtomique(DEMANDE_AD_INFO, JSON.stringify(info), 0o600, 0, 0);
+    ecrireAtomique(DEMANDE_AD_CSR, csr.pem, 0o640, 0, ids.gidVaeom);
+    log("demande à l'AD créée", { cn: info.cn, san: info.san.map((e) => `${e.type}:${e.valeur}`), algo: info.algo, empreinteSpki: info.empreinteSpki, expire: info.expire });
+    return { ...base, etat: "demande_creee", raison: null };
+  } catch (e) {
+    if (e instanceof Refus || e instanceof ErreurCert) return { ...base, etat: "refuse", raison: e.message };
+    throw e;
+  }
+}
+
+/** Annulation : seulement la demande visée (empreinte SPKI) ; clé écrasée puis effacée. */
+function annulerDemandeAd(conf, demande, enPlace) {
+  const base = { id: demande.id, type: demande.type, actuel: enPlace, avertissements: [], certificat: null };
+  const info = lireInfoDemandeAd();
+  if (!info) return { ...base, etat: "refuse", raison: "aucune demande à l'AD en attente" };
+  if (info.empreinteSpki !== demande.empreinteSpki) return { ...base, etat: "refuse", raison: "la demande visée n'est plus celle en attente" };
+  effacerDemandeAd("annulée");
+  return { ...base, etat: "demande_annulee", raison: null };
+}
+
+/**
+ * Autorités de l'entreprise (ADR-010 § 6) : ajout (un seul bloc CERTIFICATE, empreinte confirmée, CA:TRUE, keyCertSign,
+ * algorithmes, non expirée, 5 au plus) ou retrait. Stockées dans autorites.pem (root:vaeom 0640), reconstruites depuis
+ * le DER ; jamais dans le magasin de confiance du système.
+ */
+function gererAutorite(ids, demande, certTexte, enPlace) {
+  const base = { id: demande.id, type: demande.type, actuel: enPlace, avertissements: [], certificat: null };
+  const valides = autoritesEnregistrees();
+  if (demande.action === "retirer") {
+    const visee = valides.find((x) => x.fingerprint256 === demande.empreinte);
+    if (!visee) return { ...base, etat: "refuse", raison: "autorité inconnue (déjà retirée ?)" };
+    ecrireAtomique(AUTORITES, pemCertificats(valides.filter((x) => x !== visee)), 0o640, 0, ids.gidVaeom);
+    log("autorité de l'entreprise retirée", { empreinte: visee.fingerprint256, sujet: resumer(visee).sujet });
+    return { ...base, etat: "autorite_retiree", raison: null, certificat: resumer(visee) };
+  }
+  let x;
+  try {
+    const { blocs } = blocsPem(certTexte, "autorité");
+    if (blocs.length !== 1 || blocs[0].type !== "CERTIFICATE" || blocs[0].entetes) throw new ErreurCert("un seul certificat d'autorité attendu");
+    x = new X509Certificate(blocs[0].der);
+  } catch (e) {
+    return { ...base, etat: "refuse", raison: e instanceof ErreurCert ? e.message : "certificat d'autorité illisible" };
+  }
+  const resume = resumer(x);
+  if (x.fingerprint256 !== demande.empreinte) return { ...base, certificat: resume, etat: "refuse", raison: "l'empreinte confirmée n'est pas celle du certificat déposé" };
+  const raisons = verifierAutorite(x);
+  if (raisons.length) return { ...base, certificat: resume, etat: "refuse", raison: `autorité refusée : ${raisons.join(" ; ")}` };
+  if (valides.some((v) => v.fingerprint256 === x.fingerprint256)) return { ...base, certificat: resume, etat: "refuse", raison: "autorité déjà enregistrée" };
+  if (valides.length >= AUTORITES_MAX) return { ...base, certificat: resume, etat: "refuse", raison: `${AUTORITES_MAX} autorités au plus : en retirer une d'abord` };
+  ecrireAtomique(AUTORITES, pemCertificats([...valides, x]), 0o640, 0, ids.gidVaeom);
+  log("autorité de l'entreprise ajoutée", { empreinte: x.fingerprint256, sujet: resume.sujet, fin: resume.fin });
+  return { ...base, etat: "autorite_ajoutee", raison: null, certificat: resume };
+}
+
+/** Fichiers attendus dans la zone d'attente pour chaque type de demande (aucune clé hors du dépôt ADR-008). Exporté pour les tests. */
+export function attendus(demande) {
+  if (demande.type === "installer") return { cert: true, cle: true };
+  if (demande.type === "installer_ad") return { cert: true, cle: false };
+  if (demande.type === "autorite") return { cert: demande.action === "ajouter", cle: false };
+  return { cert: false, cle: false };
+}
+
+/** Après le passage au mode local réussi : le certificat fourni (et sa clé) ne sert plus, il est effacé. */
+function effacerFichiersFournis() {
+  effacerSecret(KEY_FILE);
+  fs.rmSync(CERT_FILE, { force: true });
+  log("passage au certificat local : ancien certificat fourni et sa clé effacés de /etc/caddy/certs");
 }
 
 /** Sauvegarde effacée (ancienne clé comprise) : appelé quand la configuration en service est connue et stable. */
@@ -561,7 +918,7 @@ async function reprendre(ids, precedent) {
   const plan = planReprise(precedent, manifeste);
   if (!plan) return;
   log("reprise après interruption", { id: plan.id, restaurer: !!plan.restaurer });
-  const base = { id: plan.id, avertissements: [], certificat: precedent.certificat ?? null };
+  const base = { id: plan.id, type: typeof precedent.type === "string" ? precedent.type : "installer", avertissements: [], certificat: precedent.certificat ?? null };
   let etat = { ...base, etat: "retour_arriere", raison: plan.raison };
   if (plan.restaurer) {
     try {
@@ -612,26 +969,42 @@ async function main() {
     const precedent = lireEtat();
     if (precedent?.etat === "en_cours") await reprendre(ids, precedent);
     else if (precedent?.etat !== "echec_critique") viderPrecedent(); // sauvegarde laissée par une version antérieure
-    // 2. Demande en attente, ou relevé du certificat en place.
+    // 2. Demande à l'AD : restes, expiration (30 jours), effacement d'une demande déjà installée (APRÈS la reprise,
+    // qui a pu remettre l'ancienne clé en service).
+    const expiree = entretenirDemandeAd();
+    const expiration = expiree ? { demandeAdExpiree: expiree } : {};
+    // 3. Demande en attente, ou relevé du certificat en place.
     const t = await traiter(ids);
     if (t.rien) {
       const avant = lireEtat();
-      ecrireEtat({ etat: avant?.etat ?? "aucune", id: avant?.id ?? null, raison: avant?.raison ?? null, avertissements: avant?.avertissements ?? [], certificat: avant?.certificat ?? null, actuel: await actuel(t.conf) }, ids.gidVaeom);
+      ecrireEtat({ etat: avant?.etat ?? "aucune", type: avant?.type ?? "installer", id: avant?.id ?? null, raison: avant?.raison ?? null, avertissements: avant?.avertissements ?? [], certificat: avant?.certificat ?? null, actuel: await actuel(t.conf), ...expiration }, ids.gidVaeom);
       log("relevé du certificat en place effectué");
       return;
     }
     let etat;
     if (t.refus) {
-      etat = { etat: "refuse", id: t.demande?.id ?? null, raison: t.refus, avertissements: [], certificat: null, actuel: t.conf ? await actuel(t.conf) : (lireEtat()?.actuel ?? null) };
+      etat = { etat: "refuse", type: t.demande?.type ?? "installer", id: t.demande?.id ?? null, raison: t.refus, avertissements: [], certificat: null, actuel: t.conf ? await actuel(t.conf) : (lireEtat()?.actuel ?? null) };
     } else {
-      etat = await installer(ids, t.conf, t.demande, t.certTexte, t.cleTexte);
+      const d = t.demande;
+      if (d.type === "installer") etat = await installer(ids, t.conf, d, t.certTexte, t.cleTexte);
+      else if (d.type === "installer_ad") etat = await installerAd(ids, t.conf, d, t.certTexte);
+      else if (d.type === "interne") etat = await passerInterne(ids, t.conf, d);
+      else if (d.type === "creer_demande_ad") etat = creerDemandeAd(ids, t.conf, d, await actuel(t.conf));
+      else if (d.type === "annuler_demande_ad") etat = annulerDemandeAd(t.conf, d, await actuel(t.conf));
+      else etat = gererAutorite(ids, d, t.certTexte, await actuel(t.conf));
       if (!etat.actuel) etat.actuel = await actuel(lireConf());
     }
-    ecrireEtat(etat, ids.gidVaeom);
-    log(`résultat : ${etat.etat}`, { id: etat.id ?? null, raison: etat.raison ?? null, empreinte: etat.certificat?.empreinte ?? null, fin: etat.certificat?.fin ?? null });
+    ecrireEtat({ ...etat, ...expiration }, ids.gidVaeom);
+    log(`résultat : ${etat.etat}`, { type: etat.type ?? null, id: etat.id ?? null, raison: etat.raison ?? null, empreinte: etat.certificat?.empreinte ?? null, fin: etat.certificat?.fin ?? null });
     // État final écrit : la sauvegarde (ancienne clé comprise) n'a plus d'usage, sauf après un échec critique.
     if (etat.etat === "echec_critique") process.exitCode = 2;
     else viderPrecedent();
+    if (etat.etat === "installe" && etat.type === "installer_ad") {
+      // Dernier contrôle passé, sauvegarde effacée : la clé en attente (désormais en service) est effacée de demande-ad/.
+      entretenirDemandeAd();
+      ecrireEtat({ ...etat, ...expiration }, ids.gidVaeom);
+    }
+    if (etat.etat === "installe" && etat.type === "interne") effacerFichiersFournis();
   } catch (e) {
     // Erreur imprévue : jamais d'état « en_cours » laissé derrière soi ; la configuration d'avant est restaurée si la
     // sauvegarde de cette demande existe (même chemin qu'une reprise après interruption).
@@ -642,7 +1015,7 @@ async function main() {
     } catch {
       try {
         const precedent = lireEtat();
-        if (precedent?.etat === "en_cours") ecrireEtat({ etat: "refuse", id: precedent.id ?? null, raison: "erreur interne du composant d'installation (journalctl -u vaeom-certs)", avertissements: [], certificat: null, actuel: precedent?.actuel ?? null }, ids.gidVaeom);
+        if (precedent?.etat === "en_cours") ecrireEtat({ etat: "refuse", type: precedent.type ?? "installer", id: precedent.id ?? null, raison: "erreur interne du composant d'installation (journalctl -u vaeom-certs)", avertissements: [], certificat: null, actuel: precedent?.actuel ?? null }, ids.gidVaeom);
       } catch {
         // État impossible à écrire : la cause est dans le journal.
       }

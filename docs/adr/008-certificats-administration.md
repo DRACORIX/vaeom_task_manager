@@ -2,6 +2,8 @@
 
 ## Statut
 **Acceptée** (2026-11-26), après validation humaine des points ouverts (voir « Décisions » ci-dessous). Proposée le 2026-11-25.
+Prolongée par l'[ADR-010](010-demande-de-certificat-ad-cs.md) (2026-11-30) : demande à l'AD CS, mode local, autorités de
+l'entreprise, champ `type` dans la demande (sans `type` : la demande décrite ici, inchangée).
 
 Implémentation : `deploy/certs/verif.mjs` (validations 2 à 9, module sans dépendance partagé par root et l'application),
 `deploy/certs/vaeom-certs.mjs` (composant root), `deploy/systemd/vaeom-certs.{service,path}`, `deploy/install.sh`,

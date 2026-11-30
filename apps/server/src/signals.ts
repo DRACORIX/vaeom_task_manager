@@ -129,6 +129,12 @@ function planFor(db: Db, req: FastifyRequest): Plan | null {
   const uid = req.user?.id;
   if (!uid) return null;
 
+  // ── Certificat (administrateurs seulement) : dépôt, demande à l'AD, annulation, mode local, autorités. Les aperçus
+  // (analyse, vérification des noms) n'écrivent rien et ne signalent rien. ──
+  if (url.startsWith("/api/admin/certificat") && req.method !== "GET" && !url.endsWith("/analyse") && !url.endsWith("/verifier")) {
+    return { before: {}, after: () => ({ certificat: activeAdmins(db) }) };
+  }
+
   // ── Tâches : création, modification, statut, déplacement, attribution, liste, archivage, restauration, suppression ──
   if (url === "/api/tasks" && req.method === "POST") {
     return { before: {}, after: (body) => ({ tasks: concernedBy(db, [ids((body as { id?: unknown } | null)?.id)].filter((x): x is number => x !== null)) }) };

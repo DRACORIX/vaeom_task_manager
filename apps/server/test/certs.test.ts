@@ -158,12 +158,13 @@ describe("demande et caddy.env (composant root)", () => {
   const ok = { id: "a".repeat(32), at: new Date().toISOString(), empreinte: `${"AB:".repeat(31)}AB`, confirmeEmetteur: false, confirmeBascule: false };
 
   it("demande : exactement les champs attendus, rien d'autre (aucun chemin, domaine ni commande)", () => {
-    expect(lireDemande(JSON.stringify(ok))).toEqual(ok);
+    // ADR-010 : le type « installer » (absent du fichier, compatibilité ADR-008) est ajouté à la lecture.
+    expect(lireDemande(JSON.stringify(ok))).toEqual({ type: "installer", ...ok });
     expect(() => lireDemande(JSON.stringify({ ...ok, chemin: "/etc/shadow" }))).toThrow("champs inattendus");
     expect(() => lireDemande(JSON.stringify({ ...ok, id: "../../x" }))).toThrow("identifiant");
     expect(() => lireDemande(JSON.stringify({ ...ok, confirmeBascule: "oui" }))).toThrow("confirmations");
     expect(() => lireDemande(JSON.stringify({ ...ok, empreinte: "x" }))).toThrow("empreinte");
-    expect(() => lireDemande(`${JSON.stringify(ok)}${" ".repeat(1100)}`)).toThrow("trop longue");
+    expect(() => lireDemande(`${JSON.stringify(ok)}${" ".repeat(8200)}`)).toThrow("trop longue");
     expect(() => lireDemande("[]")).toThrow();
     expect(() => lireDemande("{")).toThrow("illisible");
   });

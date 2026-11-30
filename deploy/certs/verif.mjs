@@ -1,15 +1,25 @@
-// Vaeom Task Manager : validation d'un certificat TLS déposé depuis l'administration (ADR-008, validations 2 à 9).
+// Vaeom Task Manager : validation d'un certificat TLS déposé depuis l'administration (ADR-008, validations 2 à 9), et
+// demande de certificat à l'autorité de l'AD (ADR-010 : noms, encodeur DER de la demande PKCS#10, appariement).
 // Module SANS dépendance (node:crypto seulement), partagé par :
 //   - le composant root vaeom-certs.mjs (installé par deploy/install.sh dans /usr/local/libexec/vaeom-certs/), qui fait foi ;
 //   - l'application (compte vaeom), pour un aperçu immédiat dans l'interface, sans aucune autorité.
 // Aucune entrée/sortie ici : uniquement des calculs sur des chaînes reçues, testables partout (vitest sous Windows compris).
 // Aucun appel à un programme externe, aucune évaluation de contenu, aucun chemin venu de l'extérieur.
 import { Buffer } from "node:buffer";
-import { X509Certificate, createPrivateKey, createPublicKey } from "node:crypto";
+import { X509Certificate, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { isIP } from "node:net";
+import { URL, domainToASCII } from "node:url";
 
-/** Plafonds (ADR-008, validation 2). */
-export const LIMITES = Object.freeze({ certificats: 64 * 1024, nbCertificats: 10, cle: 16 * 1024, demande: 1024 });
+/**
+ * Plafonds (ADR-008, validation 2). Demande : 8 Kio depuis l'ADR-010 (une demande à l'AD porte jusqu'à 20 noms).
+ */
+export const LIMITES = Object.freeze({ certificats: 64 * 1024, nbCertificats: 10, cle: 16 * 1024, demande: 8 * 1024 });
+/** Fonctions offertes par le composant root, publiées dans etat.json : 3 = demande à l'AD CS, mode local, autorités (ADR-010). */
+export const COMPOSANT_VERSION = 3;
+/** Autorités de l'entreprise enregistrées : 5 au plus (ADR-010 § 6). */
+export const AUTORITES_MAX = 5;
+/** Durée de vie d'une demande à l'AD en attente (ADR-010 § 3). */
+export const DEMANDE_AD_JOURS = 30;
 /** Validité restante minimale (refus en deçà), seuil d'avertissement, avance d'horloge tolérée sur notBefore. */
 export const VALIDITE_MIN_JOURS = 7;
 export const AVERTIR_JOURS = 30;
@@ -164,7 +174,6 @@ export function analyser(p) {
   const erreurs = [];
   const avertissements = [];
   const res = { ok: false, erreurs, avertissements, resume: null, chaine: [], fullchain: null, cle: null, changementEmetteur: false, bascule: false };
-  const maintenant = p.maintenant ?? new Date();
   const certTexte = typeof p.certificat === "string" ? p.certificat : "";
   const chaineTexte = typeof p.chaine === "string" ? p.chaine : "";
   const cleTexte = typeof p.cle === "string" ? p.cle : "";
@@ -214,15 +223,8 @@ export function analyser(p) {
     return res;
   }
 
-  const x509 = [];
-  for (const der of certs) {
-    try {
-      x509.push(new X509Certificate(der));
-    } catch {
-      erreurs.push("certificat illisible (X.509 attendu)");
-      return res;
-    }
-  }
+  const x509 = lireX509(certs, erreurs);
+  if (!x509) return res;
 
   // 5. Correspondance : la feuille est le certificat dont la clé publique est celle de la clé privée.
   const pub = spki(createPublicKey(cle));
@@ -231,25 +233,83 @@ export function analyser(p) {
     erreurs.push("la clé privée ne correspond à aucun certificat déposé");
     return res;
   }
+  const { ordre } = verifierFeuille(res, x509, feuilleIdx, p, { cleFeuille: cle });
+
+  if (erreurs.length === 0) {
+    res.ok = true;
+    // Fichiers reconstruits depuis le DER : rien du texte déposé (hors blocs, en-têtes) n'atteint Caddy.
+    res.fullchain = ordre.map((x) => pem("CERTIFICATE", x.raw)).join("");
+    res.cle = cle.export({ type: "pkcs8", format: "pem" }).toString();
+  }
+  return res;
+}
+
+/** Certificats X.509 analysés par node:crypto (OpenSSL), un par un ; null (et erreur) si l'un est illisible. */
+function lireX509(ders, erreurs) {
+  const x509 = [];
+  for (const der of ders) {
+    try {
+      x509.push(new X509Certificate(der));
+    } catch {
+      erreurs.push("certificat illisible (X.509 attendu)");
+      return null;
+    }
+  }
+  return x509;
+}
+
+/** Description courte d'une clé publique : « RSA 3072 bits », « ECDSA P-256 »… (affichage seulement). */
+export function decrireCle(k) {
+  const d = k.asymmetricKeyDetails ?? {};
+  if (k.asymmetricKeyType === "rsa") return `RSA ${d.modulusLength ?? "?"} bits`;
+  if (k.asymmetricKeyType === "ec") return { prime256v1: "ECDSA P-256", secp384r1: "ECDSA P-384", secp521r1: "ECDSA P-521" }[d.namedCurve ?? ""] ?? `ECDSA ${d.namedCurve ?? "?"}`;
+  return String(k.asymmetricKeyType ?? "inconnu").toUpperCase();
+}
+
+/**
+ * Validations 4 et 6 à 9, communes au dépôt avec clé (ADR-008) et au dépôt d'un certificat de l'AD (ADR-010).
+ * `autorites` (parcours AD) : autorités de l'entreprise enregistrées, utilisées seulement pour compléter la chaîne.
+ * @returns {{ ordre: X509Certificate[], autoriteUtilisee: boolean }}
+ */
+function verifierFeuille(res, x509, feuilleIdx, p, opts) {
+  const { erreurs, avertissements } = res;
+  const ad = !!opts.ad;
+  const maintenant = p.maintenant ?? new Date();
   const feuille = x509[feuilleIdx];
   res.resume = resumer(feuille);
 
-  // 6. Chaîne : feuille en premier, chaque certificat signé par le suivant ; remise dans l'ordre si besoin.
+  // 6. Chaîne : feuille en premier, chaque certificat signé par le suivant ; remise dans l'ordre si besoin. Parcours AD :
+  // une autorité enregistrée complète la chaîne quand le fichier déposé ne la contient pas.
   const restants = x509.filter((_, i) => i !== feuilleIdx);
+  const magasin = [...(opts.autorites ?? [])];
   const ordre = [feuille];
+  let autoriteUtilisee = false;
   for (;;) {
     const cur = ordre[ordre.length - 1];
-    if (autoSigne(cur)) break;
+    if (autoSigne(cur) || ordre.length > LIMITES.nbCertificats + AUTORITES_MAX) break;
     const i = restants.findIndex((c) => signePar(cur, c));
-    if (i < 0) break;
-    ordre.push(restants.splice(i, 1)[0]);
+    if (i >= 0) {
+      ordre.push(restants.splice(i, 1)[0]);
+      continue;
+    }
+    const k = magasin.findIndex((c) => signePar(cur, c));
+    if (k < 0) break;
+    ordre.push(magasin.splice(k, 1)[0]);
+    autoriteUtilisee = true;
   }
   if (restants.length) erreurs.push(`chaîne : ${restants.length} certificat(s) sans lien avec le certificat du serveur (doublon ou autre chaîne)`);
-  if (ordre.some((x, i) => x !== x509[i])) avertissements.push("chaîne remise dans l'ordre (certificat du serveur d'abord, puis chaque autorité)");
+  if (ordre.filter((x) => x509.includes(x)).some((x, i) => x !== x509[i])) avertissements.push("chaîne remise dans l'ordre (certificat du serveur d'abord, puis chaque autorité)");
   res.chaine = ordre.map(resumer);
+  const complete = autoSigne(ordre[ordre.length - 1]);
+  if (ad) {
+    res.chaineComplete = complete && ordre.length > 1;
+    res.autoriteUtilisee = autoriteUtilisee;
+    res.algoCle = decrireCle(feuille.publicKey);
+    if (!res.chaineComplete) erreurs.push("chaîne incomplète : l'autorité qui a signé ce certificat manque. Déposez la chaîne de certificats (.p7b) en Base 64, ou enregistrez l'autorité de l'entreprise");
+  }
 
   // 4. Algorithmes : clé de la feuille, clés et signatures de la chaîne (la signature d'une racine auto-signée ne compte pas).
-  const kf = cleAcceptee(cle, true);
+  const kf = cleAcceptee(opts.cleFeuille ?? feuille.publicKey, true);
   if (kf) erreurs.push(`clé du certificat : ${kf}`);
   ordre.forEach((x, i) => {
     if (i > 0) {
@@ -259,8 +319,8 @@ export function analyser(p) {
     if (!(i > 0 && autoSigne(x)) && sigFaible(x)) erreurs.push(`${i === 0 ? "certificat" : `autorité « ${resumer(x).sujet} »`} : signature ${x.signatureAlgorithm ?? "faible"} refusée (SHA-1 et MD5 interdits)`);
   });
 
-  // Confiance du magasin système : avertissement seulement (autorités d'entreprise courantes).
-  if (Array.isArray(p.racines)) {
+  // Confiance du magasin système : avertissement seulement (autorités d'entreprise courantes). Sans objet pour l'AD.
+  if (!ad && Array.isArray(p.racines)) {
     const dernier = ordre[ordre.length - 1];
     let connue = false;
     for (const r of p.racines) {
@@ -302,10 +362,16 @@ export function analyser(p) {
     }
   }
 
-  // 9. Usage : pas une autorité ; si l'usage étendu est présent, il contient serverAuth.
+  // 9. Usage : pas une autorité ; si l'usage étendu est présent, il contient serverAuth. Parcours AD : message dédié au
+  // modèle « Utilisateur » (pas de serverAuth, ou SAN avec une adresse e-mail ou un UPN).
   if (feuille.ca) erreurs.push("certificat d'autorité (CA:TRUE) : un certificat de serveur est attendu");
   const eku = feuille.keyUsage;
-  if (Array.isArray(eku) && !eku.includes(OID_SERVER_AUTH)) erreurs.push("usage étendu sans « serverAuth » : certificat non prévu pour un serveur web");
+  const sansServerAuth = Array.isArray(eku) && !eku.includes(OID_SERVER_AUTH);
+  if (ad && (sansServerAuth || /(^|, )(email|othername):/i.test(feuille.subjectAltName ?? ""))) {
+    erreurs.push("certificat émis avec le mauvais modèle (« Utilisateur ») : redemandez avec le modèle « Serveur Web », et faites révoquer celui-ci par l'administrateur de l'AD");
+  } else if (sansServerAuth) {
+    erreurs.push("usage étendu sans « serverAuth » : certificat non prévu pour un serveur web");
+  }
 
   // Changements à confirmer (décisions de l'ADR-008) : autre émetteur, passage au mode « fichiers ».
   const actuel = p.actuel ?? null;
@@ -322,19 +388,399 @@ export function analyser(p) {
       else avertissements.push(`passage du mode « ${actuel.mode} » au certificat fourni : confirmé`);
     }
   }
+  return { ordre, autoriteUtilisee };
+}
 
+/** Empreinte SHA-256 de la clé publique (SPKI DER), au format des empreintes de certificat (« AB:CD:… »). */
+export function empreinteSpki(k) {
+  return createHash("sha256").update(spki(k)).digest("hex").toUpperCase().replace(/(..)(?!$)/g, "$1:");
+}
+
+/**
+ * Dépôt d'un certificat rendu par l'AD CS (ADR-010 § 5) : AUCUNE clé ; la feuille est le certificat dont la clé publique
+ * est celle de la demande en attente (empreinte SPKI). Les fichiers DER et PKCS#7 ont déjà été convertis en blocs PEM
+ * CERTIFICATE par l'application (V2) : ce code ne lit que des certificats X.509, un par un. Ne lève jamais.
+ * @param {object} p
+ * @param {string} p.certificat      blocs PEM CERTIFICATE (feuille, et chaîne éventuelle)
+ * @param {string|null} p.spkiAttente empreinte SPKI de la demande en attente (null : aucune)
+ * @param {string|null} [p.spkiEnService] empreinte SPKI de la clé du certificat en service (message d'aide)
+ * @param {string[]} [p.autorites]   autorités de l'entreprise enregistrées (PEM)
+ * @param {string} p.domaine
+ * @param {string[]} [p.aliases]
+ * @param {Date} [p.maintenant]
+ * @param {{ mode: string, emetteur: string | null } | null} [p.actuel]
+ * @param {{ emetteur?: boolean, bascule?: boolean }} [p.confirmations]
+ */
+export function analyserAd(p) {
+  const erreurs = [];
+  const avertissements = [];
+  const res = {
+    ok: false, erreurs, avertissements, resume: null, chaine: [], fullchain: null, cle: null, changementEmetteur: false, bascule: false,
+    correspond: false, chaineComplete: false, autoriteUtilisee: false, algoCle: null, autoritesDuFichier: [],
+  };
+  const texte = typeof p.certificat === "string" ? p.certificat : "";
+  if (Buffer.byteLength(texte) > LIMITES.certificats) {
+    erreurs.push(`certificat et chaîne : ${LIMITES.certificats / 1024} Kio au plus`);
+    return res;
+  }
+  const certs = [];
+  try {
+    const { blocs } = blocsPem(texte, "certificat");
+    for (const b of blocs) {
+      if (TYPES_CLE.has(b.type) || b.type === "ENCRYPTED PRIVATE KEY") throw new ErreurCert("clé privée refusée : dans ce parcours, la clé reste sur le serveur");
+      if (b.type !== "CERTIFICATE" || b.entetes) throw new ErreurCert(`bloc « ${b.type} » refusé (seuls les blocs CERTIFICATE sont acceptés)`);
+      certs.push(b.der);
+    }
+    if (certs.length === 0) throw new ErreurCert("aucun certificat");
+    if (certs.length > LIMITES.nbCertificats) throw new ErreurCert(`chaîne : ${LIMITES.nbCertificats} certificats au plus`);
+  } catch (e) {
+    erreurs.push(e instanceof ErreurCert ? e.message : "fichier illisible");
+    return res;
+  }
+  const x509 = lireX509(certs, erreurs);
+  if (!x509) return res;
+  const autorites = [];
+  for (const a of p.autorites ?? []) {
+    try {
+      const x = new X509Certificate(a);
+      if (verifierAutorite(x, p.maintenant).length === 0) autorites.push(x);
+    } catch {
+      // Autorité enregistrée illisible : ignorée (root la signale à chaque relevé).
+    }
+  }
+  // Autorités du fichier (.p7b) : proposées à l'enregistrement, jamais enregistrées automatiquement.
+  const connues = new Set(autorites.map((a) => a.fingerprint256));
+  res.autoritesDuFichier = x509.filter((x) => x.ca).map((x) => ({ ...resumer(x), enregistree: connues.has(x.fingerprint256), erreurs: verifierAutorite(x, p.maintenant) }));
+
+  const attente = typeof p.spkiAttente === "string" ? p.spkiAttente : null;
+  let feuilleIdx = attente ? x509.findIndex((x) => empreinteSpki(x.publicKey) === attente) : -1;
+  if (feuilleIdx < 0) {
+    const candidat = x509.find((x) => !x.ca);
+    if (!candidat) erreurs.push("ce fichier ne contient que des autorités, pas le certificat du serveur");
+    else if (!attente) erreurs.push("aucune demande en attente : créez d'abord la demande (étape 1)");
+    else if (p.spkiEnService && empreinteSpki(candidat.publicKey) === p.spkiEnService) erreurs.push("ce certificat ne correspond pas à la demande en attente : c'est celui déjà en service (ancien certificat)");
+    else erreurs.push("ce certificat ne correspond pas à la demande en attente : il vient d'une autre demande (ancienne, ou faite sur un poste)");
+    if (candidat) res.resume = resumer(candidat);
+    // Vérifications quand même, pour tout dire d'un coup (le refus reste acquis).
+    if (candidat) verifierFeuille(res, x509, x509.indexOf(candidat), p, { ad: true, autorites });
+    return res;
+  }
+  res.correspond = true;
+  const { ordre } = verifierFeuille(res, x509, feuilleIdx, p, { ad: true, autorites });
   if (erreurs.length === 0) {
     res.ok = true;
-    // Fichiers reconstruits depuis le DER : rien du texte déposé (hors blocs, en-têtes) n'atteint Caddy.
     res.fullchain = ordre.map((x) => pem("CERTIFICATE", x.raw)).join("");
-    res.cle = cle.export({ type: "pkcs8", format: "pem" }).toString();
   }
   return res;
 }
 
+const OID_KEY_USAGE = Buffer.from([0x55, 0x1d, 0x0f]); // 2.5.29.15
+
 /**
- * Demande déposée par l'application : {"id","at","empreinte","confirmeEmetteur","confirmeBascule"}, rien d'autre
- * (aucun chemin, aucune commande, aucun nom de domaine). Lève ErreurCert si la forme n'est pas exactement celle-là.
+ * Bit keyCertSign de l'extension keyUsage d'un certificat DÉJÀ accepté par X509Certificate (node:crypto) : null si
+ * l'extension est absente. Lecture bornée par derLire (aucune récursion), sur le DER que OpenSSL vient d'analyser.
+ * @param {Buffer} raw
+ */
+export function signeCertificats(raw) {
+  const cert = derLire(raw, 0, raw.length);
+  if (cert.tag !== 0x30 || cert.fin !== raw.length) throw new ErreurCert("certificat : structure inattendue");
+  const tbs = derEnfants(raw, cert)[0];
+  if (!tbs || tbs.tag !== 0x30) throw new ErreurCert("certificat : structure inattendue");
+  const ext = derEnfants(raw, tbs).find((e) => e.tag === 0xa3);
+  if (!ext) return null;
+  const liste = derEnfants(raw, ext)[0];
+  if (!liste || liste.tag !== 0x30) throw new ErreurCert("certificat : extensions illisibles");
+  for (const e of derEnfants(raw, liste)) {
+    const champs = derEnfants(raw, e);
+    const oid = champs[0];
+    if (!oid || oid.tag !== 0x06 || !raw.subarray(oid.contenu, oid.fin).equals(OID_KEY_USAGE)) continue;
+    const valeur = champs[champs.length - 1];
+    if (valeur.tag !== 0x04) throw new ErreurCert("keyUsage illisible");
+    const bits = derLire(raw, valeur.contenu, valeur.fin);
+    if (bits.tag !== 0x03 || bits.fin - bits.contenu < 2) return false;
+    return (raw[bits.contenu + 1] & 0x04) !== 0; // bit 5 (keyCertSign), numéroté depuis le bit de poids fort
+  }
+  return null;
+}
+
+/**
+ * Autorité de l'entreprise acceptable (ADR-010 § 6) : CA:TRUE, keyUsage présent avec keyCertSign, clé et signature
+ * acceptées (règles de la chaîne de l'ADR-008), non expirée. Liste des raisons de refus (vide : acceptée).
+ * @param {X509Certificate} x
+ * @param {Date} [maintenant]
+ */
+export function verifierAutorite(x, maintenant = new Date()) {
+  const r = [];
+  if (!x.ca) r.push("ce n'est pas une autorité (CA:TRUE absent)");
+  let ku;
+  try {
+    ku = signeCertificats(x.raw);
+  } catch {
+    ku = false;
+  }
+  if (ku !== true) r.push("usage « signature de certificats » (keyCertSign) absent");
+  const k = cleAcceptee(x.publicKey, false);
+  if (k) r.push(k);
+  if (!autoSigne(x) && sigFaible(x)) r.push(`signature ${x.signatureAlgorithm ?? "faible"} refusée`);
+  if (x.validToDate.getTime() <= maintenant.getTime()) r.push("autorité expirée");
+  return r;
+}
+
+/**
+ * Magasin des autorités de l'entreprise (autorites.pem, écrit par root) : blocs CERTIFICATE seulement, 5 au plus,
+ * chacun revérifié à chaque lecture. Les autorités refusées sont rendues à part (signalées, jamais utilisées).
+ * @param {string} texte
+ */
+export function lireAutorites(texte) {
+  const valides = [];
+  const refusees = [];
+  if (!texte || !texte.trim()) return { valides, refusees };
+  const { blocs } = blocsPem(texte, "autorités");
+  for (const b of blocs.slice(0, AUTORITES_MAX)) {
+    if (b.type !== "CERTIFICATE" || b.entetes) {
+      refusees.push({ raison: `bloc « ${b.type} » refusé` });
+      continue;
+    }
+    try {
+      const x = new X509Certificate(b.der);
+      const raisons = verifierAutorite(x);
+      if (raisons.length) refusees.push({ empreinte: x.fingerprint256, raison: raisons.join(" ; ") });
+      else valides.push(x);
+    } catch {
+      refusees.push({ raison: "certificat illisible" });
+    }
+  }
+  if (blocs.length > AUTORITES_MAX) refusees.push({ raison: `${blocs.length - AUTORITES_MAX} autorité(s) au-delà de ${AUTORITES_MAX} ignorée(s)` });
+  return { valides, refusees };
+}
+
+/** Texte PEM d'une liste de certificats, reconstruit depuis le DER. */
+export const pemCertificats = (xs) => xs.map((x) => pem("CERTIFICATE", x.raw)).join("");
+
+// --- Noms de la demande à l'AD (ADR-010, décision du 2026-11-30 : modifiables, contrôlés) ----------------------------------
+export const NOMS_MAX = 20;
+export const CN_MAX = 64;
+const ETIQUETTE = /^[a-z0-9-]{1,63}$/;
+/** Texte d'un nom refusé, sûr pour un message et un journal : 60 caractères imprimables au plus. */
+const montrer = (n) => [...String(n).slice(0, 60)].map((c) => ((c >= " " && c <= "~") || (c >= "\u00e0" && c <= "\u00ff") ? c : "?")).join("");
+
+/** Nom d'hôte strict (RFC 1123, ASCII ; nom internationalisé en forme xn--), sans joker, pas une IP déguisée. */
+export function nomDns(n) {
+  if (typeof n !== "string" || n.length === 0 || n.length > 253) return false;
+  const e = n.split(".");
+  if (e.some((x) => !ETIQUETTE.test(x) || x.startsWith("-") || x.endsWith("-"))) return false;
+  // « ab--… » est réservé (RFC 5891) : seul le préfixe xn-- d'un nom internationalisé est admis.
+  if (e.some((x) => x.length >= 4 && x[2] === "-" && x[3] === "-" && !x.startsWith("xn--"))) return false;
+  return !/^[0-9]+$/.test(e[e.length - 1]);
+}
+
+/** Adresse IPv4 ou IPv6 en forme canonique, ou null. Zone (« %eth0 ») et zéros de tête refusés. */
+export function normaliserIp(n) {
+  if (typeof n !== "string" || n.length > 45 || n.includes("%")) return null;
+  const v = isIP(n);
+  if (v === 4) return n.split(".").some((x) => x.length > 1 && x[0] === "0") ? null : n;
+  if (v === 6) {
+    try {
+      return new URL(`http://[${n}]/`).hostname.slice(1, -1);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Octets d'une adresse canonique (normaliserIp) : 4 (IPv4) ou 16 (IPv6). */
+export function octetsIp(ip) {
+  if (isIP(ip) === 4) return Buffer.from(ip.split(".").map(Number));
+  const [tete, queue] = ip.includes("::") ? ip.split("::") : [ip, null];
+  const a = tete ? tete.split(":") : [];
+  const b = queue ? queue.split(":") : [];
+  const groupes = queue === null ? a : [...a, ...Array(8 - a.length - b.length).fill("0"), ...b];
+  if (groupes.length !== 8) throw new ErreurCert("adresse IPv6 invalide");
+  const out = Buffer.alloc(16);
+  groupes.forEach((g, i) => out.writeUInt16BE(Number.parseInt(g, 16), i * 2));
+  return out;
+}
+
+/**
+ * Noms d'une demande à l'AD : CN (nom DNS, 64 caractères au plus, présent dans le SAN) et SAN (noms DNS, ou adresses
+ * IPv4 / IPv6 seulement en SAN), sans joker, doublons retirés, 20 au plus. Revalidé par root : jamais interpolé dans
+ * un shell ni un fichier de configuration (encodé en DER seulement). Lève ErreurCert avec un message clair.
+ * @param {{ cn: unknown, san: unknown }} p
+ * @param {string} [domaine] adresse officielle : doit figurer dans le SAN (sinon le certificat serait refusé à l'installation)
+ * @returns {{ cn: string, san: { type: "DNS"|"IP", valeur: string }[] }}
+ */
+export function validerNoms(p, domaine) {
+  if (!Array.isArray(p?.san)) throw new ErreurCert("noms couverts : liste attendue");
+  if (p.san.length > NOMS_MAX * 2) throw new ErreurCert(`noms couverts : ${NOMS_MAX} au plus`);
+  const san = [];
+  const vus = new Set();
+  for (const brut of p.san) {
+    if (typeof brut !== "string" || brut.length > 253) throw new ErreurCert("nom invalide (253 caractères au plus)");
+    const n = brut.trim().toLowerCase();
+    if (!n) continue;
+    if (n.includes("*")) throw new ErreurCert(`« ${montrer(n)} » : les noms génériques (*) sont refusés`);
+    const ip = normaliserIp(n);
+    let e;
+    if (ip) e = { type: "IP", valeur: ip };
+    else if (nomDns(n)) e = { type: "DNS", valeur: n };
+    else {
+      const ascii = [...n].some((c) => c > "~") ? domainToASCII(n) : "";
+      throw new ErreurCert(ascii && nomDns(ascii)
+        ? `« ${montrer(n)} » : nom accentué ; écrivez-le « ${ascii} »`
+        : `« ${montrer(n)} » : nom invalide (lettres, chiffres, tirets et points ; ou une adresse IP)`);
+    }
+    const k = `${e.type}:${e.valeur}`;
+    if (vus.has(k)) continue;
+    vus.add(k);
+    san.push(e);
+  }
+  if (san.length === 0) throw new ErreurCert("au moins un nom couvert est nécessaire");
+  if (san.length > NOMS_MAX) throw new ErreurCert(`noms couverts : ${NOMS_MAX} au plus`);
+  const cn = typeof p.cn === "string" ? p.cn.trim().toLowerCase() : "";
+  if (normaliserIp(cn)) throw new ErreurCert("le nom principal (CN) doit être un nom, pas une adresse IP (une IP peut être ajoutée aux noms couverts)");
+  if (!nomDns(cn)) throw new ErreurCert(`« ${montrer(cn)} » : nom principal (CN) invalide`);
+  if (cn.length > CN_MAX) throw new ErreurCert(`nom principal (CN) : ${CN_MAX} caractères au plus`);
+  if (!san.some((e) => e.type === "DNS" && e.valeur === cn)) throw new ErreurCert("le nom principal (CN) doit aussi figurer dans les noms couverts");
+  if (domaine !== undefined) {
+    const d = String(domaine).toLowerCase();
+    if (normaliserIp(d)) throw new ErreurCert("l'adresse officielle est une adresse IP : la demande à l'AD exige un nom (relancer install.sh avec un nom)");
+    if (!san.some((e) => e.type === "DNS" && e.valeur === d)) throw new ErreurCert(`l'adresse officielle ${montrer(d)} doit figurer dans les noms couverts`);
+  }
+  return { cn, san };
+}
+
+// --- DER (ASN.1) : encodeur minimal pour la demande PKCS#10, lecteur borné --------------------------------------------------
+function derLongueur(n) {
+  if (n < 0x80) return Buffer.from([n]);
+  const o = [];
+  for (let v = n; v > 0; v = Math.floor(v / 256)) o.unshift(v & 0xff);
+  return Buffer.from([0x80 | o.length, ...o]);
+}
+/** Élément TLV : étiquette d'un octet, longueur DER minimale (forme définie). */
+export const derTlv = (tag, contenu) => Buffer.concat([Buffer.from([tag]), derLongueur(contenu.length), contenu]);
+const derSeq = (...e) => derTlv(0x30, Buffer.concat(e));
+// Un SET DER est trié ; chaque SET encodé ici n'a qu'un élément.
+const derSet1 = (e) => derTlv(0x31, e);
+/** OBJECT IDENTIFIER (texte pointé, arcs entiers). */
+export function derOid(s) {
+  const p = s.split(".").map(Number);
+  const o = [40 * p[0] + p[1]];
+  for (const n of p.slice(2)) {
+    const b = [n & 0x7f];
+    for (let v = Math.floor(n / 128); v > 0; v = Math.floor(v / 128)) b.unshift(0x80 | (v & 0x7f));
+    o.push(...b);
+  }
+  return derTlv(0x06, Buffer.from(o));
+}
+const derBits = (octets, inutilises = 0) => derTlv(0x03, Buffer.concat([Buffer.from([inutilises]), octets]));
+const derOctets = (o) => derTlv(0x04, o);
+const DER_VRAI = Buffer.from([0x01, 0x01, 0xff]);
+const DER_ZERO = Buffer.from([0x02, 0x01, 0x00]);
+const DER_NULL = Buffer.from([0x05, 0x00]);
+
+/**
+ * Lecture bornée d'UN élément DER à `pos`, sans dépasser `fin` : étiquette d'un octet, longueur définie minimale
+ * (0x80 indéfinie refusée, 3 octets de longueur au plus), contenu dans les bornes. Aucune récursion.
+ */
+export function derLire(buf, pos, fin) {
+  if (pos + 2 > fin) throw new ErreurCert("DER : élément tronqué");
+  const tag = buf[pos];
+  if ((tag & 0x1f) === 0x1f) throw new ErreurCert("DER : étiquette non prise en charge");
+  let l = buf[pos + 1];
+  let p = pos + 2;
+  if (l === 0x80) throw new ErreurCert("DER : longueur indéfinie refusée");
+  if (l & 0x80) {
+    const n = l & 0x7f;
+    if (n > 3) throw new ErreurCert("DER : longueur trop grande");
+    if (p + n > fin) throw new ErreurCert("DER : élément tronqué");
+    if (buf[p] === 0) throw new ErreurCert("DER : longueur non minimale");
+    l = 0;
+    for (let i = 0; i < n; i++) l = l * 256 + buf[p + i];
+    p += n;
+    if (l < 0x80) throw new ErreurCert("DER : longueur non minimale");
+  }
+  if (p + l > fin) throw new ErreurCert("DER : longueur au-delà de l'élément parent");
+  return { tag, debut: pos, contenu: p, fin: p + l };
+}
+
+/** Enfants directs d'un élément construit (256 au plus), qui doivent remplir exactement son contenu. */
+export function derEnfants(buf, el) {
+  if (!(el.tag & 0x20)) throw new ErreurCert("DER : élément construit attendu");
+  const out = [];
+  for (let p = el.contenu; p < el.fin;) {
+    if (out.length >= 256) throw new ErreurCert("DER : trop d'éléments");
+    const e = derLire(buf, p, el.fin);
+    out.push(e);
+    p = e.fin;
+  }
+  return out;
+}
+
+// --- Clé et demande PKCS#10 (créées par root seulement) --------------------------------------------------------------------
+/** Types de clé de la liste fermée (ADR-010 § 2) ; l'application ne propose que les RSA (ECDSA caché, décision 2026-11-30). */
+export const ALGOS_CLE = Object.freeze({ rsa3072: "RSA 3072 bits", rsa2048: "RSA 2048 bits", p256: "ECDSA P-256" });
+
+/** Nouvelle paire de clés (node:crypto, jamais openssl). */
+export function genererCle(algo) {
+  if (algo === "rsa3072" || algo === "rsa2048") return generateKeyPairSync("rsa", { modulusLength: algo === "rsa3072" ? 3072 : 2048, publicExponent: 0x10001 });
+  if (algo === "p256") return generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  throw new ErreurCert("type de clé inconnu");
+}
+
+const OID = {
+  cn: "2.5.4.3", extensionRequest: "1.2.840.113549.1.9.14", keyUsage: "2.5.29.15", extKeyUsage: "2.5.29.37", san: "2.5.29.17",
+  basicConstraints: "2.5.29.19", serverAuth: OID_SERVER_AUTH, sha256Rsa: "1.2.840.113549.1.1.11", sha256Ecdsa: "1.2.840.10045.4.3.2",
+};
+
+/**
+ * Demande de certificat PKCS#10 (version 0), signée SHA-256 : sujet CN (UTF8String), attribut extensionRequest avec
+ * keyUsage critique (digitalSignature + keyEncipherment pour RSA, digitalSignature pour ECDSA), extendedKeyUsage
+ * serverAuth, basicConstraints CA:FALSE, subjectAltName (dNSName IA5String, iPAddress 4 ou 16 octets).
+ * Les noms sont revalidés ici (validerNoms) : rien n'est interpolé, tout est encodé en DER.
+ * @param {{ privee: import("node:crypto").KeyObject, publique: import("node:crypto").KeyObject, cn: string, san: { type: string, valeur: string }[] }} p
+ * @returns {{ der: Buffer, pem: string, empreinteSpki: string }}
+ */
+export function creerCsr(p) {
+  const { cn, san } = validerNoms({ cn: p.cn, san: p.san.map((e) => e.valeur) });
+  const rsa = p.publique.asymmetricKeyType === "rsa";
+  if (!rsa && p.publique.asymmetricKeyType !== "ec") throw new ErreurCert("type de clé inconnu");
+  const nom = derSeq(derSet1(derSeq(derOid(OID.cn), derTlv(0x0c, Buffer.from(cn, "utf8")))));
+  const ext = (oid, critique, valeur) => derSeq(derOid(oid), ...(critique ? [DER_VRAI] : []), derOctets(valeur));
+  const noms = derSeq(...san.map((e) => (e.type === "DNS" ? derTlv(0x82, Buffer.from(e.valeur, "ascii")) : derTlv(0x87, octetsIp(e.valeur)))));
+  const extensions = derSeq(
+    // keyUsage : digitalSignature (bit 0) [+ keyEncipherment (bit 2)] ; bits inutilisés de fin retirés (DER).
+    ext(OID.keyUsage, true, rsa ? derBits(Buffer.from([0xa0]), 5) : derBits(Buffer.from([0x80]), 7)),
+    ext(OID.extKeyUsage, false, derSeq(derOid(OID.serverAuth))),
+    ext(OID.basicConstraints, false, derSeq()),
+    ext(OID.san, false, noms),
+  );
+  const attributs = derTlv(0xa0, derSeq(derOid(OID.extensionRequest), derSet1(extensions)));
+  const info = derSeq(DER_ZERO, nom, p.publique.export({ type: "spki", format: "der" }), attributs);
+  const algo = rsa ? derSeq(derOid(OID.sha256Rsa), DER_NULL) : derSeq(derOid(OID.sha256Ecdsa));
+  const signature = sign("sha256", info, p.privee);
+  const der = derSeq(info, algo, derBits(signature));
+  return { der, pem: pem("CERTIFICATE REQUEST", der), empreinteSpki: empreinteSpki(p.publique) };
+}
+
+// --- Demande déposée par l'application (zone d'attente) ---------------------------------------------------------------------
+const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+/** Empreinte SHA-256 « AB:CD:… » (32 octets). */
+const empreinteValide = (v) => typeof v === "string" && /^[0-9A-F:]{95}$/.test(v) && v.split(":").every((o) => o.length === 2);
+/** Champs EXACTS de chaque type de demande (en plus de « type » ; « installer » : type absent, compatibilité ADR-008). */
+const CHAMPS = {
+  installer: "at,confirmeBascule,confirmeEmetteur,empreinte,id",
+  installer_ad: "at,confirmeBascule,confirmeEmetteur,empreinte,id,type",
+  creer_demande_ad: "algo,at,cn,id,san,type",
+  annuler_demande_ad: "at,empreinteSpki,id,type",
+  interne: "at,confirmeBascule,id,type",
+  autorite: "action,at,confirmeAutorite,empreinte,id,type",
+};
+
+/**
+ * Demande déposée par l'application, avec un discriminant `type` (ADR-010 § 9) ; sans `type` : demande ADR-008
+ * {"id","at","empreinte","confirmeEmetteur","confirmeBascule"}. Champs exacts pour chaque type, aucun chemin, aucune
+ * commande ; les noms d'une demande à l'AD sont revalidés. Lève ErreurCert si la forme n'est pas exactement celle-là.
  * @param {Buffer|string} brut
  */
 export function lireDemande(brut) {
@@ -347,13 +793,43 @@ export function lireDemande(brut) {
     throw new ErreurCert("demande illisible (JSON attendu)");
   }
   if (!d || typeof d !== "object" || Array.isArray(d)) throw new ErreurCert("demande : objet JSON attendu");
-  const cles = Object.keys(d).sort().join(",");
-  if (cles !== "at,confirmeBascule,confirmeEmetteur,empreinte,id") throw new ErreurCert("demande : champs inattendus");
-  if (typeof d.id !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(d.id)) throw new ErreurCert("demande : identifiant invalide");
+  const type = "type" in d ? d.type : "installer";
+  if (typeof type !== "string" || !Object.hasOwn(CHAMPS, type) || ("type" in d && type === "installer")) throw new ErreurCert("demande : type inconnu");
+  if (Object.keys(d).sort().join(",") !== CHAMPS[type]) throw new ErreurCert("demande : champs inattendus");
+  if (typeof d.id !== "string" || !ID_RE.test(d.id)) throw new ErreurCert("demande : identifiant invalide");
   if (typeof d.at !== "string" || d.at.length > 40 || Number.isNaN(Date.parse(d.at))) throw new ErreurCert("demande : instant invalide");
-  if (typeof d.empreinte !== "string" || !/^[0-9A-F:]{95}$/.test(d.empreinte) || !d.empreinte.split(":").every((o) => o.length === 2)) throw new ErreurCert("demande : empreinte invalide");
-  if (typeof d.confirmeEmetteur !== "boolean" || typeof d.confirmeBascule !== "boolean") throw new ErreurCert("demande : confirmations invalides");
-  return { id: d.id, at: d.at, empreinte: d.empreinte, confirmeEmetteur: d.confirmeEmetteur, confirmeBascule: d.confirmeBascule };
+  const base = { type, id: d.id, at: d.at };
+  const confirmations = () => {
+    if (typeof d.confirmeEmetteur !== "boolean" || typeof d.confirmeBascule !== "boolean") throw new ErreurCert("demande : confirmations invalides");
+  };
+  const empreinte = (v) => {
+    if (!empreinteValide(v)) throw new ErreurCert("demande : empreinte invalide");
+    return v;
+  };
+  switch (type) {
+    case "installer":
+    case "installer_ad":
+      empreinte(d.empreinte);
+      confirmations();
+      return { ...base, empreinte: d.empreinte, confirmeEmetteur: d.confirmeEmetteur, confirmeBascule: d.confirmeBascule };
+    case "creer_demande_ad": {
+      if (typeof d.algo !== "string" || !Object.hasOwn(ALGOS_CLE, d.algo)) throw new ErreurCert("demande : type de clé hors de la liste");
+      if (!Array.isArray(d.san) || d.san.length > NOMS_MAX || d.san.some((n) => typeof n !== "string")) throw new ErreurCert("demande : noms couverts invalides");
+      const noms = validerNoms({ cn: d.cn, san: d.san });
+      return { ...base, algo: d.algo, ...noms };
+    }
+    case "annuler_demande_ad":
+      return { ...base, empreinteSpki: empreinte(d.empreinteSpki) };
+    case "interne":
+      if (d.confirmeBascule !== true) throw new ErreurCert("demande : passage au mode local non confirmé");
+      return { ...base, confirmeBascule: true };
+    case "autorite":
+      if (d.action !== "ajouter" && d.action !== "retirer") throw new ErreurCert("demande : action inconnue");
+      if (d.confirmeAutorite !== true) throw new ErreurCert("demande : autorité non confirmée");
+      return { ...base, action: d.action, empreinte: empreinte(d.empreinte), confirmeAutorite: true };
+    default:
+      throw new ErreurCert("demande : type inconnu");
+  }
 }
 
 /**
@@ -380,22 +856,35 @@ export function lireCaddyEnv(texte) {
  * @param {string} texte
  */
 export function caddyEnvFichiers(texte) {
+  return caddyEnvTls(texte, CERT_FILE, KEY_FILE);
+}
+
+/**
+ * Nouveau contenu de caddy.env en mode « local » (autorité interne de Caddy, ADR-010) : VAEOM_TLS="internal",
+ * VAEOM_TLS_KEY="" (valeurs FIXES, comme install.sh avec VAEOM_TLS=internal) ; le reste du fichier est inchangé.
+ * @param {string} texte
+ */
+export function caddyEnvInterne(texte) {
+  return caddyEnvTls(texte, "internal", "");
+}
+
+function caddyEnvTls(texte, tlsValeur, cleValeur) {
   const lignes = texte.replace(/\n$/, "").split("\n");
   let tls = false;
   let key = false;
   const out = lignes.map((l) => {
     if (l.startsWith("VAEOM_TLS=")) {
       tls = true;
-      return `VAEOM_TLS="${CERT_FILE}"`;
+      return `VAEOM_TLS="${tlsValeur}"`;
     }
     if (l.startsWith("VAEOM_TLS_KEY=")) {
       key = true;
-      return `VAEOM_TLS_KEY="${KEY_FILE}"`;
+      return `VAEOM_TLS_KEY="${cleValeur}"`;
     }
     return l;
   });
-  if (!tls) out.push(`VAEOM_TLS="${CERT_FILE}"`);
-  if (!key) out.push(`VAEOM_TLS_KEY="${KEY_FILE}"`);
+  if (!tls) out.push(`VAEOM_TLS="${tlsValeur}"`);
+  if (!key) out.push(`VAEOM_TLS_KEY="${cleValeur}"`);
   return `${out.join("\n")}\n`;
 }
 

@@ -1,6 +1,6 @@
 import type {
   ArchivePage, NotificationList, Person, Absence, AbsenceInput, AdminUser, AssignInput, WeekSummary, CalendarShare, Shares, AdminUserPage, DeleteUserBody, DeletionImpact, InvitationInput, TeamInvitation, AuditEntry, JournalEvent, JournalPage, JournalRequest, LabelInput, Preferences, PreferencesPatch, DueReminder, Label, Profile, TicketDetail, TicketSummary, CreatedUser, CreateUserBody, Holiday, HolidayConfig, InstanceSettings, Me, MyTeam, RegisterBody, Task, TaskInput, TaskPatch,
-  TeamDetail, TeamSummary, UpdateStatus, CertificatEtat, CertificatAnalyse, SeriesEdit, SeriesInfo, SeriesPreview, SeriesPreviewInput,
+  TeamDetail, TeamSummary, UpdateStatus, CertificatEtat, CertificatAnalyse, CertificatAnalyseAd, CertNoms, SeriesEdit, SeriesInfo, SeriesPreview, SeriesPreviewInput,
 } from "@vaeom/shared";
 
 const qs = (o: Record<string, string | number | undefined>) =>
@@ -100,6 +100,17 @@ export const api = {
   certificate: () => req<CertificatEtat>("GET", "/api/admin/certificat"),
   analyseCertificate: (b: { certificat: string; chaine?: string; cle: string }) => req<CertificatAnalyse>("POST", "/api/admin/certificat/analyse", b),
   depositCertificate: (b: { certificat: string; chaine?: string; cle: string; confirmeEmetteur: boolean; confirmeBascule: boolean }) => req<CertificatEtat>("POST", "/api/admin/certificat", b),
+  // ADR-010 : mode local, demande à l'AD CS (la clé reste sur le serveur), dépôt du fichier rendu, autorités de l'entreprise.
+  certificateLocal: () => req<CertificatEtat>("POST", "/api/admin/certificat/interne", { confirmeBascule: true }),
+  checkAdNames: (b: { cn: string; san: string[] }) => req<CertNoms>("POST", "/api/admin/certificat/demande-ad/verifier", b),
+  createAdRequest: (b: { cn: string; san: string[]; algo: "rsa3072" | "rsa2048" }) => req<CertificatEtat>("POST", "/api/admin/certificat/demande-ad", b),
+  cancelAdRequest: () => req<CertificatEtat>("DELETE", "/api/admin/certificat/demande-ad", {}),
+  downloadAdRequest: () => reqFile("/api/admin/certificat/demande-ad.csr"),
+  analyseAdFile: (fichier: string) => req<CertificatAnalyseAd>("POST", "/api/admin/certificat/ad/analyse", { fichier }),
+  depositAdFile: (b: { fichier: string; confirmeEmetteur: boolean; confirmeBascule: boolean }) => req<CertificatEtat>("POST", "/api/admin/certificat/ad", { ...b, confirmeInstallation: true }),
+  addAuthority: (b: { fichier: string; empreinte: string }) => req<CertificatEtat>("POST", "/api/admin/certificat/autorites", { ...b, confirmeAutorite: true }),
+  removeAuthority: (empreinte: string) => req<CertificatEtat>("DELETE", `/api/admin/certificat/autorites/${empreinte.replaceAll(":", "")}`, { confirmeAutorite: true }),
+  downloadAuthority: (empreinte: string) => reqFile(`/api/admin/certificat/autorites/${empreinte.replaceAll(":", "")}/fichier`),
   audit: () => req<AuditEntry[]>("GET", "/api/admin/audit?limit=200"),
   // Journal complet (journal.db) : filtres validés par le serveur ; `avant` = curseur de la page suivante.
   journalRequests: (f: Record<string, string | number | undefined>) => req<JournalPage<JournalRequest>>("GET", `/api/admin/journal/requetes?${qs(f)}`),

@@ -563,7 +563,8 @@ EOF
 #   /opt/vaeom/releases vaeom-maj:vaeom 2750 (versions, lien « courante », demande restauration.json)
 #   /opt/vaeom/repo vaeom-maj 0700 (dépôt de l'updater) ; /var/lib/vaeom-install root 0700 (miroir de ce script)
 #   /var/lib/vaeom vaeom:vaeom 0750, backups/ 0700 ; /var/lib/vaeom-maj vaeom-maj 0700
-#   /var/lib/vaeom-certs root:vaeom 0750 (etat.json root:vaeom 0640), attente/ vaeom 0700, travail/ root 0700
+#   /var/lib/vaeom-certs root:vaeom 0750 (etat.json root:vaeom 0640), attente/ vaeom 0700, travail/ root 0700,
+#     demande-ad/ root 0700 (clé de la demande à l'AD, ADR-010 ; créé ICI, avant le démarrage de vaeom.service)
 #   /etc/caddy/certs root:caddy 0750 (toujours créé : le mode « fichiers » peut être choisi depuis l'interface)
 ensure_users() {
   getent group vaeom >/dev/null || groupadd --system vaeom
@@ -590,6 +591,9 @@ ensure_layout() {
   ensure_dir "$CERTS_STATE" root vaeom 0750
   ensure_dir "$CERTS_STATE/attente" vaeom vaeom 0700
   ensure_dir "$CERTS_STATE/travail" root root 0700
+  # Avant tout (re)démarrage de vaeom.service : son InaccessiblePaths « -…/demande-ad » serait ignoré si le dossier
+  # n'existait pas encore. Le composant root ne le crée jamais lui-même.
+  ensure_dir "$CERTS_STATE/demande-ad" root root 0700
   ensure_dir "$CERT_DIR" root caddy 0750
   # Contenu de /var/lib/vaeom : créé par vaeom lui-même.
   as_vaeom /bin/sh -c 'mkdir -p backups && chmod 0700 backups'
@@ -920,12 +924,13 @@ EOF
   echo "Fichiers : $ETC (vaeom.env, maj.env, caddy.env, updater-token), unités systemd, règle polkit, /usr/local/bin/vaeom."
 }
 # Composant root du certificat déposé depuis l'administration (ADR-008) : programme (root:root, dossier de root),
-# unités vaeom-certs.service (oneshot durci) et vaeom-certs.path (surveillance de la zone d'attente).
+# unités vaeom-certs.service (oneshot durci), vaeom-certs.path (surveillance de la zone d'attente) et vaeom-certs.timer
+# (relevé quotidien : expiration d'une demande à l'AD en attente, ADR-010).
 CERTS_OK=0
 install_certs_component() {
   if [[ ! -f "$DEPLOY_SRC/deploy/certs/vaeom-certs.mjs" ]]; then
     warn "la version $VERSION ne contient pas le composant de certificat (ADR-008) : dépôt depuis l'interface indisponible."
-    systemctl disable --now vaeom-certs.path 2>/dev/null || true
+    systemctl disable --now vaeom-certs.path vaeom-certs.timer 2>/dev/null || true
     systemctl disable vaeom-certs.service 2>/dev/null || true
     return 0
   fi
@@ -935,6 +940,13 @@ install_certs_component() {
   deploy_file certs/vaeom-certs.mjs "$CERTS_LIB/vaeom-certs.mjs" 0755
   deploy_file systemd/vaeom-certs.service /etc/systemd/system/vaeom-certs.service 0644
   deploy_file systemd/vaeom-certs.path /etc/systemd/system/vaeom-certs.path 0644
+  if [[ -f "$DEPLOY_SRC/deploy/systemd/vaeom-certs.timer" ]]; then
+    deploy_file systemd/vaeom-certs.timer /etc/systemd/system/vaeom-certs.timer 0644
+  else
+    # Version plus ancienne réinstallée : pas de relevé quotidien (l'ancien composant ignore demande-ad/).
+    systemctl disable --now vaeom-certs.timer 2>/dev/null || true
+    rm -f /etc/systemd/system/vaeom-certs.timer
+  fi
   CERTS_OK=1
 }
 # Après Caddy : surveillance activée, service lancé aussi au démarrage de la machine (reprise d'un traitement
@@ -944,6 +956,10 @@ start_certs_component() {
   systemctl enable vaeom-certs.path vaeom-certs.service >/dev/null 2>&1
   systemctl reset-failed vaeom-certs.service vaeom-certs.path 2>/dev/null || true
   systemctl restart vaeom-certs.path
+  if [[ -f /etc/systemd/system/vaeom-certs.timer ]]; then
+    systemctl enable vaeom-certs.timer >/dev/null 2>&1
+    systemctl restart vaeom-certs.timer
+  fi
   if systemctl start vaeom-certs.service; then
     echo "Certificat : dépôt depuis l'interface prêt (Administration → Certificat ; journal : vaeom journaux certs)."
   else
@@ -1098,13 +1114,13 @@ uninstall() {
   elif [[ $YES -eq 0 ]]; then
     die "confirmation impossible sans terminal : ajouter --yes"
   fi
-  systemctl disable --now vaeom-certs.path vaeom-maj.service vaeom.service 2>/dev/null || true
+  systemctl disable --now vaeom-certs.timer vaeom-certs.path vaeom-maj.service vaeom.service 2>/dev/null || true
   systemctl disable --now vaeom-certs.service 2>/dev/null || true
   systemctl disable --now caddy.service 2>/dev/null || true
   # Plus aucun processus de ces comptes pendant les suppressions.
   pkill -KILL -u vaeom-maj 2>/dev/null || true
   pkill -KILL -u vaeom 2>/dev/null || true
-  rm -f /etc/systemd/system/vaeom-certs.service /etc/systemd/system/vaeom-certs.path
+  rm -f /etc/systemd/system/vaeom-certs.service /etc/systemd/system/vaeom-certs.path /etc/systemd/system/vaeom-certs.timer
   rm -rf "$CERTS_LIB"
   rm -f /etc/systemd/system/vaeom.service /etc/systemd/system/vaeom-maj.service \
     /etc/systemd/system/caddy.service.d/vaeom.conf /etc/polkit-1/rules.d/50-vaeom-maj.rules /usr/local/bin/vaeom
@@ -1124,7 +1140,8 @@ uninstall() {
     rm -f /etc/caddy/Caddyfile
   fi
   rm -rf "$ETC" "$CERT_DIR" "$INSTALL_STATE"
-  # Zone d'attente vidée par vaeom lui-même (une clé déposée n'y reste pas), puis l'état de root supprimé.
+  # Zone d'attente vidée par vaeom lui-même (une clé déposée n'y reste pas), puis l'état de root supprimé : etat.json,
+  # demande-ad/ (clé d'une demande à l'AD en attente), demande-ad.csr et autorites.pem compris.
   if [[ -d "$CERTS_STATE" && ! -L "$CERTS_STATE" ]]; then
     empty_as vaeom "$CERTS_STATE/attente"
     rm -rf "$CERTS_STATE"

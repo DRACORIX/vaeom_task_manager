@@ -16,6 +16,7 @@ export const LIVE_KEYS: Record<LiveType, string[][]> = {
   calendrier: [["holidays"], ["calendar-context"], ["holiday-config"]], // jours fériés et fuseau de l'instance
   support: [["tickets"], ["ticket"]],
   compte: [["me"], ["personne"], ["profile"], ["prefs"]], // rôle, profil, photo, préférences (ses autres appareils)
+  certificat: [["certificat"]], // administrateurs : demande déposée depuis un autre onglet ou par un autre administrateur
 };
 
 /**
