@@ -494,10 +494,13 @@ export type Task = {
   canArchive: boolean;
   /**
    * Peut annuler ou rétablir la tâche (cancelled). Tâche d'équipe : la sienne avec « Ajouter », celle d'un autre avec
-   * « Supprimer, annuler, archiver » ; tâche personnelle : « Modifier ». Faux pour une tâche archivée.
+   * « Supprimer, annuler » ; tâche personnelle : « Modifier ». Faux pour une tâche archivée.
    */
   canCancel: boolean;
-  /** Peut sortir la tâche des archives (POST /api/tasks/:id/restaurer) ; faux si elle n'est pas archivée. */
+  /**
+   * Peut sortir la tâche des archives (POST /api/tasks/:id/restaurer) ; faux si elle n'est pas archivée. Vrai aussi pour
+   * la personne qui l'a archivée (bouton « Archiver », ou passage à « fait »/« annulée » archivé aussitôt), tant qu'elle la voit.
+   */
   canRestore: boolean;
   /** Personnes attribuées (ordre d'attribution), chacune avec son état. */
   assignees: Assignment[];
@@ -557,15 +560,17 @@ export const TEAM_PERMS = [
   { bit: 2, id: "ajouter", label: "Ajouter des tâches" },
   { bit: 4, id: "modifier", label: "Modifier" },
   { bit: 8, id: "replanifier", label: "Replanifier" },
-  // Les tâches des autres : chacun supprime, annule et archive les siennes avec « Ajouter » (ADR-004).
-  { bit: 16, id: "supprimer", label: "Supprimer, annuler, archiver (tâches des autres)" },
+  // Les tâches des autres : chacun supprime, annule, archive et restaure les siennes avec « Ajouter » (ADR-004).
+  { bit: 16, id: "supprimer", label: "Supprimer, annuler (tâches des autres)" },
   { bit: 32, id: "gerer", label: "Gérer les membres" },
   { bit: 64, id: "etiquettes", label: "Gérer les étiquettes" },
+  // Séparé de « Supprimer » le 2026-11-30 (migration 23 : qui avait « Supprimer » le garde et reçoit « Archiver »).
+  { bit: 128, id: "archiver", label: "Archiver, restaurer (tâches des autres)" },
 ] as const;
 export type TeamPermId = (typeof TEAM_PERMS)[number]["id"];
 export const PERM = Object.fromEntries(TEAM_PERMS.map((p) => [p.id, p.bit])) as Record<TeamPermId, number>;
-export const ALL_PERMS = 127;
-/** Droits proposés par défaut à un membre invité : voir, ajouter, modifier (pas supprimer, annuler ni archiver les tâches des autres). */
+export const ALL_PERMS = 255;
+/** Droits proposés par défaut à un membre invité : voir, ajouter, modifier (pas supprimer, annuler, archiver ni restaurer les tâches des autres). */
 export const DEFAULT_MEMBER_PERMS = 1 | 2 | 4;
 /** Normalise : tout droit ajoute « voir » ; un responsable a tout. */
 export const normalizePerms = (perms: number, role: "responsable" | "membre") => (role === "responsable" ? ALL_PERMS : perms === 0 ? 0 : perms | PERM.voir);

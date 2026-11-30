@@ -17,14 +17,15 @@ import { archiveTransition, restoreArchived } from "./archive.js";
 import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
-import { STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, canRestoreOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
+import { ARCHIVE_DENIED, STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, canRestoreOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
+import { applyUndo, captureBefore, rememberMove, takeMove } from "./move-undo.js";
 import { acceptFollowing, guardNewSeries, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
   estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; archived_at: string | null; created_at: string; updated_at: string;
-  series_id: number | null;
+  series_id: number | null; archived_by: number | null;
   username: string; first_name: string; last_name: string; perms: number | null;
 };
 /** Une attribution (table task_assignees), avec les noms de la personne attribuée et de celle qui a attribué (à défaut, l'auteur). */
@@ -217,6 +218,9 @@ const ArchiveQuery = z.object({
   avant: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[1-9]\d{0,14}$/, "curseur invalide").optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 }).strict();
+
+/** Corps attendu vide (aucune donnée du client n'est lue). */
+const NoBody = z.object({}).strict();
 
 const CHECK_DENIED = "Droit insuffisant : cocher la liste demande le droit « Modifier » ou d'être attribué à la tâche";
 
@@ -444,7 +448,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       setReminders(id, uid, reminders, c, tz);
       setAssignees(id, assignees, uid, []);
       writeChecklist(id, b.checklist, uid, ts);
-      archiveTransition(db, id, uid, false, b.status === "fait" || b.cancelled, ts);
+      archiveTransition(db, { taskId: id, ownerId: uid, by: uid }, false, b.status === "fait" || b.cancelled, ts);
       if (b.recurrence) startSeries(db, req, id, b, ts);
       return id;
     });
@@ -521,6 +525,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (reminders) checkReminders(c, reminders);
     const status = p.status ?? r.status;
     const ts = now();
+    // Déplacement seul (jour, heures) : le serveur garde de quoi l'annuler exactement (move-undo.ts).
+    const pureMove = moved && Object.keys(p).every((k) => k === "date" || k === "startTime" || k === "endTime");
+    // Lu juste avant la transaction : rien ne s'intercale (traitement synchrone, une seule connexion).
+    const undoCopy = pureMove ? captureBefore(db, id) : null;
     tx(db, () => {
       db.prepare(
         `UPDATE tasks SET title=?, description=?, status=?, important=?, team_id=?, due_date=?, start_at=?, end_at=?, deadline_date=?, deadline_at=?,
@@ -534,7 +542,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         ts, id,
       );
       // Terminée (faite ou annulée) : le délai d'archivage commence ; rouverte : elle sort des archives.
-      archiveTransition(db, id, r.owner_id, r.status === "fait" || !!r.cancelled_at, status === "fait" || (p.cancelled === undefined ? !!r.cancelled_at : p.cancelled), ts);
+      archiveTransition(db, { taskId: id, ownerId: r.owner_id, by: uid }, r.status === "fait" || !!r.cancelled_at, status === "fait" || (p.cancelled === undefined ? !!r.cancelled_at : p.cancelled), ts);
       if (labelIds) setLabels(id, labelIds);
       if (nextTeam !== r.team_id) {
         dropForeignLabels(id, nextTeam, r.owner_id);
@@ -557,8 +565,30 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       if (p.checklist && (checklist?.content || checklist?.done)) writeChecklist(id, p.checklist, uid, ts);
       if ("status" in p || moved) markRead(db, uid, { taskId: id });
     });
+    if (undoCopy) rememberMove(db, id, uid, undoCopy);
     if (p.checklist && (checklist?.content || checklist?.done)) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${p.checklist.length} élément(s)`);
     return present([load(id, uid)!], uid, tz)[0];
+  });
+
+  // « Annuler l'action » d'un déplacement : remet le créneau et chaque attribution exactement comme avant (état, réponse),
+  // sans rien redemander ni notifier. Seule la personne qui a déplacé, avec « replanifier », et tant que rien n'a changé
+  // depuis ; le serveur ne lit que sa propre copie (move-undo.ts), jamais une liste envoyée par le client.
+  app.post("/api/tasks/:id/annuler-deplacement", async (req) => {
+    const id = IdParam(req.params);
+    const uid = req.user!.id;
+    parse(NoBody, req.body ?? {});
+    const r = load(id, uid);
+    if (!r) throw new HttpError(404, "Introuvable");
+    notArchived(r);
+    need(r, uid, "replanifier");
+    const snap = takeMove(db, id, uid);
+    if (!snap) throw new HttpError(409, "Retour arrière impossible : délai dépassé ou déplacement fait par une autre personne");
+    if (snap.stamp !== r.updated_at) throw new HttpError(409, "Retour arrière impossible : la tâche a changé depuis le déplacement");
+    const told = tx(db, () => applyUndo(db, id, snap, now()));
+    // Après validation de la transaction : cloche des personnes concernées (les listes : signals.ts, après la réponse).
+    if (told.length) publish(db, told, { type: "notifications" });
+    audit(db, req, "tache.deplacement_annule", `tâche #${id}`);
+    return present([load(id, uid)!], uid, timezone(db))[0];
   });
 
   // Répondre à une attribution : accepter (la tâche, ou la date proposée par l'autre partie), mettre en attente,
@@ -691,15 +721,17 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
   });
 
   // Restaurer : la tâche sort des archives, son état (faite, annulée) ne change pas ; le délai d'archivage repart.
-  // Même droit qu'archiver (task-rights.ts) : tâche d'équipe d'un autre = « Supprimer, annuler, archiver ».
+  // Même droit qu'archiver (task-rights.ts) : tâche d'équipe d'un autre = « Archiver, restaurer » ; la personne qui l'a
+  // archivée la restaure aussi, tant qu'elle la voit (canRestoreOf).
   app.post("/api/tasks/:id/restaurer", async (req) => {
     const id = IdParam(req.params);
     const uid = req.user!.id;
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
     if (!r.archived_at) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
-    if (!canRestoreOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
+    if (!canRestoreOf(r, uid)) throw new HttpError(403, r.team_id ? ARCHIVE_DENIED : "Droit insuffisant sur ce calendrier");
     if (!restoreArchived(db, id, r.owner_id)) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
+    audit(db, req, "tache.restauree", `tâche #${id}`); // sans le titre ; temps réel : signals.ts
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
 
@@ -727,7 +759,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     return present([load(id, uid)!], uid, timezone(db))[0];
   });
 
-  // Archiver maintenant (heure du serveur), terminée ou non : mêmes droits qu'annuler (task-rights.ts).
+  // Archiver maintenant (heure du serveur), terminée ou non : droit « archiver » (task-rights.ts). L'auteur de l'action est
+  // noté (archived_by) : il pourra la restaurer.
   // Une tâche archivée ouverte n'a pas de délai d'archivage : restaurée, elle n'est pas réarchivée par le balayage.
   app.post("/api/tasks/:id/archiver", async (req) => {
     const id = IdParam(req.params);
@@ -735,11 +768,11 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
     if (r.archived_at) throw new HttpError(409, "Cette tâche est déjà archivée");
-    if (!canArchiveOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
+    if (!canArchiveOf(r, uid)) throw new HttpError(403, r.team_id ? ARCHIVE_DENIED : "Droit insuffisant sur ce calendrier");
     const ts = now();
     const open = r.status !== "fait" && !r.cancelled_at;
     tx(db, () => {
-      if (!Number(db.prepare("UPDATE tasks SET archived_at=?, updated_at=? WHERE id=? AND archived_at IS NULL").run(ts, ts, id).changes)) {
+      if (!Number(db.prepare("UPDATE tasks SET archived_at=?, archived_by=?, updated_at=? WHERE id=? AND archived_at IS NULL").run(ts, uid, ts, id).changes)) {
         throw new HttpError(409, "Cette tâche est déjà archivée");
       }
       // Tâche encore ouverte : chaque personne attribuée est prévenue (sauf l'auteur de l'action ; notify l'ignore).

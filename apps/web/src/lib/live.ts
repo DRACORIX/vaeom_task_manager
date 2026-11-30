@@ -1,7 +1,7 @@
 import { type Query, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { LIVE_TYPES, type LiveType } from "@vaeom/shared";
-import { signalUnauthorized } from "../api";
+import { setPageVersion, signalUnauthorized } from "../api";
 
 // Temps réel : le serveur signale seulement QUOI relire (GET /api/events, Server-Sent Events) ; aucune donnée dans le flux.
 // Chaque signal invalide les requêtes react-query concernées, qui se relisent par l'API (droits appliqués par le serveur).
@@ -25,10 +25,12 @@ export const LIVE_KEYS: Record<LiveType, string[][]> = {
 let loadedVersion: string | null = null;
 export function rememberLoadedVersion(v: string) {
   loadedVersion ??= v;
+  setPageVersion(loadedVersion);
 }
 /** Pour les tests : oublie la version de la page. */
 export function resetLoadedVersion() {
   loadedVersion = null;
+  setPageVersion(null);
 }
 /** Échecs consécutifs (réseau, erreur serveur) au-delà desquels le temps réel est signalé indisponible. */
 export const DEGRADED_AFTER = 3;
@@ -202,7 +204,7 @@ export function useLiveEvents(): LiveStatus {
     };
     // Version annoncée par le serveur : différente de celle de la page chargée → bandeau « Nouvelle version installée ».
     const hello = (v: string) => {
-      if (loadedVersion === null) loadedVersion = v;
+      if (loadedVersion === null) rememberLoadedVersion(v);
       else if (v !== loadedVersion) setNewVersion(v);
     };
     // Temps réel indisponible (429, 503, échecs répétés) : indicateur discret, relayé aux autres onglets.

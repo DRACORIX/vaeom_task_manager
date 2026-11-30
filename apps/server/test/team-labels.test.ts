@@ -107,7 +107,7 @@ describe("étiquettes d'équipe", () => {
       INSERT INTO labels(id,owner_id,name,color,icon,pattern,created_at) VALUES(10,1,'Client','#111111','tag','aucun','${ts}'),(11,2,'Moi','#222222','tag','aucun','${ts}');
       INSERT INTO tasks(id,owner_id,team_id,title,status,created_at,updated_at) VALUES(100,1,1,'Équipe','a_faire','${ts}','${ts}'),(101,1,NULL,'Perso','a_faire','${ts}','${ts}');
       INSERT INTO task_labels VALUES(100,10),(101,10),(101,11);`);
-    expect(migrate(db, { dataDir: null, appVersion: "0.12.0" }).applied).toContain(15);
+    expect(migrate(db, { dataDir: null, appVersion: "0.12.0", list: migrations.filter((m) => m.id <= 22) }).applied).toContain(15);
     const teamLabel = db.prepare("SELECT id, owner_id, team_id FROM labels WHERE team_id=1 AND name='Client'").get() as { id: number; owner_id: null };
     expect(teamLabel.owner_id).toBeNull();
     expect(db.prepare("SELECT label_id FROM task_labels WHERE task_id=100").all()).toEqual([{ label_id: teamLabel.id }]);

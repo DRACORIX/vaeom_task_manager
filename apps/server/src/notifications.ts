@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { type AppNotification, type NotifKind, type NotificationList, TEAM_PERMS } from "@vaeom/shared";
+import { ALL_PERMS, type AppNotification, type NotifKind, type NotificationList, TEAM_PERMS } from "@vaeom/shared";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent } from "./http.js";
 import { publish } from "./events.js";
@@ -50,7 +50,7 @@ const permName = (label: string) => label.charAt(0).toLowerCase() + label.slice(
  * Ce qui change entre deux états de droits (rôle facultatif : partage de calendrier), en clair ; null si rien ne change
  * réellement. Exemple : « rôle : responsable ; ajoutés : modifier, supprimer ; retirés : gérer les étiquettes ».
  */
-export function rightsChange(before: { role?: string; perms: number }, after: { role?: string; perms: number }, mask = 127, defs: readonly { bit: number; label: string }[] = TEAM_PERMS): string | null {
+export function rightsChange(before: { role?: string; perms: number }, after: { role?: string; perms: number }, mask = ALL_PERMS, defs: readonly { bit: number; label: string }[] = TEAM_PERMS): string | null {
   const parts: string[] = [];
   if (before.role !== after.role && after.role) parts.push(`rôle : ${after.role}`);
   const list = (bits: number) => defs.filter((p) => (bits & mask & p.bit) === p.bit).map((p) => permName(p.label)).join(", ");

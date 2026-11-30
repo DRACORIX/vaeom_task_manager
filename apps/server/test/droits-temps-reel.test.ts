@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { auth, createUser, makeApp, setupAdmin, type Session } from "./helpers.js";
 
 /*
- * Lot « droits » : tâche archivée en lecture seule ; supprimer / annuler / archiver les tâches des autres réservés au bit
- * « supprimer » (sa propre tâche : « ajouter » suffit) ; signal temps réel après toute écriture, aux seules personnes
+ * Lot « droits » : tâche archivée en lecture seule ; supprimer / annuler les tâches des autres réservés au bit « supprimer »,
+ * archiver / restaurer au bit « archiver » depuis le 2026-11-30 (sa propre tâche : « ajouter » suffit) ; signal temps réel après toute écriture, aux seules personnes
  * qui voient l'objet.
  */
 
@@ -13,7 +13,7 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 const call = (app: Ctx["app"], s: Session, method: Method, url: string, payload?: Record<string, unknown>) =>
   app.inject({ method, url, headers: auth(s), ...(payload ? { payload } : {}) });
 const idOf = (db: Ctx["db"], u: string) => (db.prepare("SELECT id FROM users WHERE username=?").get(u) as { id: number }).id;
-const STRONG = /Supprimer, annuler, archiver/;
+const STRONG = /« Supprimer, annuler »/;
 
 async function setup() {
   const ctx = await makeApp();
@@ -26,7 +26,7 @@ async function setup() {
   const put = (u: string, perms: number, role = "membre") => call(app, admin, "PUT", `/api/teams/${team.id}/members/${id(u)}`, { role, perms });
   await put("carl", DEFAULT_MEMBER_PERMS); // auteur des tâches
   await put("anne", DEFAULT_MEMBER_PERMS); // voir + ajouter + modifier
-  await put("bea", DEFAULT_MEMBER_PERMS | PERM.supprimer);
+  await put("bea", DEFAULT_MEMBER_PERMS | PERM.supprimer | PERM.archiver); // ce que la migration 23 donne à qui avait « Supprimer »
   await put("dora", DEFAULT_MEMBER_PERMS);
   await put("nora", 0); // membre sans « voir »
   return { ...ctx, admin, ...(s as Record<"carl" | "anne" | "bea" | "dora" | "nora" | "zed" | "sam", Session>), id, team, put };
@@ -80,7 +80,7 @@ describe("droits d'équipe : supprimer, annuler, archiver", () => {
     expect((await call(app, dora, "DELETE", `/api/tasks/${t.id}`)).statusCode).toBe(403);
   });
 
-  it("bit « supprimer » : annuler, archiver et supprimer les tâches des autres", async () => {
+  it("bits « supprimer » et « archiver » : annuler, archiver et supprimer les tâches des autres", async () => {
     const { app, carl, bea, team } = await setup();
     const t = (await call(app, carl, "POST", "/api/tasks", { title: "A", teamId: team.id })).json() as Task;
     const u = (await call(app, carl, "POST", "/api/tasks", { title: "B", teamId: team.id })).json() as Task;
@@ -108,7 +108,7 @@ describe("tâche archivée : lecture seule", () => {
     expect((await call(app, carl, "POST", `/api/tasks/${t.id}/archiver`)).statusCode).toBe(200);
     const page = (await call(app, anne, "GET", `/api/tasks/archives?team=${team.id}`)).json() as { items: Task[] };
     expect(page.items[0]).toMatchObject({ canEdit: false, canReschedule: false, canLabel: false, canCheck: false, canArchive: false, canCancel: false, canRestore: false });
-    // Restaurer = même droit qu'archiver : Anne (sans « Supprimer ») non, Carl (l'auteur) oui.
+    // Restaurer = même droit qu'archiver : Anne (sans « Archiver ») non, Carl (l'auteur) oui.
     expect((await call(app, carl, "GET", `/api/tasks/archives?team=${team.id}`)).json().items[0].canRestore).toBe(true);
     expect((await call(app, anne, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(403);
     for (const [s, method, url, body] of [

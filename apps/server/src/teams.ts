@@ -67,7 +67,19 @@ function detail(db: Db, id: number): TeamDetail {
   return { ...t, members: list.length, managers: list.filter((m) => m.role === "responsable").map((m) => m.displayName), list };
 }
 
-export async function teamRoutes(app: FastifyInstance, db: Db) {
+/**
+ * Onglet d'avant une mise à jour : son interface ne connaît pas forcément tous les droits (le bit 128 « Archiver, restaurer »
+ * est arrivé avec la migration 23) et renverrait des droits amputés de ceux qu'elle ignore. Les écritures de droits exigent
+ * donc la version du serveur que la page a chargée (en-tête x-vaeom-version, envoyé par l'interface depuis cette version) ;
+ * absente ou différente : 409, la page doit être rechargée. Limité à ces routes : ailleurs, un onglet ancien n'efface rien
+ * qu'il ne connaît pas (champs absents = inchangés).
+ */
+export const STALE_CLIENT = "Nouvelle version installée : rechargez la page avant de changer des droits";
+function requireCurrentClient(req: FastifyRequest, version: string) {
+  if (req.headers["x-vaeom-version"] !== version) throw new HttpError(409, STALE_CLIENT);
+}
+
+export async function teamRoutes(app: FastifyInstance, db: Db, version: () => string) {
   // ── Administration : créer, renommer, supprimer des équipes ──
   app.get("/api/admin/teams", { config: { role: "gestion" } }, async (): Promise<TeamSummary[]> => {
     const teams = db.prepare("SELECT id FROM teams ORDER BY name").all() as { id: number }[];
@@ -132,6 +144,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
     const userId = IdParam({ id: (req.params as { userId: string }).userId });
     teamOr404(db, id);
     if (!canManage(db, req, id)) throw new HttpError(isStaff(req.user!.role) || memberOf(db, id, req.user!.id) ? 403 : 404, "Droit insuffisant");
+    requireCurrentClient(req, version());
     const b = parse(MemberInput, req.body);
     const u = db.prepare("SELECT username, role, sub_admin FROM users WHERE id=?").get(userId) as { username: string; role: string; sub_admin: number } | undefined;
     if (!u) throw new HttpError(404, "Utilisateur introuvable");
@@ -207,6 +220,7 @@ export async function teamRoutes(app: FastifyInstance, db: Db) {
   app.post("/api/teams/:id/invitations", async (req, reply) => {
     const id = IdParam(req.params);
     manageOr404(req, id);
+    requireCurrentClient(req, version());
     const b = parse(InvitationInput, req.body);
     if (!isStaff(req.user!.role) && b.role === "responsable") throw new HttpError(403, "Seul un administrateur ou un sous-administrateur nomme les responsables");
     const inviter = memberOf(db, id, req.user!.id);

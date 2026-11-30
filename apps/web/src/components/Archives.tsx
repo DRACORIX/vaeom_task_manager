@@ -57,7 +57,7 @@ export function Archives({ teamId, teamName }: { teamId?: number; teamName?: (id
               </p>
             </div>
             <button className="btn-secondary h-8 px-3 text-sm" disabled={!t.canRestore || restore.isPending} onClick={() => restore.mutate(t)}
-              title={t.canRestore ? "Remettre la tâche dans les listes (son état ne change pas)" : "Droit « Supprimer, annuler, archiver » requis (ou « Ajouter » pour vos propres tâches)"}>
+              title={t.canRestore ? "Remettre la tâche dans les listes (son état ne change pas)" : "Droit « Archiver, restaurer » requis (ou « Ajouter » pour vos propres tâches, ou l'avoir archivée vous-même)"}>
               <RotateCcw aria-hidden />Restaurer
             </button>
           </li>

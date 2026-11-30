@@ -72,5 +72,5 @@ export function TeamSpace({ me }: { me: Me }) {
 }
 
 const rights = (perms: number) =>
-  [["voir", "voir"], ["ajouter", "ajouter"], ["modifier", "modifier"], ["replanifier", "replanifier"], ["supprimer", "supprimer"], ["gerer", "gérer les membres"], ["etiquettes", "gérer les étiquettes"]]
+  [["voir", "voir"], ["ajouter", "ajouter"], ["modifier", "modifier"], ["replanifier", "replanifier"], ["supprimer", "supprimer, annuler"], ["archiver", "archiver, restaurer"], ["gerer", "gérer les membres"], ["etiquettes", "gérer les étiquettes"]]
     .filter(([p]) => hasPerm(perms, p as Parameters<typeof hasPerm>[1])).map(([, l]) => l).join(", ") || "aucun";

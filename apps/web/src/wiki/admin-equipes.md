@@ -21,11 +21,12 @@ Une ligne par membre, une case par droit. Cocher ou décocher ne change qu'un **
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe |
 | Ajouter des tâches | En créer |
-| Modifier | Titre, notes, importance, « faite », étiquettes posées sur une tâche, liste de contrôle ; restaurer une tâche archivée |
+| Modifier | Titre, notes, importance, « faite », étiquettes posées sur une tâche, liste de contrôle |
 | Replanifier | Date et horaires |
-| Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler ou archiver une tâche créée par un autre membre |
+| Supprimer, annuler (tâches des autres) | Supprimer ou annuler une tâche créée par un autre membre |
 | Gérer les membres | Inviter, retirer, régler les droits des membres (pas des responsables) |
 | Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe |
+| Archiver, restaurer (tâches des autres) | Archiver une tâche créée par un autre membre, ou la sortir des archives |
 
 Sur une tâche de l'équipe :
 
@@ -33,15 +34,17 @@ Sur une tâche de l'équipe :
 |---|---|---|
 | Modifier | toujours | « Modifier » |
 | Replanifier | toujours | « Replanifier » |
-| Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | « Supprimer, annuler, archiver » |
-| Restaurer | toujours | « Modifier » |
+| Annuler, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler » | « Supprimer, annuler » |
+| Archiver, restaurer | avec « Ajouter des tâches » ou « Archiver, restaurer » | « Archiver, restaurer » |
 
-Une tâche archivée est en lecture seule jusqu'à sa restauration ; elle peut toutefois être supprimée.
+Une tâche archivée est en lecture seule jusqu'à sa restauration ; elle peut toutefois être supprimée. La personne qui a archivé une tâche (bouton **Archiver**, ou tâche marquée faite ou annulée et archivée aussitôt) peut toujours la restaurer, tant qu'elle voit le calendrier de l'équipe.
+
+« Archiver, restaurer » était compris dans « Supprimer » avant d'en être séparé : la mise à jour l'a donné à chaque membre (et invitation en attente) qui avait « Supprimer ». Ajustez si besoin : par exemple « Archiver, restaurer » seul pour qui range le calendrier sans rien effacer.
 
 Exemples :
 - **Assistant(e)** : Voir, Ajouter, Modifier, Replanifier.
 - **Stagiaire** : Voir.
-- **Adjoint(e)** : tout, dont Supprimer, annuler, archiver et Gérer les membres.
+- **Adjoint(e)** : tout, dont Supprimer, annuler, Archiver, restaurer et Gérer les membres.
 
 ## Responsables
 - La **couronne** sur une ligne nomme un responsable ; l'icône de personne, sur la ligne d'un responsable, le repasse membre (il reçoit alors Voir, Ajouter des tâches et Modifier).

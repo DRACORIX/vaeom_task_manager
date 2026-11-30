@@ -6,7 +6,7 @@ describe("brouillon de droits", () => {
   it("récapitulatif : droits ajoutés et retirés, libellés exacts (« Gérer les étiquettes » compris)", () => {
     const before = PERM.voir | PERM.supprimer;
     const after = PERM.voir | PERM.modifier | PERM.etiquettes;
-    expect(permDiff(before, after, TEAM_PERMS)).toEqual({ added: ["Modifier", "Gérer les étiquettes"], removed: ["Supprimer, annuler, archiver (tâches des autres)"] });
+    expect(permDiff(before, after, TEAM_PERMS)).toEqual({ added: ["Modifier", "Gérer les étiquettes"], removed: ["Supprimer, annuler (tâches des autres)"] });
     expect(permDiff(after, after, TEAM_PERMS)).toEqual({ added: [], removed: [] });
   });
 

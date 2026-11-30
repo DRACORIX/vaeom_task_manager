@@ -20,13 +20,14 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
 | Modifier | Changer titre, notes, importance, « faite » ; poser les étiquettes de l'équipe sur une tâche ; écrire, réordonner et cocher sa liste de contrôle |
 | Replanifier | Changer la date et les horaires |
-| Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler (ou rétablir) et archiver une tâche **créée par un autre membre** |
+| Supprimer, annuler (tâches des autres) | Supprimer, annuler (ou rétablir) une tâche **créée par un autre membre** |
 | Gérer les membres | Inviter, retirer des membres et régler leurs droits |
 | Gérer les étiquettes | Créer, renommer, recolorer, supprimer les étiquettes de l'équipe |
+| Archiver, restaurer (tâches des autres) | Archiver une tâche **créée par un autre membre**, ou la sortir des archives |
 
 - Cocher un droit coche aussi « Voir », qui est nécessaire à tous les autres.
 - Un responsable a tous les droits, et ses cases sont verrouillées.
-- **L'auteur** d'une tâche peut toujours la modifier et la replanifier ; pour l'annuler, l'archiver, la restaurer ou la supprimer, il lui faut « Ajouter des tâches » (ou « Supprimer, annuler, archiver »).
+- **L'auteur** d'une tâche peut toujours la modifier et la replanifier ; pour l'annuler, l'archiver, la restaurer ou la supprimer, il lui faut « Ajouter des tâches » (ou le droit correspondant : « Supprimer, annuler » ou « Archiver, restaurer »).
 - Une **personne attribuée** à une tâche peut la marquer faite et cocher sa liste, même sans « Modifier ».
 
 ### Qui peut quoi sur une tâche d'équipe
@@ -34,12 +35,17 @@ Une **équipe** (un service, un groupe de projet…) regroupe des comptes et pos
 |---|---|---|
 | Modifier | toujours | « Modifier » |
 | Replanifier | toujours | « Replanifier » |
-| Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | « Supprimer, annuler, archiver » |
-| Restaurer (sortir des archives) | « Ajouter » (ou « Supprimer ») | « Supprimer, annuler, archiver » |
+| Annuler, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler » | « Supprimer, annuler » |
+| Archiver | avec « Ajouter des tâches » ou « Archiver, restaurer » | « Archiver, restaurer » |
+| Restaurer (sortir des archives) | avec « Ajouter des tâches » ou « Archiver, restaurer » ; ou si c'est vous qui l'avez archivée | « Archiver, restaurer » ; ou si c'est vous qui l'avez archivée |
 
-Une tâche **archivée** est en lecture seule : on la restaure avant de la modifier, de cocher sa liste ou d'y répondre. On peut en revanche la supprimer directement (ménage des archives). Les boutons Annuler et Archiver n'apparaissent qu'avec le droit ; Restaurer est grisé sans lui.
+Une tâche **archivée** est en lecture seule : on la restaure avant de la modifier, de cocher sa liste ou d'y répondre. On peut en revanche la supprimer directement (ménage des archives, droit « Supprimer, annuler »). Les boutons Annuler et Archiver n'apparaissent qu'avec le droit ; Restaurer est grisé sans lui.
 
-Une **tâche récurrente** suit les mêmes règles, occurrence par occurrence. Gérer la série elle-même (« et les suivantes », supprimer les suivantes, « Arrêter la série ») : la vôtre, avec « Ajouter des tâches » ; celle d'une autre personne, avec « Supprimer, annuler, archiver (tâches des autres) » (plus « Modifier » et « Ajouter des tâches » pour « et les suivantes », qui peut retirer des occurrences). Une série s'arrête d'elle-même quand son auteur quitte l'équipe, perd « Ajouter des tâches » ou que son compte est désactivé (les occurrences déjà créées restent). Au plus 50 séries personnelles actives par personne et 200 par équipe.
+**Restaurer ce qu'on a archivé** : si c'est **votre action** qui a archivé la tâche (bouton **Archiver**, ou vous l'avez marquée faite ou annulée et son auteur archive « immédiatement »), vous pouvez toujours la restaurer, même sans « Archiver, restaurer », tant que vous voyez le calendrier de l'équipe. Une tâche archivée par le délai (archivage automatique) ne donne ce droit à personne.
+
+**Avant la version qui a séparé ces droits**, « Supprimer, annuler, archiver » ne faisait qu'un : la mise à jour a donné « Archiver, restaurer » à toute personne (et toute invitation en attente) qui avait « Supprimer », pour que personne ne perde de droit. Retirez-le ensuite à qui ne doit que supprimer, ou l'inverse.
+
+Une **tâche récurrente** suit les mêmes règles, occurrence par occurrence. Gérer la série elle-même (« et les suivantes », supprimer les suivantes, « Arrêter la série ») : la vôtre, avec « Ajouter des tâches » ; celle d'une autre personne, avec « Supprimer, annuler (tâches des autres) » (plus « Modifier » et « Ajouter des tâches » pour « et les suivantes », qui peut retirer des occurrences). Une série s'arrête d'elle-même quand son auteur quitte l'équipe, perd « Ajouter des tâches » ou que son compte est désactivé (les occurrences déjà créées restent). Au plus 50 séries personnelles actives par personne et 200 par équipe.
 
 Sortir **votre** tâche de l'équipe (vers votre calendrier ou une autre équipe) demande « Ajouter des tâches » dans cette équipe, comme la supprimer.
 
@@ -48,7 +54,7 @@ Les deux droits portent sur des choses différentes :
 - **Modifier** agit sur les **tâches** : choisir, parmi les étiquettes de l'équipe, celles que porte une tâche. Le membre utilise le jeu d'étiquettes tel qu'il est.
 - **Gérer les étiquettes** agit sur le **jeu d'étiquettes** lui-même (onglet **Étiquettes** de l'espace de l'équipe) : en créer, les renommer, changer leur apparence, en supprimer. Supprimer une étiquette la retire de toutes les tâches de l'équipe, d'où un droit à part.
 
-Un membre invité reçoit par défaut **Voir**, **Ajouter des tâches** et **Modifier** : il voit le calendrier, y crée des tâches et fait avancer celles des autres (titre, notes, statut, liste, étiquettes posées), mais ne les annule, ne les archive ni ne les supprime, et ne touche pas au jeu d'étiquettes de l'équipe. Donnez **Supprimer, annuler, archiver** à qui fait le ménage du calendrier commun, et **Gérer les étiquettes** à une ou deux personnes qui tiennent le jeu d'étiquettes à jour, pour qu'il reste cohérent.
+Un membre invité reçoit par défaut **Voir**, **Ajouter des tâches** et **Modifier** : il voit le calendrier, y crée des tâches et fait avancer celles des autres (titre, notes, statut, liste, étiquettes posées), mais ne les annule, ne les archive ni ne les supprime, et ne touche pas au jeu d'étiquettes de l'équipe. Donnez **Archiver, restaurer** à qui range le calendrier commun (sans pouvoir rien effacer), **Supprimer, annuler** à qui peut effacer, et **Gérer les étiquettes** à une ou deux personnes qui tiennent le jeu d'étiquettes à jour, pour qu'il reste cohérent.
 
 ## 1. Créer une équipe (administrateur)
 1. **Administration → Équipes → Nouvelle équipe**.
@@ -92,7 +98,7 @@ Exemples :
 ## Sécurité (pour l'administrateur système)
 - Toutes les règles sont appliquées **par le serveur**. Une tâche d'une équipe dont on n'est pas membre répond « introuvable », sans révéler son existence.
 - Tests : `apps/server/test/teams.test.ts`.
-- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits ; sur les tâches, liste de contrôle modifiée ou cochée, archivage manuel et séries récurrentes (identifiants seulement).
+- Journal : création et suppression d'équipe, invitation (envoyée, retirée, acceptée, refusée), ajout et retrait de membre, changement de droits ; sur les tâches, liste de contrôle modifiée ou cochée, archivage manuel, restauration, déplacement annulé et séries récurrentes (identifiants seulement).
 
 ## Version 0.6.0 (2026-11-20) : invitations, désactivation de compte (notes techniques)
 - **Migration 9** : `users.disabled_at` (désactivation par l'admin, distincte de `locked_until` anti-force brute) ; table `team_invitations` (unique par équipe et personne).
@@ -152,3 +158,15 @@ Exemples :
 - **Nom ou photo changés** : signal aux membres de ses équipes et à ses partenaires de partage, seulement si la valeur change réellement, et jamais vers un partage encore en attente.
 - **Nouveaux types de signaux** (liste fermée) : `shares`, `calendrier`, `support`, `compte` ; le flux commence par `event: hello` (version du serveur) et une fermeture voulue est annoncée par `event: fin`.
 - **Vérifier** : `npm run verify` (`droits-temps-reel.test.ts`, `events.test.ts`, `apps/web/test/live.test.tsx`).
+
+## Archivage : droit « Archiver, restaurer » et retour arrière d'un déplacement (notes techniques)
+- **Droit** : bit 128 `archiver` (« Archiver, restaurer (tâches des autres) ») dans `TEAM_PERMS` ; le bit 16 devient « Supprimer, annuler (tâches des autres) ». `ALL_PERMS` = 255 (bornes Zod de `MemberInput` et `InvitationInput`, `normalizePerms`, masque par défaut de `rightsChange`). Partages de calendrier (`SHARE_MASK`, borne 63) inchangés.
+- **Règles** (`apps/server/src/task-rights.ts`) : tâche d'équipe d'un autre : `canDeleteOf` et `canCancelOf` = bit 16 ; `canArchiveOf` et `canRestoreOf` = bit 128 ; la sienne : `ajouter` (ou le bit visé). Refus : `STRONG_DENIED` (supprimer, annuler) ou `ARCHIVE_DENIED` (archiver, restaurer). Séries : inchangées (bit 16).
+- **Migration 23** : `team_members` reconstruite (contrainte `CHECK(perms BETWEEN 0 AND 255)`), `perms | 128` pour tout membre et toute invitation en attente qui a le bit 16, une ligne d'audit `equipe.droits_reprise` par membre. Nouvelle colonne `tasks.archived_by` (référence `users`, `ON DELETE SET NULL`, index partiel).
+- **`archived_by`** : posé par `POST /api/tasks/:id/archiver` et par `archiveTransition` quand un passage à « fait » / « annulée » archive aussitôt (personne qui agit) ; NULL pour le balayage (`sweepArchives`) ; effacé à la restauration et à la réouverture. `canRestoreOf` est aussi vrai si `archived_by` = soi et que la ligne (requête de visibilité) porte « voir » : une personne sortie de l'équipe (même l'auteur) ou sans « voir » ne restaure plus. `Task.canRestore` est calculé par le serveur ; la route revérifie.
+- **Annuler un déplacement** (`apps/server/src/move-undo.ts`) : un `PATCH /api/tasks/:id` qui ne change que `date`, `startTime`, `endTime` (et change réellement le créneau) garde en mémoire, pour la tâche et la personne qui déplace, l'état d'avant : créneau, chaque attribution (état, `state_at`, contre-proposition), rappels, questions « tâche passée », notifications « replanifiée » non lues. `POST /api/tasks/:id/annuler-deplacement` (corps vide strict) remet tout tel quel, sans notification nouvelle, si : même personne, droit « replanifier », tâche non archivée, moins de 5 minutes (`UNDO_TTL_MS`), `updated_at` inchangé depuis le déplacement. Usage unique ; 409 sinon. Le client n'envoie aucune liste de personnes ni d'état. Copie en mémoire (au plus 2000) : un redémarrage fait expirer les retours arrière en cours.
+- **Retour arrière, cas limites** : un rappel n'est remis que s'il porte encore les valeurs posées par le déplacement (un report ou un « vu » fait depuis, qui n'avance pas `updated_at`, est gardé) ; une contre-proposition dont l'auteur a été supprimé depuis revient avec `prop_by` NULL, comme `ON DELETE SET NULL`.
+- **Onglet d'avant la mise à jour** : `PUT /api/teams/:id/members/:userId` et `POST /api/teams/:id/invitations` exigent l'en-tête `x-vaeom-version` égal à la version en service (`api.ts` l'envoie sur chaque écriture : version du serveur au chargement de la page, `lib/live.ts`) ; absent ou différent : 409 « Nouvelle version installée : rechargez la page ». Limité aux droits : ailleurs, un champ absent laisse la valeur inchangée.
+- **Temps réel** : archiver, restaurer et annuler un déplacement passent par `signals.ts` (`tasks` aux personnes qui voient la tâche, avant et après) ; la cloche des personnes attribuées se relit (`notifications`). Rien sur un refus.
+- **Journal** : `tache.restauree`, `tache.deplacement_annule` (identifiant de la tâche seulement).
+- **Vérifier** : `npm run verify` (`archivage-droits.test.ts`, `droits-temps-reel.test.ts`, `checklist-archive-rights.test.ts`, `migrations-robustesse.test.ts`).

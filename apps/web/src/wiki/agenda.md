@@ -107,7 +107,7 @@ Si vous fermez la fenêtre d'une tâche (Échap, croix, Annuler), changez de pag
 ## Modifier, déplacer, terminer
 Cliquer sur la tâche, changer la date ou les heures, puis **Enregistrer**. Cocher **Faite** quand c'est terminé.
 
-Plus rapide : **glisser la tâche** vers un autre jour, une autre heure ou la ligne « Journée ». Une confirmation montre l'ancienne et la nouvelle place et prévient d'un chevauchement ; **Annuler l'action** la remet en place. Il faut le droit de replanifier.
+Plus rapide : **glisser la tâche** vers un autre jour, une autre heure ou la ligne « Journée ». Une confirmation montre l'ancienne et la nouvelle place et prévient d'un chevauchement ; **Annuler l'action** la remet en place, et les personnes attribuées retrouvent leur réponse d'avant (acceptée, en attente…) sans qu'on la leur redemande ; la notification du déplacement disparaît de leur cloche. Possible pendant quelques minutes, tant que personne n'a touché à la tâche entre-temps. Il faut le droit de replanifier.
 
 ## Absences et temps bloqué
 Bouton **Absence** (ou touche `a`) : choisir le motif (Congé, RTT, Arrêt maladie, Congé maternité, Congé paternité, Formation, Déplacement, Temps bloqué), la durée (**Journée**, **Matin** ou **Après-midi**) et les dates. Une demi-journée porte sur un seul jour ; une période dure un an au plus.

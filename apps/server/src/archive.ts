@@ -49,7 +49,8 @@ export function sweepArchives(db: Db, at = new Date()): number {
   const before = (id: ArchiveDelay) => new Date(t - delayMs(id)).toISOString();
   // Parcours de l'index partiel tasks_to_archive (terminées, non archivées, délai commencé) ; le délai de chaque
   // propriétaire est lu dans ses préférences (JSON) : une valeur absente ou illisible vaut le défaut « 1 semaine ».
-  const stmt = db.prepare(`UPDATE tasks SET archived_at = ?1 WHERE id IN (
+  // Archivée par le temps, pas par une personne : archived_by reste NULL (personne n'a de droit de restauration à ce titre).
+  const stmt = db.prepare(`UPDATE tasks SET archived_at = ?1, archived_by = NULL WHERE id IN (
     SELECT t.id FROM tasks t LEFT JOIN user_prefs p ON p.user_id = t.owner_id
     WHERE t.archived_at IS NULL AND t.archive_from IS NOT NULL AND t.archive_from <= ?1
       AND (t.status = 'fait' OR t.cancelled_at IS NOT NULL)
@@ -69,16 +70,18 @@ export function sweepArchives(db: Db, at = new Date()): number {
 
 /**
  * Après un changement d'état d'une tâche (même transaction) : terminée → le délai commence (archivage immédiat
- * si c'est la règle du propriétaire) ; rouverte → plus de délai et plus d'archive.
+ * si c'est la règle du propriétaire) ; rouverte → plus de délai et plus d'archive. `by` : personne dont l'action change
+ * l'état ; archivée aussitôt, c'est elle qui l'a archivée (archived_by : elle pourra la restaurer).
  */
-export function archiveTransition(db: Db, taskId: number, ownerId: number, wasClosed: boolean, isClosed: boolean, ts: string) {
+export function archiveTransition(db: Db, t: { taskId: number; ownerId: number; by: number }, wasClosed: boolean, isClosed: boolean, ts: string) {
   if (!wasClosed && isClosed) {
-    const now = prefsOf(db, ownerId).archiveAfter === "immediat";
-    // Déjà archivée à la main (encore ouverte) : elle le reste.
-    db.prepare("UPDATE tasks SET archive_from=?, archived_at=coalesce(archived_at, ?) WHERE id=?").run(ts, now ? ts : null, taskId);
+    const now = prefsOf(db, t.ownerId).archiveAfter === "immediat";
+    // Déjà archivée à la main (encore ouverte) : elle le reste, avec son auteur (SET lit les valeurs d'avant).
+    db.prepare("UPDATE tasks SET archive_from=?1, archived_at=coalesce(archived_at, ?2), archived_by = CASE WHEN archived_at IS NULL THEN ?3 ELSE archived_by END WHERE id=?4")
+      .run(ts, now ? ts : null, now ? t.by : null, t.taskId);
   } else if (wasClosed && !isClosed) {
     // Rouverte : plus de délai (une tâche archivée est en lecture seule : on la restaure avant de la rouvrir).
-    db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=NULL WHERE id=?").run(taskId);
+    db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=NULL, archived_by=NULL WHERE id=?").run(t.taskId);
   }
 }
 
@@ -89,7 +92,7 @@ export function archiveTransition(db: Db, taskId: number, ownerId: number, wasCl
 export function restoreArchived(db: Db, taskId: number, ownerId: number, at = new Date()): boolean {
   const from = new Date(at.getTime() + Math.max(0, RESTORE_GRACE_MS - delayMs(prefsOf(db, ownerId).archiveAfter))).toISOString();
   // Tâche ouverte (archivée à la main) : pas de délai, le balayage ne la reprend pas.
-  const ok = Number(db.prepare(`UPDATE tasks SET archived_at=NULL, archive_from = CASE WHEN status = 'fait' OR cancelled_at IS NOT NULL THEN ? END, updated_at=?
+  const ok = Number(db.prepare(`UPDATE tasks SET archived_at=NULL, archived_by=NULL, archive_from = CASE WHEN status = 'fait' OR cancelled_at IS NOT NULL THEN ? END, updated_at=?
     WHERE id=? AND archived_at IS NOT NULL`).run(from, at.toISOString(), taskId).changes) === 1;
   if (ok) {
     // La notification « tâche archivée » encore non lue n'a plus d'objet : elle disparaît de chaque cloche.

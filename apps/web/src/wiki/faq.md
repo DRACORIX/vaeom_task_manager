@@ -27,7 +27,7 @@ Dans la fenêtre d'une tâche, seuls le titre et les notes sont affichés d'offi
 Il faut le droit « Modifier » sur le calendrier de l'équipe, ou être attribué à la tâche. Demandez au responsable. Si la tâche est **archivée**, elle est en lecture seule : restaurez-la d'abord.
 
 ### Je ne vois pas « Annuler » ni « Archiver » sur une tâche d'équipe
-Pour la tâche d'un collègue, il faut le droit « Supprimer, annuler, archiver (tâches des autres) » ; pour la vôtre, « Ajouter des tâches » suffit. Voir [Travailler en équipe](equipe.md).
+Pour la tâche d'un collègue, « Annuler » demande le droit « Supprimer, annuler (tâches des autres) » et « Archiver » le droit « Archiver, restaurer (tâches des autres) » ; pour la vôtre, « Ajouter des tâches » suffit. Voir [Travailler en équipe](equipe.md).
 
 ### Comment créer une tâche qui revient chaque semaine ?
 À la création, **+ Répéter** : fréquence, jours, fin. Voir [Les tâches](taches.md), « Tâches récurrentes ».
