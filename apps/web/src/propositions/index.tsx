@@ -21,6 +21,13 @@ export const REGISTRY: Entry[] = [
     date: "2026-11-30",
     Page: lazy(() => import("./centaines-de-taches")),
   },
+  {
+    slug: "certificats-ad-cs",
+    title: "Certificats : demande à l'AD CS",
+    summary: "Assistant pas à pas (demande, transmission à l'AD CS, dépôt reconnu, installation), surveillance et alertes, correctif du mode interne. ADR-010.",
+    date: "2026-11-30",
+    Page: lazy(() => import("./certificats-ad-cs")),
+  },
 ];
 
 function Shell({ children }: { children: ReactNode }) {
