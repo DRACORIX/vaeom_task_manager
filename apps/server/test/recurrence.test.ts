@@ -286,7 +286,7 @@ describe("tâches récurrentes : migration 21", () => {
     }
     db.prepare("INSERT INTO users(username,password_hash,role,created_at) VALUES('a','h','user','2025-01-01')").run();
     db.prepare("INSERT INTO tasks(owner_id,title,status,created_at,updated_at) VALUES(1,'t','a_faire','x','x')").run();
-    expect(migrate(db, { dataDir: null, appVersion: "0.18.0" }).applied).toEqual([21, 22]);
+    expect(migrate(db, { dataDir: null, appVersion: "0.18.0" }).applied).toEqual(migrations.filter((m) => m.id > 20).map((m) => m.id));
     expect(db.prepare("SELECT series_id, series_date FROM tasks").get()).toEqual({ series_id: null, series_date: null });
     db.prepare("INSERT INTO task_series(owner_id,rule,template,start_date,generated_until,created_at,updated_at) VALUES(1,'{}','{}','2026-01-01','2026-01-01','x','x')").run();
     expect(() => db.prepare("INSERT INTO task_series(owner_id,rule,template,start_date,generated_until,created_at,updated_at) VALUES(1,'pas du json','{}','2026-01-01','2026-01-01','x','x')").run()).toThrow();

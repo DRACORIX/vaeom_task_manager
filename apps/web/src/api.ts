@@ -78,6 +78,8 @@ export const api = {
   deleteSeriesFrom: (id: number, taskId: number) => req<void>("DELETE", `/api/series/${id}/occurrences/${taskId}`),
   stopSeries: (id: number) => req<void>("POST", `/api/series/${id}/arreter`),
   restoreTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/restaurer`),
+  /** Annuler le dernier déplacement (jour, heure) fait par soi : le serveur remet créneau et attributions tels qu'avant. */
+  undoMove: (id: number) => req<Task>("POST", `/api/tasks/${id}/annuler-deplacement`),
   // Archivage manuel (si `canArchive`, décidé par le serveur) : la tâche quitte les listes, « Restaurer » l'y remet.
   archiveTask: (id: number) => req<Task>("POST", `/api/tasks/${id}/archiver`),
   version: () => req<{ version: string }>("GET", "/api/version"),

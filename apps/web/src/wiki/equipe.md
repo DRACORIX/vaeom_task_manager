@@ -22,11 +22,12 @@ Tout se met à jour **en temps réel** : une tâche ajoutée, déplacée ou arch
 |---|---|
 | Voir le calendrier | Voir les tâches de l'équipe dans votre agenda |
 | Ajouter des tâches | Créer une tâche dans le calendrier de l'équipe |
-| Modifier | Changer titre, notes, importance, « faite » ; poser ou retirer les étiquettes d'une tâche ; écrire et réordonner sa liste ; restaurer une tâche archivée |
+| Modifier | Changer titre, notes, importance, « faite » ; poser ou retirer les étiquettes d'une tâche ; écrire et réordonner sa liste |
 | Replanifier | Changer la date et les horaires |
-| Supprimer, annuler, archiver (tâches des autres) | Supprimer, annuler ou archiver une tâche créée par quelqu'un d'autre |
+| Supprimer, annuler (tâches des autres) | Supprimer ou annuler une tâche créée par quelqu'un d'autre |
 | Gérer les membres | Inviter, retirer des membres, régler leurs droits |
 | Gérer les étiquettes | Créer, modifier, supprimer les étiquettes de l'équipe elles-mêmes |
+| Archiver, restaurer (tâches des autres) | Archiver une tâche créée par quelqu'un d'autre, ou la sortir des archives |
 
 Qui peut faire quoi sur une tâche de l'équipe :
 
@@ -34,10 +35,13 @@ Qui peut faire quoi sur une tâche de l'équipe :
 |---|---|---|
 | Modifier | toujours | avec « Modifier » |
 | Replanifier | toujours | avec « Replanifier » |
-| Annuler, archiver, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler, archiver » | avec « Supprimer, annuler, archiver » |
-| Restaurer (sortir des archives) | toujours | avec « Modifier » |
+| Annuler, supprimer | avec « Ajouter des tâches » ou « Supprimer, annuler » | avec « Supprimer, annuler » |
+| Archiver | avec « Ajouter des tâches » ou « Archiver, restaurer » | avec « Archiver, restaurer » |
+| Restaurer (sortir des archives) | avec « Ajouter des tâches » ou « Archiver, restaurer » | avec « Archiver, restaurer » |
 
 Les boutons **Annuler** et **Archiver** n'apparaissent que si vous en avez le droit. Une tâche **archivée** ne se modifie plus : restaurez-la d'abord (vous pouvez en revanche la supprimer).
+
+**Vous l'avez archivée vous-même ?** Si c'est votre action qui a rangé la tâche (bouton **Archiver**, ou vous l'avez marquée faite ou annulée et elle est partie aussitôt aux archives), vous pouvez toujours la restaurer, même sans le droit, tant que vous voyez le calendrier de l'équipe.
 
 Quand un responsable change vos droits, vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte) qui dit ce qui a été ajouté ou retiré. Plusieurs changements successifs donnent plusieurs notifications (les 20 plus récentes non lues sont gardées).
 

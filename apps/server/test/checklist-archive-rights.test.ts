@@ -259,7 +259,7 @@ describe("notification de changement de droits", () => {
     await call(app, admin, "PUT", `/api/teams/${team.id}/members/${aid}`, { role: "responsable", perms: 0 });
     n = (await notes(app, alice)).items.filter((x) => x.kind === "droits");
     expect(n).toHaveLength(2); // chaque changement reste une notification distincte (revue v0.17.0)
-    expect(n[0]!.text).toMatch(/^Vos droits dans l'équipe Compta ont changé : rôle : responsable ; ajoutés : modifier, replanifier, supprimer, annuler, archiver \(tâches des autres\), gérer les membres/);
+    expect(n[0]!.text).toMatch(/^Vos droits dans l'équipe Compta ont changé : rôle : responsable ; ajoutés : modifier, replanifier, supprimer, annuler \(tâches des autres\), gérer les membres, archiver, restaurer \(tâches des autres\)/);
     // L'administrateur qui se change lui-même : pas de notification.
     const adid = idOf(db, "admin");
     await call(app, admin, "PUT", `/api/teams/${team.id}/members/${adid}`, { role: "membre", perms: 1 });
@@ -325,7 +325,7 @@ describe("étiquettes d'équipe : droits", () => {
     db.prepare("INSERT INTO teams(name,created_at) VALUES('T',?)").run(ts);
     db.prepare("INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(1,1,'membre',63,?),(1,2,'membre',3,?),(1,3,'responsable',63,?)").run(ts, ts, ts);
     db.prepare("INSERT INTO notifications(user_id,kind,created_at) VALUES(1,'partage',?)").run(ts);
-    expect(migrate(db, { dataDir: null, appVersion: "0.17.0" }).applied).toContain(20);
+    expect(migrate(db, { dataDir: null, appVersion: "0.17.0", list: migrations.filter((m) => m.id <= 22) }).applied).toContain(20);
     expect(db.prepare("SELECT user_id, perms FROM team_members ORDER BY user_id").all()).toEqual([{ user_id: 1, perms: 127 }, { user_id: 2, perms: 3 }, { user_id: 3, perms: 127 }]);
     // Notifications reprises, nouveau type accepté.
     expect(db.prepare("SELECT user_id, kind FROM notifications").all()).toEqual([{ user_id: 1, kind: "partage" }]);

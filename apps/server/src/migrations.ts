@@ -581,6 +581,43 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
     name: "notifications-par-tache",
     sql: "CREATE INDEX IF NOT EXISTS notifications_task ON notifications(task_id);",
   },
+  {
+    // Nouveau droit d'équipe « Archiver, restaurer (tâches des autres) » (bit 128), séparé de « Supprimer, annuler » (bit 16)
+    // (décision du 2026-11-30). Personne ne perd de droit : tout membre et toute invitation en attente qui ont le bit 16
+    // reçoivent aussi le bit 128 (une ligne d'audit par membre). La contrainte CHECK de team_members (0..127) est élargie
+    // à 0..255 : la table est reconstruite (clés étrangères suspendues puis vérifiées).
+    // tasks.archived_by : personne dont l'action a archivé la tâche (bouton « Archiver », ou passage à « fait »/« annulée »
+    // archivé aussitôt) ; elle peut toujours la restaurer tant qu'elle la voit. NULL : balayage périodique, ou tâche
+    // archivée avant cette version.
+    id: 23,
+    name: "droit-archiver-auteur-archivage",
+    fkOff: true,
+    fkCheck: ["team_members"],
+    sql: `
+      CREATE TABLE team_members_new(
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('responsable','membre')),
+        perms INTEGER NOT NULL DEFAULT 1 CHECK(perms BETWEEN 0 AND 255),
+        added_at TEXT NOT NULL,
+        PRIMARY KEY(team_id, user_id)
+      );
+      INSERT INTO team_members_new(team_id,user_id,role,perms,added_at)
+        SELECT team_id, user_id, role, CASE WHEN (perms & 16) = 16 THEN perms | 128 ELSE perms END, added_at FROM team_members;
+      INSERT INTO audit(at, actor, action, ip, detail)
+        SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, 'equipe.droits_reprise', NULL,
+               substr(t.name || ' : ' || u.username || ' (' || m.role || ', ' || (m.perms | 128) || ') : « Archiver, restaurer » ajouté par la mise à jour (avait « Supprimer »)', 1, 500)
+        FROM team_members m JOIN teams t ON t.id = m.team_id JOIN users u ON u.id = m.user_id
+        WHERE (m.perms & 16) = 16 ORDER BY m.team_id, m.user_id;
+      DROP TABLE team_members;
+      ALTER TABLE team_members_new RENAME TO team_members;
+      CREATE INDEX team_members_user ON team_members(user_id);
+      UPDATE team_invitations SET perms = perms | 128 WHERE (perms & 16) = 16;
+
+      ALTER TABLE tasks ADD COLUMN archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+      -- Suppression d'un compte (ON DELETE SET NULL) : retrouve ses archivages sans balayer la table.
+      CREATE INDEX tasks_archived_by ON tasks(archived_by) WHERE archived_by IS NOT NULL;`,
+  },
 ];
 
 export type Migration = (typeof migrations)[number];

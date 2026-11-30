@@ -55,7 +55,7 @@ describe("migrations : un seul bloc, tout ou rien", () => {
     expect(tables(db)).toContain("task_series");
     expect(db.prepare("SELECT title FROM tasks WHERE id=1").get()).toEqual({ title: "Garder" });
     expect(db.prepare("SELECT count(*) n FROM notifications").get()).toEqual({ n: 1 });
-    expect(perms(db)).toBe(127); // membre hérité (avant la 15) promu par la 20
+    expect(perms(db)).toBe(255); // membre hérité (avant la 15) promu par la 20 (127), puis « Archiver » par la 23
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
@@ -76,8 +76,9 @@ describe("migrations : un seul bloc, tout ou rien", () => {
     expect(r.applied[0]).toBe(15);
     const at15 = (db.prepare("SELECT applied_at a FROM schema_migrations WHERE id=15").get() as { a: string }).a;
     expect(at15 > T0).toBe(true);
-    expect(perms(db)).toBe(127);
-    expect(db.prepare("SELECT count(*) n FROM audit WHERE action='equipe.droits_reprise'").get()).toEqual({ n: 1 });
+    expect(perms(db)).toBe(255);
+    // Une ligne par promotion : « Gérer les étiquettes » (20), puis « Archiver, restaurer » (23).
+    expect(db.prepare("SELECT count(*) n FROM audit WHERE action='equipe.droits_reprise'").get()).toEqual({ n: 2 });
     // Lignes insérées dans l'ordre des migrations.
     const ids = (db.prepare("SELECT id FROM schema_migrations WHERE id >= 15 ORDER BY rowid").all() as { id: number }[]).map((x) => x.id);
     expect(ids).toEqual(migrations.filter((m) => m.id >= 15).map((m) => m.id));

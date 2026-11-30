@@ -26,7 +26,7 @@ describe("équipes et droits", () => {
     const { app, admin, team } = await world();
     const d = (await j(app, admin, "GET", `/api/teams/${team.id}`)).json();
     expect(d.list.map((m: { username: string; role: string; perms: number }) => [m.username, m.role, m.perms])).toEqual([
-      ["julien", "responsable", 127],
+      ["julien", "responsable", 255],
       ["lea", "membre", 1],
     ]);
     expect((await j(app, admin, "POST", "/api/admin/teams", { name: "juridique" })).statusCode).toBe(409);

@@ -155,7 +155,8 @@ export function PickTask({ cal, calLabel, label, onPick, onClose }: {
 /**
  * Confirmation d'un déplacement : « Déplacer « titre » du <avant> au <après> ? », avertissements (indicatifs), remarques
  * (calendrier inchangé, occurrence d'une série, personnes attribuées). L'erreur du serveur (403, 409…) s'affiche sans
- * fermer. Après succès : tâches rechargées, notification avec retour arrière.
+ * fermer. Après succès : tâches rechargées, notification avec retour arrière (le serveur remet le créneau et chaque
+ * attribution exactement comme avant, sans rien redemander aux personnes attribuées).
  */
 export function MoveDialog({ task, to, warnings, notes, onClose }: { task: Task; to: Slot; warnings: Warning[]; notes: string[]; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -171,10 +172,9 @@ export function MoveDialog({ task, to, warnings, notes, onClose }: { task: Task;
       void refresh();
       onClose();
       if (!same(r, to)) return toast({ message: "Le serveur n'a pas enregistré le déplacement : rechargez la page" });
-      const back = { date: task.date, startTime: task.startTime, endTime: task.endTime };
       toast({
         message: <>« {task.title} » déplacée au {slotText(to)}</>,
-        undo: () => api.patchTask(task.id, back).then(
+        undo: () => api.undoMove(task.id).then(
           (u) => { void refresh(); toast({ message: same(u, from) ? "Retour à la place d'origine" : "Retour arrière refusé par le serveur" }); },
           (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
       });

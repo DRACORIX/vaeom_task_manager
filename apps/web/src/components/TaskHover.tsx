@@ -87,21 +87,22 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
   // Confirmation dans le rappel de la mutation (et non de l'appel) : il s'exécute même si la carte disparaît
   // entre-temps (ex. « C'est passé » qui se referme une fois la tâche déplacée).
   const patch = useMutation({
-    mutationFn: ({ b }: { b: Patch; undo: Patch; msg: (r: Task) => string }) => api.patchTask(t.id, b),
-    onSuccess: (r, { b, undo, msg }) => {
+    mutationFn: ({ b }: { b: Patch; undo: Patch; msg: (r: Task) => string; move?: boolean }) => api.patchTask(t.id, b),
+    onSuccess: (r, { b, undo, msg, move }) => {
       void refresh();
       if (!applied(r, b)) return setMismatch("Le serveur n'a pas enregistré la modification : rechargez la page.");
       setMismatch("");
       onDone();
       toast({
         message: msg(r),
-        undo: () => api.patchTask(t.id, undo).then(
+        // Déplacement : le serveur remet créneau et attributions tels qu'avant (sans rien redemander aux personnes attribuées).
+        undo: () => (move ? api.undoMove(t.id) : api.patchTask(t.id, undo)).then(
           (u) => { void refresh(); toast({ message: applied(u, undo) ? "Action annulée" : "Retour arrière refusé par le serveur" }); },
           (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
       });
     },
   });
-  const act = (b: Patch, undo: Patch, msg: (r: Task) => string) => patch.mutate({ b, undo, msg });
+  const act = (b: Patch, undo: Patch, msg: (r: Task) => string, move = false) => patch.mutate({ b, undo, msg, move });
   // Tâche passée : on propose demain à la même heure (déplacer au même créneau ne changerait rien).
   const openMove = () => {
     const end = t.date ? new Date(`${t.date}T${t.endTime ?? t.startTime ?? "23:59"}`) : null;
@@ -168,7 +169,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
               <button className="btn-primary h-8 px-3 text-sm" disabled={!to.date || same || patch.isPending}
                 title={!to.date ? "Choisissez un jour" : same ? "Choisissez un autre jour ou une autre heure" : undefined}
                 onClick={() => act({ date: to.date, ...(t.startTime && to.time ? { startTime: to.time } : {}) }, { date: t.date, startTime: t.startTime, endTime: t.endTime },
-                  (r) => `Tâche déplacée au ${longDate(r.date!).toLowerCase()}${r.startTime ? ` à ${r.startTime}` : ""}`)}>
+                  (r) => `Tâche déplacée au ${longDate(r.date!).toLowerCase()}${r.startTime ? ` à ${r.startTime}` : ""}`, true)}>
                 <Check aria-hidden />Valider
               </button>
               <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setMoving(false)}><X aria-hidden />Annuler</button>
@@ -200,7 +201,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         </button>
         <button className="btn-ghost h-8 px-2 text-sm" disabled={!t.canReschedule || moving} title={t.canReschedule ? "Changer le jour ou l'heure" : "Droit « Replanifier » requis sur ce calendrier"}
           onClick={openMove}><MoveRight aria-hidden />Déplacer</button>
-        {/* Annuler / rétablir : seulement si le serveur le permet (canCancel : sa tâche, ou droit « Supprimer, annuler, archiver »). */}
+        {/* Annuler / rétablir : seulement si le serveur le permet (canCancel : sa tâche, ou droit « Supprimer, annuler »). */}
         {t.canCancel && (
           <button className="btn-ghost h-8 px-2 text-sm hover:text-danger" title={t.cancelled ? "Rétablir la tâche" : "La garder barrée, ou la supprimer"}
             onClick={() => (t.cancelled ? act({ cancelled: false }, { cancelled: true }, () => "Tâche rétablie") : setCancelAsk(true))}>
