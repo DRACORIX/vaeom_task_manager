@@ -46,7 +46,8 @@ describe("deploy/DEPLOY_VERSION", () => {
   it("install.sh connaît la version de ses fichiers (SCRIPT_DEPLOY_VERSION = DEPLOY_VERSION) : un ancien script refuse", () => {
     const sh = readFileSync(join(import.meta.dirname, "../../../deploy/install.sh"), "utf8");
     expect(sh.match(/^SCRIPT_DEPLOY_VERSION=(\d+)$/m)?.[1]).toBe(version.trim());
-    expect(sh).toContain("(( dv > SCRIPT_DEPLOY_VERSION ))");
+    expect(sh).toContain("(( 10#$dv > SCRIPT_DEPLOY_VERSION ))");
+    expect(sh).toMatch(/^SCRIPT_PATH=.*\n(?:.*\n)?cd \/$/m); // chemin pris avant « cd / »
   });
 
   it("valeurs croissantes, empreintes toutes différentes, la plus haute = la valeur actuelle", () => {

@@ -34,6 +34,8 @@
 # Tout est dans main(), appelée à la dernière ligne : un téléchargement interrompu n'exécute rien.
 set -Eeuo pipefail
 umask 077
+# Chemin absolu de ce script, pris avant « cd / » (comparé à celui de la version installée ; vide avec curl | bash).
+SCRIPT_PATH=$(readlink -f -- "${BASH_SOURCE[0]:-}" 2>/dev/null || true)
 cd /
 # Aucun jeton ne doit être transmis aux programmes lancés ensuite (l'accès aux sources est anonyme).
 unset GH_TOKEN REGISTRY_TOKEN GITHUB_TOKEN 2>/dev/null || true
@@ -714,12 +716,12 @@ resolve_target() {
 check_script_age() {
   local dv="" src="$DEPLOY_SRC/deploy/install.sh"
   if [[ -f "$DEPLOY_SRC/deploy/DEPLOY_VERSION" && ! -L "$DEPLOY_SRC/deploy/DEPLOY_VERSION" ]]; then dv=$(head -c 32 "$DEPLOY_SRC/deploy/DEPLOY_VERSION"); dv=${dv%%$'\n'*}; fi
-  if [[ "$dv" =~ ^[0-9]{1,6}$ ]] && (( dv > SCRIPT_DEPLOY_VERSION )); then
+  if [[ "$dv" =~ ^[0-9]{1,6}$ ]] && (( 10#$dv > SCRIPT_DEPLOY_VERSION )); then
     echo "Ce install.sh est trop ancien pour la version $VERSION. Téléchargez le nouveau, puis relancez :" >&2
     echo "  curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh" >&2
-    die "install.sh ancien (fichiers d'installation : script $SCRIPT_DEPLOY_VERSION, version $VERSION $dv) : arrêt avant la compilation, la version en service n'a pas changé"
+    die "install.sh ancien (fichiers d'installation : script $SCRIPT_DEPLOY_VERSION, version $VERSION $dv) : arrêt avant la compilation, la version en service n'a pas changé ; vaeom-maj reste arrêté jusqu'à la relance"
   fi
-  if [[ -f "$src" && ! -L "$src" && -f "${BASH_SOURCE[0]}" ]] && ! cmp -s "$src" "${BASH_SOURCE[0]}"; then
+  if [[ -f "$src" && ! -L "$src" && -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" ]] && ! cmp -s "$src" "$SCRIPT_PATH"; then
     warn "ce install.sh diffère de celui de la version $VERSION ; conseillé : curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh"
   fi
 }
@@ -1233,8 +1235,8 @@ main() {
   start_certs_component
 
   local first
-  # Caractères de contrôle retirés (séquences d'échappement), accents UTF-8 conservés (tr les supprimait).
-  first=$(/usr/local/bin/vaeom premier-acces 2>&1 </dev/null | LC_ALL=C.UTF-8 sed 's/[[:cntrl:]]//g' || true)
+  # Octets UTF-8 invalides puis caractères de contrôle (C0, C1) retirés : pas de séquence d'échappement ; accents conservés.
+  first=$(/usr/local/bin/vaeom premier-acces 2>&1 </dev/null | iconv -c -f UTF-8 -t UTF-8 | LC_ALL=C.UTF-8 sed 's/[[:cntrl:]]//g' || true)
   cat <<EOF
 
 Vaeom Task Manager ${VERSION} est en service : https://${VAEOM_DOMAIN}
