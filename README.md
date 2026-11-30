@@ -57,4 +57,5 @@ npm run build
 4. Base locale : `data/vaeom.db`. Pour repartir de zéro : arrêter, supprimer `data/`, relancer.
 
 La page **Mises à jour** affiche une erreur en dev : l'updater n'est installé que sur le serveur (`vaeom-maj.service`).
+Les pages http://localhost:5173/propositions/* (`apps/web/src/propositions/`) sont des maquettes interactives, à données fictives, pour valider un design avant de le développer : déclarées seulement en dev (`import.meta.env.DEV`), sans connexion ni appel à l'API, absentes du build de production.
 Architecture et décisions : [`docs/adr/`](docs/adr/). Incidents d'installation et de mise à jour (diagnostic, cause, garde-fous) : [`docs/exploitation/INCIDENTS.md`](docs/exploitation/INCIDENTS.md).
