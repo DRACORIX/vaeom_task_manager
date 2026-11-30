@@ -1215,8 +1215,8 @@ main() {
   start_certs_component
 
   local first
-  first=$(/usr/local/bin/vaeom premier-acces 2>&1 </dev/null | tr -cd '[:print:]
-' || true)
+  # Caractères de contrôle retirés (séquences d'échappement), accents UTF-8 conservés (tr les supprimait).
+  first=$(/usr/local/bin/vaeom premier-acces 2>&1 </dev/null | LC_ALL=C.UTF-8 sed 's/[[:cntrl:]]//g' || true)
   cat <<EOF
 
 Vaeom Task Manager ${VERSION} est en service : https://${VAEOM_DOMAIN}
