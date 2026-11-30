@@ -139,7 +139,7 @@ describe("demande PKCS#10 (encodeur DER de verif.mjs)", () => {
       const sortie = `${r.stdout}${r.stderr}`;
       expect(r.status, sortie).toBe(0);
       expect(sortie).toMatch(/verify OK/);
-      expect(sortie).toContain("CN=vaeom.test");
+      expect(sortie).toMatch(/CN ?= ?vaeom.test/); // « CN=x » ou « CN = x » selon la version d'OpenSSL
       expect(sortie).toContain("DNS:vaeom.test, IP Address:192.0.2.10");
       expect(sortie).toContain("TLS Web Server Authentication");
       expect(sortie).toMatch(/Key Usage: critical/);
