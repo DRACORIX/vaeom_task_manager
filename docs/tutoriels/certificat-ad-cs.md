@@ -134,6 +134,19 @@ Avant la fin de validité, recommencez à l'étape 1 : une **nouvelle clé** est
 
 ## En cas de problème
 
+Les messages les plus fréquents, dans l'ordre du parcours :
+
+| Message | Que faire |
+|---|---|
+| « L'adresse officielle est une adresse IP » | Passer à un nom (section « Avant de commencer ») |
+| « chaîne incomplète : il manque l'autorité « … » » | Enregistrer cette autorité dans **Autorité de l'entreprise** (étape 6), puis redéposer le `.cer` ; ou déposer la chaîne `.p7b` |
+| « … est le certificat d'un serveur, pas celui de l'autorité » | Vous avez déposé `certnew.cer` dans *Autorité de l'entreprise* : déposez-le à l'étape 3 |
+| « ne correspond pas à la demande en attente » | Le certificat vient d'une autre demande : faites signer la demande en cours, ou annulez et recommencez |
+| « Caddy n'a pas répondu en 30 s… » ou « configuration Caddy refusée par « caddy validate » » sans détail | Serveur en v0.20.0 ou `install.sh` pas relancé : mettez à jour, **retéléchargez** puis relancez `install.sh`, et redéposez le même fichier |
+| Le navigateur avertit encore sur un poste du domaine | Regardez l'émetteur du certificat (cadenas) : un antivirus qui inspecte le HTTPS peut le remplacer ; faites exclure l'adresse |
+
+Le tableau complet est dans [INSTALLATION.md](../INSTALLATION.md), section 12.
+
 - Sur le serveur : `sudo vaeom journaux certs` (ce qu'a fait le composant).
 - Journal de l'application : *Administration → Journal*, actions « Certificat : … ».
 - Méthode manuelle de secours (SSH, openssl) : [INSTALLATION.md](../INSTALLATION.md), section 6 ter, « En console ».

@@ -442,7 +442,13 @@ Chaque question porte la **recommandation sécurité** de la revue indépendante
 8. Notifications aux administrateurs pour les alertes 30/14/7 jours (cloche) en plus du bandeau et du journal ?
    *Recommandation sécurité : oui si souhaité, aux administrateurs seulement.*
 
-## À vérifier sur un vrai serveur et une vraie AD CS (non testable en CI)
+## Vérifié sur un vrai serveur et une vraie AD CS (recette du 2026-12-01, v0.20.1)
+- Demande RSA 3072 acceptée par le modèle « Serveur Web » ; noms couverts (DNS et IP) conservés.
+- Certificat seul rendu par `/certsrv` en DER (`.cer`) accepté, chaîne complétée par l'autorité enregistrée.
+- `vaeom-certs.timer` actif après `install.sh` ; installation par le composant root et rechargement de Caddy réussis.
+- **Écart corrigé** : `caddy validate` restait bloqué 30 s sur le répondeur OCSP annoncé par le certificat (composant sans réseau). `ocsp_stapling off` dans le Caddyfile (v0.20.1) ; voir le [registre des incidents](../exploitation/INCIDENTS.md).
+
+## Encore à vérifier sur un vrai serveur et une vraie AD CS (non testable en CI)
 - Acceptation de la CSR par le modèle « Serveur Web » (RSA 3072, puis P-256 sur un modèle v2+) ; extensions conservées.
 - Formats rendus par `/certsrv` (Base 64 et DER, certificat seul et `.p7b`) et par `certreq -retrieve`.
 - `vaeom-certs.timer` sous le durcissement de l'ADR-008 ; `InaccessiblePaths` effectif pour `vaeom` (dossier créé par

@@ -141,6 +141,7 @@ Voir « Décisions » en tête : `.path` ; PFX plus tard ; changement d'émetteu
 passage à `fichiers` depuis l'interface avec confirmation et retour arrière automatique.
 
 ## À vérifier sur un vrai serveur Ubuntu (non testable sous Windows ni en CI)
+- Vérifié le 2026-12-01 : `caddy validate` sous `IPAddressAllow=localhost` ne doit contacter aucun service extérieur ; un certificat d'AD avec répondeur OCSP le bloquait jusqu'au délai, d'où `ocsp_stapling off` (v0.20.1).
 - Déclenchement de `vaeom-certs.path`, durcissement de `vaeom-certs.service` (Node, `caddy validate` et `systemctl` sous
   `SystemCallFilter=@system-service`, `IPAddressAllow=localhost`, capacités) ;
 - rechargement de Caddy avec des fichiers de même chemin (nouvelle empreinte bien présentée), bascule `internal` →

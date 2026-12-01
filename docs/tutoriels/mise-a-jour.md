@@ -12,6 +12,10 @@ Une mise à jour en échec revient seule à la version précédente, avec la bas
 
 ---
 
+## Mettre à jour un serveur vers la v0.20.2
+
+Documentation seulement : bouton **Mettre à jour vers 0.20.2**, rien à relancer (`DEPLOY_VERSION` reste 4). Depuis une v0.20.0 ou plus ancienne, suivre d'abord la section v0.20.1 ci-dessous (relance d'`install.sh` retéléchargé).
+
 ## Mettre à jour un serveur vers la v0.20.1
 
 Corrige l'installation d'un certificat de l'AD (Caddy bloqué sur le répondeur OCSP) et protège contre une ancienne copie d'`install.sh`. Depuis une v0.20.0 : sauvegarde, bouton **Mettre à jour vers 0.20.1**, puis, comme la page le demande, retélécharger et relancer `install.sh` :

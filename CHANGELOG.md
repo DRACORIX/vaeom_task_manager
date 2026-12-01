@@ -2,6 +2,13 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.20.2d (2026-12-01)
+Documentation seulement, rien à relancer sur le serveur. Recette du certificat de l'AD validée en v0.20.1 sur un vrai serveur.
+- **Dépannage** ([INSTALLATION.md](docs/INSTALLATION.md), section 12) : adresse officielle en IP, autorité manquante nommée, certificat du serveur déposé comme autorité, « Caddy n'a pas répondu en 30 s », vrai refus de Caddy, poste qui avertit encore (inspection HTTPS par un antivirus).
+- **Tutoriel [Certificat de l'AD](docs/tutoriels/certificat-ad-cs.md)** : tableau des messages fréquents et de ce qu'il faut faire. Aide de l'application (administration du serveur) : mêmes cas.
+- **Règles pour les développeurs** ([MISE-A-JOUR.md](docs/MISE-A-JOUR.md), 11 à 13) : le composant du certificat ne contacte jamais le réseau ; recette avec un vrai certificat d'AD avant publication ; messages d'échec qui disent la vraie raison ; `install.sh` toujours retéléchargé.
+- ADR-008 et ADR-010 : points vérifiés sur un vrai serveur le 2026-12-01 ; [registre des incidents](docs/exploitation/INCIDENTS.md) : correction validée.
+
 ## v0.20.1b (2026-12-01)
 - **Relancer `sudo bash install.sh` une fois après la mise à jour, avec le script retéléchargé** (`DEPLOY_VERSION` 4) : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`. Le Caddyfile et le composant du certificat changent.
 

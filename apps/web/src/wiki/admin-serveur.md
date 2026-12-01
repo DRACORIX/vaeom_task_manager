@@ -62,6 +62,9 @@ En mode local ou Let's Encrypt, la page affiche « **Renouvelé automatiquement*
 
 - « **Composant d'installation absent** », ou choix « Local » et « Demander à l'AD » **grisés** : relancer `sudo bash install.sh` sur le serveur après la mise à jour. Vérifier ensuite avec `sudo vaeom statut`.
 - Suivre ce que fait le serveur : `sudo vaeom journaux certs`.
+- Installation du certificat de l'AD en échec, « **Caddy n'a pas répondu en 30 s** » : serveur pas à jour. Mettre à jour, **retélécharger** `install.sh` puis le relancer, et redéposer le même fichier (la demande et l'autorité sont gardées).
+- « **chaîne incomplète : il manque l'autorité …** » : enregistrer cette autorité dans *Autorité de l'entreprise*, puis redéposer le certificat.
+- Toujours **retélécharger** `install.sh` avant de le relancer : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`.
 - **Échec critique** (rare : même l'ancien certificat ne repart pas) : en console, `sudo bash install.sh` avec les fichiers du certificat, ou `sudo VAEOM_TLS=internal bash install.sh` (voir le guide d'administration système).
 
 ## Sauvegarder
