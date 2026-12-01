@@ -103,13 +103,20 @@ function Creer({ etat, occupe, onEtat }: { etat: CertificatEtat; occupe: boolean
   const aJour = aVerifier.cn === cn && aVerifier.san === san;
   // Le CN doit figurer dans les noms couverts : modifier le CN remplace l'ancien dans la liste (une IP y reste).
   const estIp = (x: string) => /^[0-9.]+$|:/.test(x);
+  // Seul le nom ajouté par cette synchronisation est retiré ensuite : un nom ajouté à la main reste.
+  const ajoutAuto = useRef<string | null>(null);
   const changerCn = (v: string) => {
-    const ancien = cn.trim().toLowerCase();
     const nouveau = v.trim().toLowerCase();
+    const auto = ajoutAuto.current;
     setCn(v);
     setSan((l) => {
-      const base = ancien && !estIp(ancien) ? l.filter((x) => x !== ancien) : l;
-      return nouveau && !estIp(nouveau) && !base.includes(nouveau) ? [nouveau, ...base] : base;
+      const base = auto ? l.filter((x) => x !== auto) : l;
+      if (nouveau && !estIp(nouveau) && !base.includes(nouveau)) {
+        ajoutAuto.current = nouveau;
+        return [nouveau, ...base];
+      }
+      ajoutAuto.current = null;
+      return base;
     });
   };
   const ajouter = () => {
