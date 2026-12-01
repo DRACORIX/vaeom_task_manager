@@ -85,7 +85,7 @@ describe("A1 × A2 : « à décider », mes tâches et bilan sans les tâches ar
     expect((await call(app, julie, "GET", "/api/tasks/semaine")).json()).toMatchObject({ todo: 1, done: 1 });
   });
 
-  it("plans d'exécution avec le filtre archived_at : « à décider », bilan, personnes concernées, balayage — tous indexés", async () => {
+  it("plans d'exécution avec le filtre archived_at : « à décider », bilan, personnes concernées, balayage, tous indexés", async () => {
     const { db } = await setup();
     // Sans ANALYZE : heuristiques de SQLite pour de grandes tables (une base de test minuscule fausserait les plans).
     const { SELECT, MINE, MY_TURN } = TASK_SQL;

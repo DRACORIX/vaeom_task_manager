@@ -10,9 +10,9 @@ import { type Kind, Messages, Resume, TypeBadge } from "./commun";
 type Slot = "certificat" | "cle" | "chaine";
 type Fichier = { nom: string; texte: string };
 const SLOTS: { id: Slot; label: string; aide: string; k: Kind }[] = [
-  { id: "certificat", label: "Certificat", aide: "le certificat du serveur, ou la chaîne complète", k: "cert" },
-  { id: "cle", label: "Clé privée", aide: "non chiffrée ; elle reste sur le serveur", k: "cle" },
-  { id: "chaine", label: "Chaîne", aide: "facultative si elle est déjà dans le certificat", k: "chaine" },
+  { id: "certificat", label: "Certificat (.crt, .cer, .pem)", aide: "le certificat du serveur, ou la chaîne complète", k: "cert" },
+  { id: "cle", label: "Clé privée (.key, .pem)", aide: "non chiffrée ; elle reste sur le serveur", k: "cle" },
+  { id: "chaine", label: "Chaîne (.crt, .pem, .p7b)", aide: "facultative si elle est déjà dans le certificat", k: "chaine" },
 ];
 const MAX_FICHIER = 70 * 1024;
 const ATTENTE_CONFIRMATION = 5;

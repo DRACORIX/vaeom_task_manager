@@ -305,7 +305,11 @@ function verifierFeuille(res, x509, feuilleIdx, p, opts) {
     res.chaineComplete = complete && ordre.length > 1;
     res.autoriteUtilisee = autoriteUtilisee;
     res.algoCle = decrireCle(feuille.publicKey);
-    if (!res.chaineComplete) erreurs.push("chaîne incomplète : l'autorité qui a signé ce certificat manque. Déposez la chaîne de certificats (.p7b) en Base 64, ou enregistrez l'autorité de l'entreprise");
+    if (!res.chaineComplete) {
+      const dernier = ordre[ordre.length - 1];
+      const nom = (/(?:^|\n)CN=([^\n]{1,100})/.exec(dernier.issuer)?.[1] ?? "").replace(/[^\x20-\x7e]/g, "");
+      erreurs.push(`chaîne incomplète : il manque l'autorité ${nom ? `« ${nom} » ` : ""}qui a signé ce certificat. Enregistrez-la une fois dans « Autorité de l'entreprise » (sur /certsrv : Download a CA certificate, certificate chain, or CRL, puis Base 64, puis Download CA certificate), ou déposez à la place la chaîne .p7b (sur la page du certificat délivré : Download certificate chain)`);
+    }
   }
 
   // 4. Algorithmes : clé de la feuille, clés et signatures de la chaîne (la signature d'une racine auto-signée ne compte pas).

@@ -32,7 +32,7 @@ En résumé :
 | `vaeom.service` | `vaeom` | Application | `127.0.0.1:8080` | `/var/lib/vaeom`, et la seule zone d'attente du certificat `/var/lib/vaeom-certs/attente` (`/etc/caddy/certs`, `/var/lib/vaeom-certs/travail` et `/var/lib/vaeom-certs/demande-ad` lui sont inaccessibles) |
 | `vaeom-maj.service` | `vaeom-maj` | Mises à jour | `127.0.0.1:8081` | `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj` (jamais les données) |
 | `caddy.service` | `caddy` | HTTPS | `443/TCP` | son stockage (`/var/lib/caddy`) |
-| `vaeom-certs.service` (+ `.path`, `.timer`) | root (durci) | Installe un certificat déposé depuis l'interface, crée et garde la clé d'une demande à l'AD, passe au certificat local, gère les autorités de l'entreprise, à la demande ; au démarrage de la machine, reprend un traitement interrompu (configuration d'avant restaurée) ; chaque jour, relevé et expiration d'une demande à l'AD (30 jours) | — (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy.env` |
+| `vaeom-certs.service` (+ `.path`, `.timer`) | root (durci) | Installe un certificat déposé depuis l'interface, crée et garde la clé d'une demande à l'AD, passe au certificat local, gère les autorités de l'entreprise, à la demande ; au démarrage de la machine, reprend un traitement interrompu (configuration d'avant restaurée) ; chaque jour, relevé et expiration d'une demande à l'AD (30 jours) | aucun (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy.env` |
 
 Les deux comptes n'ont aucun groupe commun : `vaeom-maj` n'accède pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
 
@@ -226,21 +226,21 @@ Procédure pas à pas (sauvegarde, relance d'`install.sh`, vérifications, recet
 ### Fichiers de configuration (`/etc/vaeom`)
 | Fichier | Variable | Rôle | Défaut |
 |---|---|---|---|
-| `caddy.env` | `VAEOM_DOMAIN` | Domaine ou IP servi en HTTPS ; seule origine acceptée par l'application | — (obligatoire) |
+| `caddy.env` | `VAEOM_DOMAIN` | Domaine ou IP servi en HTTPS ; seule origine acceptée par l'application | aucune (obligatoire) |
 | `caddy.env` | `VAEOM_TLS` | `internal`, e-mail Let's Encrypt, ou chemin du certificat fourni (`/etc/caddy/certs/fullchain.pem`) | `internal` |
 | `caddy.env` | `VAEOM_TLS_KEY` | chemin de la clé du certificat fourni (`/etc/caddy/certs/key.pem`), vide sinon | vide |
-| `caddy.env` | (`VAEOM_TLS`, `VAEOM_TLS_KEY`) | Récrites aussi par `vaeom-certs.service` quand un certificat déposé depuis l'interface fait passer l'instance au certificat fourni (valeurs fixes ci-dessus, ancienne ligne remise en cas de retour arrière) | — |
+| `caddy.env` | (`VAEOM_TLS`, `VAEOM_TLS_KEY`) | Récrites aussi par `vaeom-certs.service` quand un certificat déposé depuis l'interface fait passer l'instance au certificat fourni (valeurs fixes ci-dessus, ancienne ligne remise en cas de retour arrière) | aucun |
 | `caddy.env` | `VAEOM_ALIASES` | Autres adresses redirigées vers `VAEOM_DOMAIN` | vide |
-| `vaeom.env` | `PUBLIC_ORIGIN` | `https://<VAEOM_DOMAIN>` (suit le domaine) | — |
+| `vaeom.env` | `PUBLIC_ORIGIN` | `https://<VAEOM_DOMAIN>` (suit le domaine) | aucun |
 | `vaeom.env` | `LOG_LEVEL` | `error`, `warn`, `info`, `debug` | `info` |
 | `vaeom.env` | `CERTS_DIR` | Dossier du certificat déposé depuis l'administration (état `etat.json` écrit par root, zone d'attente `attente/`) ; chemin absolu. À ne changer que pour un développement ou des tests : `vaeom.service` et `vaeom-certs.service` sont réglés sur la valeur par défaut | `/var/lib/vaeom-certs` |
 | `maj.env` | `AUTO_UPDATE` | Mises à jour automatiques | `false` |
 | `maj.env` | `CHECK_INTERVAL_HOURS` | Fréquence de vérification | `6` |
 | `maj.env` | `KEEP_RELEASES` | Versions compilées gardées (1 à 50 ; respecté aussi par `install.sh`) | `3` |
 | `maj.env` | `HEALTH_TIMEOUT_SEC` | Délai du contrôle de santé après bascule (10 à 3600 s) | `120` |
-| `vaeom.env` | `SESSION_*`, `JOURNAL_*`, `EVENTS_*` | Réglages facultatifs (sessions, journal des requêtes, temps réel : voir plus haut), absents par défaut | — |
-| `deploy-version` | — | Version des fichiers d'installation posés (écrit par `install.sh`, ne pas modifier) | — |
-| `updater-token` | — | Secret partagé entre l'application et l'updater (généré, transmis par systemd) | — |
+| `vaeom.env` | `SESSION_*`, `JOURNAL_*`, `EVENTS_*` | Réglages facultatifs (sessions, journal des requêtes, temps réel : voir plus haut), absents par défaut | aucun |
+| `deploy-version` | aucun | Version des fichiers d'installation posés (écrit par `install.sh`, ne pas modifier) | aucun |
+| `updater-token` | aucun | Secret partagé entre l'application et l'updater (généré, transmis par systemd) | aucun |
 
 **Le domaine se change en relançant `install.sh`** (il figure dans `caddy.env` et `vaeom.env`). Après une autre modification : `sudo systemctl restart vaeom` (`vaeom.env`), `sudo systemctl restart vaeom-maj` (`maj.env`) ou `sudo systemctl reload caddy` (`caddy.env`).
 
@@ -283,9 +283,9 @@ Plus de cas (accès au dépôt, DNS, heure, mémoire) : [INSTALLATION.md, sectio
 | `vaeom premier-acces` | Affiche les identifiants initiaux, une seule fois | oui (création) |
 | `vaeom reset-admin` | Admin local : nouveau mot de passe et nouvelle clé, avec la clé de récupération | oui (réussite et refus) |
 | `vaeom reset-mdp <identifiant>` | Autre compte : mot de passe temporaire, déverrouillage, sessions fermées | oui |
-| `vaeom statut` | Version, état des 3 services et de la surveillance `vaeom-certs.path`, santé de l'application et de l'updater | — |
-| `vaeom journaux [app\|maj\|caddy\|certs] [-f] [-n N] [--since QUAND]` | Journal (tous les services par défaut), 200 dernières lignes ou `N` ; `-f` pour suivre ; `--since` : date (`"2026-11-24 08:00"`), durée (`-1h`) ou `today`. Aucune autre option n'est acceptée (liste blanche) | — |
-| `vaeom version` | Version installée, commit, dossier | — |
+| `vaeom statut` | Version, état des 3 services et de la surveillance `vaeom-certs.path`, santé de l'application et de l'updater | aucun |
+| `vaeom journaux [app\|maj\|caddy\|certs] [-f] [-n N] [--since QUAND]` | Journal (tous les services par défaut), 200 dernières lignes ou `N` ; `-f` pour suivre ; `--since` : date (`"2026-11-24 08:00"`), durée (`-1h`) ou `today`. Aucune autre option n'est acceptée (liste blanche) | aucun |
+| `vaeom version` | Version installée, commit, dossier | aucun |
 | `vaeom maj-verifier` / `vaeom maj-etat` | Demande une vérification à l'updater / affiche son état (phase, dernière version, historique) | journal de l'updater |
 
 **En développement** (poste local) : `npm run premier-acces`, `npm run reset-admin`, `npm run reset-mdp -- <identifiant>`. Sous PowerShell : `npm.cmd`.

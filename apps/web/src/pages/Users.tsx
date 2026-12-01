@@ -100,7 +100,7 @@ export function Users({ me }: { me: Me }) {
                       </span>
                     </td>
                     <td className="px-5 py-2.5 text-ink-2">{u.username}</td>
-                    <td className="px-5 py-2.5 text-ink-2">{u.email ?? "—"}</td>
+                    <td className="px-5 py-2.5 text-ink-2">{u.email ?? "aucun"}</td>
                     <td className="px-5 py-2.5">{ROLE_LABEL[u.role]}</td>
                     <td className="px-5 py-2.5 text-ink-2 tabular-nums">{new Date(u.createdAt).toLocaleDateString("fr-FR")}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap"><UserActions u={u} self={u.id === me.id} admin={admin} onPassword={(r) => { setForm(null); setCreated({ ...r, reset: true }); }} /></td>

@@ -26,11 +26,11 @@ C'est la source d'erreur n° 1. La page affiche un **badge** (icône + texte) su
 
 | Badge dans la page | Nom du fichier | Ce que c'est | Que faire |
 |---|---|---|---|
-| **Demande (.csr) — à envoyer** | `demande-taches.exemple.local.csr` | Votre demande. Commence par `-----BEGIN CERTIFICATE REQUEST-----` | À **envoyer** à l'AD |
-| **Chaîne (.p7b) — accepté** | `certnew.p7b` | Le certificat **et** l'autorité de l'entreprise | À **déposer** dans la page (conseillé) |
-| **Certificat (.cer/.crt) — à déposer ici** | `certnew.cer` | Le certificat seul | À **déposer** dans la page |
-| **Clé privée — ne jamais envoyer** | `….key` | Le secret du serveur | **Jamais** envoyé. Ici, elle n'existe que sur le serveur |
-| **PFX — refusé** | `….pfx`, `….p12` | Certificat **avec** sa clé privée | Refusé. Ce n'est pas ce que rend l'AD pour une demande |
+| **Demande (.csr)** | `demande-taches.exemple.local.csr` | Votre demande. Commence par `-----BEGIN CERTIFICATE REQUEST-----` | À **envoyer** à l'AD |
+| **Chaîne (.p7b)** | `certnew.p7b` | Le certificat **et** l'autorité de l'entreprise | À **déposer** dans la page (conseillé) |
+| **Certificat (.cer, .crt)** | `certnew.cer` | Le certificat seul | À **déposer** dans la page |
+| **Clé privée (.key)** | `….key` | Le secret du serveur | **Jamais** envoyé. Ici, elle n'existe que sur le serveur |
+| **PFX (.pfx, .p12)** | `….pfx`, `….p12` | Certificat **avec** sa clé privée | Refusé. Ce n'est pas ce que rend l'AD pour une demande |
 
 Le type est reconnu **au contenu**, pas au nom : un `.cer` peut être en texte (Base 64) ou en binaire (DER), les deux sont acceptés.
 

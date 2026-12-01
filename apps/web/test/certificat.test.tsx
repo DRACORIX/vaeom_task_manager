@@ -96,13 +96,13 @@ describe("nouveau certificat : choix du mode", () => {
 
 describe("types de fichier : badge icône + texte", () => {
   it("libellés sans ambiguïté", () => {
-    expect(KINDS.csr.label).toBe("Demande (.csr) — à envoyer");
-    expect(KINDS.cert.label).toBe("Certificat (.cer/.crt) — à déposer ici");
-    expect(KINDS.chaine.label).toBe("Chaîne (.p7b) — accepté");
-    expect(KINDS.cle.label).toBe("Clé privée — ne jamais envoyer");
-    expect(KINDS.pfx.label).toBe("PFX — refusé");
+    expect(KINDS.csr.label).toBe("Demande (.csr)");
+    expect(KINDS.cert.label).toBe("Certificat (.cer, .crt)");
+    expect(KINDS.chaine.label).toBe("Chaîne (.p7b)");
+    expect(KINDS.cle.label).toBe("Clé privée (.key)");
+    expect(KINDS.pfx.label).toBe("PFX (.pfx, .p12)");
     const { container } = render(<TypeBadge k="cle" />);
-    expect(container.textContent).toBe("Clé privée — ne jamais envoyer");
+    expect(container.textContent).toBe("Clé privée (.key)");
     expect(container.querySelector("svg")).not.toBeNull();
   });
 

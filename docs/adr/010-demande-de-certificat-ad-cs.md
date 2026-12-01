@@ -52,8 +52,8 @@ Décisions d'interface du même jour :
   SHA-256, « correspond à la demande en attente » ✓/✗, « chaîne complète et vérifiée » ✓/✗, autorité et son empreinte ;
   boutons *Installer* / *Annuler*.
 - **Textes plus simples** partout (phrases courtes, pour un débutant) ; **types de fichier sans ambiguïté** : badge icône
-  + texte « Demande (.csr) — à envoyer », « Certificat (.cer/.crt) — à déposer ici », « Chaîne (.p7b) — accepté »,
-  « Clé privée — ne jamais envoyer », « PFX — refusé ».
+  + texte du type seul, avec ses extensions : « Demande (.csr) », « Certificat (.cer, .crt) », « Chaîne (.p7b) »,
+  « Clé privée (.key) », « PFX (.pfx, .p12) » (décision du 2026-12-01 : aucun tiret cadratin, le rôle est dit à côté).
 
 Précisions d'implémentation :
 - `keyCertSign` d'une autorité : lu dans l'extension `keyUsage` du DER **déjà accepté** par `X509Certificate`

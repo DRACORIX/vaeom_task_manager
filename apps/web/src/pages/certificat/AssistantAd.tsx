@@ -101,6 +101,17 @@ function Creer({ etat, occupe, onEtat }: { etat: CertificatEtat; occupe: boolean
   const creer = useMutation({ mutationFn: () => api.createAdRequest({ cn: cn.trim(), san, algo }), onSuccess: onEtat });
   const v = verif.data;
   const aJour = aVerifier.cn === cn && aVerifier.san === san;
+  // Le CN doit figurer dans les noms couverts : modifier le CN remplace l'ancien dans la liste (une IP y reste).
+  const estIp = (x: string) => /^[0-9.]+$|:/.test(x);
+  const changerCn = (v: string) => {
+    const ancien = cn.trim().toLowerCase();
+    const nouveau = v.trim().toLowerCase();
+    setCn(v);
+    setSan((l) => {
+      const base = ancien && !estIp(ancien) ? l.filter((x) => x !== ancien) : l;
+      return nouveau && !estIp(nouveau) && !base.includes(nouveau) ? [nouveau, ...base] : base;
+    });
+  };
   const ajouter = () => {
     const n = ajout.trim().toLowerCase();
     if (n && !san.includes(n)) setSan([...san, n]);
@@ -115,7 +126,7 @@ function Creer({ etat, occupe, onEtat }: { etat: CertificatEtat; occupe: boolean
       <div className="space-y-3 rounded-lg border hairline p-3">
         <label className="block text-sm">
           <span className="label">Nom principal (CN)</span>
-          <input className="input font-mono" value={cn} maxLength={64} onChange={(e) => setCn(e.target.value)} aria-describedby={`${id}-cn`} />
+          <input className="input font-mono" value={cn} maxLength={64} onChange={(e) => changerCn(e.target.value)} aria-describedby={`${id}-cn`} />
           <span id={`${id}-cn`} className="meta">Un nom, pas une adresse IP. 64 caractères au plus. Il doit aussi être dans la liste ci-dessous.</span>
         </label>
         <div>

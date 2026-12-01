@@ -42,11 +42,11 @@ La clé privée est créée **par le serveur** et y reste. Personne ne la voit, 
 ### Quel fichier va où
 | Badge | Fichier | Que faire |
 |---|---|---|
-| Demande (.csr) — à envoyer | `demande-….csr` | À donner à l'AD |
-| Chaîne (.p7b) — accepté | `certnew.p7b` | À déposer à l'étape 3 (conseillé) |
-| Certificat (.cer/.crt) — à déposer ici | `certnew.cer` | À déposer à l'étape 3 |
-| Clé privée — ne jamais envoyer | `….key` | Ne jamais l'envoyer ni la déposer dans ce parcours |
-| PFX — refusé | `….pfx`, `….p12` | Refusé : il contient une clé privée |
+| Demande (.csr) | `demande-….csr` | À donner à l'AD |
+| Chaîne (.p7b) | `certnew.p7b` | À déposer à l'étape 3 (conseillé) |
+| Certificat (.cer, .crt) | `certnew.cer` | À déposer à l'étape 3 |
+| Clé privée (.key) | `….key` | Ne jamais l'envoyer ni la déposer dans ce parcours |
+| PFX (.pfx, .p12) | `….pfx`, `….p12` | Refusé : il contient une clé privée |
 
 **Autorité de l'entreprise** : enregistrez-la une fois (depuis le `.p7b`, ou son fichier) pour qu'un simple `.cer` suffise ensuite. Avant d'enregistrer, comparez son **empreinte** avec celle que donne l'administrateur de l'AD (téléphone, en personne). Elle se télécharge aussi pour les appareils hors domaine.
 

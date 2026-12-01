@@ -22,12 +22,12 @@ export function duree(ms: number) {
 // ── Badges de type de fichier : icône + texte, jamais la couleur seule (décision du 2026-11-30) ──
 export type Kind = "csr" | "cert" | "chaine" | "autorite" | "cle" | "pfx" | "inconnu";
 export const KINDS: Record<Kind, { label: string; Icon: LucideIcon; tone: string }> = {
-  csr: { label: "Demande (.csr) — à envoyer", Icon: FileText, tone: "bg-accent-soft text-ink border-accent/40" },
-  cert: { label: "Certificat (.cer/.crt) — à déposer ici", Icon: FileBadge, tone: "bg-ok-soft text-ink border-ok/40" },
-  chaine: { label: "Chaîne (.p7b) — accepté", Icon: Files, tone: "bg-ok-soft text-ink border-ok/40" },
+  csr: { label: "Demande (.csr)", Icon: FileText, tone: "bg-accent-soft text-ink border-accent/40" },
+  cert: { label: "Certificat (.cer, .crt)", Icon: FileBadge, tone: "bg-ok-soft text-ink border-ok/40" },
+  chaine: { label: "Chaîne (.p7b)", Icon: Files, tone: "bg-ok-soft text-ink border-ok/40" },
   autorite: { label: "Autorité de l'entreprise", Icon: Landmark, tone: "bg-surface-2 text-ink border-control" },
-  cle: { label: "Clé privée — ne jamais envoyer", Icon: KeyRound, tone: "bg-danger-soft text-ink border-danger/50" },
-  pfx: { label: "PFX — refusé", Icon: Ban, tone: "bg-danger-soft text-ink border-danger/50" },
+  cle: { label: "Clé privée (.key)", Icon: KeyRound, tone: "bg-danger-soft text-ink border-danger/50" },
+  pfx: { label: "PFX (.pfx, .p12)", Icon: Ban, tone: "bg-danger-soft text-ink border-danger/50" },
   inconnu: { label: "Non reconnu", Icon: Ban, tone: "bg-surface-2 text-ink-2 border-control" },
 };
 export const kindDe = (g: CertGenre): Kind => (g === "demande" ? "csr" : g === "certificat" ? "cert" : g);

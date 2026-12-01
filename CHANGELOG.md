@@ -4,20 +4,24 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 
 ## Non publié (prochaine version)
 **Corrigé** (recette serveur de la v0.20.0)
+- **Plus aucun tiret cadratin** dans l'interface et la documentation. Badges de fichier : le type seul avec ses extensions (« Certificat (.cer, .crt) », « Chaîne (.p7b) », « Clé privée (.key) », « PFX (.pfx, .p12) », « Demande (.csr) »). Cases vides : un mot (« aucun », « inconnu »). Titres du CHANGELOG : `## vX.Y.Z (date)`.
+- **Import d'un certificat existant** : extensions attendues à côté de chaque titre (« Certificat (.crt, .cer, .pem) », « Clé privée (.key, .pem) », « Chaîne (.crt, .pem, .p7b) »).
+- **Demande à l'AD : modifier le nom principal (CN) met à jour les noms couverts** (l'ancien CN y est remplacé, une adresse IP y reste). Avant, un CN modifié bloquait avec « le nom principal (CN) doit aussi figurer dans les noms couverts ».
+- **Chaîne incomplète** : le message nomme l'autorité qui manque (« il manque l'autorité « … » qui a signé ce certificat ») et dit où la prendre sur `/certsrv` (enregistrement dans « Autorité de l'entreprise », ou chaîne .p7b par « Download certificate chain »).
 - **Relancer `sudo bash install.sh` une fois, avec le script retéléchargé** (`DEPLOY_VERSION` 4) : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`.
 - **Ancienne copie d'`install.sh`** : relancée après une mise à jour, elle notait la nouvelle version des fichiers d'installation sans poser ceux qu'elle ne connaissait pas (`vaeom-certs.timer` absent en v0.20.0). Le script connaît désormais sa propre version (`SCRIPT_DEPLOY_VERSION`) : trop ancien, il s'arrête avant la compilation avec la commande de téléchargement ; différent, il avertit. Page *Mises à jour* : « Téléchargez d'abord le nouveau install.sh ». Voir le [registre des incidents](docs/exploitation/INCIDENTS.md).
 - **Certificat du serveur déposé dans « Autorité de l'entreprise »** (`certnew.cer`) : au lieu de « Aucune autorité dans ce fichier », la page dit qu'il s'agit du certificat d'un serveur, qu'il se dépose à l'étape 3 de l'assistant, et où trouver l'autorité sur `/certsrv` (libellés anglais et français).
 - **Numéro de série** du certificat fourni affiché dans *Certificat en service* (pour le faire révoquer sur l'AD après un remplacement).
 - Tutoriel [Certificat de l'AD](docs/tutoriels/certificat-ad-cs.md) : passer d'une adresse IP à un nom (DNS, `VAEOM_DOMAIN`, `VAEOM_ALIASES`), heure synchronisée, **recommencer au propre et révoquer** un certificat sur l'AD (`certsrv.msc` ou `certutil -revoke`).
 
-## v0.20.0f — 2026-11-30
+## v0.20.0f (2026-11-30)
 **Certificat HTTPS : choix du mode, demande à l'AD depuis l'interface** ([ADR-010](docs/adr/010-demande-de-certificat-ad-cs.md), acceptée le 2026-11-30)
 - **Relancer `sudo bash install.sh` une fois** après la mise à jour (`DEPLOY_VERSION` 3) : composant root `vaeom-certs` étendu, nouvelle minuterie `vaeom-certs.timer` (relevé quotidien), `vaeom.service` modifié (dossier `/var/lib/vaeom-certs/demande-ad` inaccessible à l'application). Sans cette relance, tout fonctionne comme avant ; « Local » et « Demander à l'AD » restent grisés, l'import reste possible, et la page *Mises à jour* demande la relance. Aucune migration.
 - **Nouveau certificat : trois choix** dans *Administration → Certificat* : **Local, généré automatiquement** (autorité interne de Caddy, renouvelé seul), **Demander à l'AD de l'entreprise** (assistant en 4 étapes), **Importer un certificat existant** (dépôt PEM, comme avant). Le passage au certificat local passe par le composant root, avec confirmation, contrôle et retour arrière automatique ; le certificat fourni et sa clé sont ensuite effacés du serveur.
 - **Demande à l'AD (AD CS)** : le serveur crée la clé (RSA 3072, ou 2048 si l'AD refuse 3072) et la garde dans une zone que l'application ne peut pas lire ; il prépare la demande (`.csr`) à faire signer avec le modèle « Serveur Web » (page `/certsrv`, commande `certreq`, ou message prêt pour l'administrateur de l'AD). Noms pré-remplis (adresse officielle et autres adresses), **modifiables**, vérifiés par le serveur puis par root (pas de joker ; une IP seulement en nom supplémentaire ; avertissement si un nom ne mène peut-être pas au serveur). Une seule demande en attente, annulable, effacée après 30 jours.
 - **Dépôt du fichier rendu par l'AD** : `.p7b` (conseillé), `.cer` en Base 64 ou binaire, reconnus au contenu. Messages clairs : « ceci est votre demande », « ceci est une clé privée : ne l'envoyez jamais » (non envoyé), PFX refusé, autre demande, ancien certificat, mauvais modèle (« Utilisateur »), chaîne incomplète. **Boîte de confirmation** avant l'installation (noms, émetteur, dates, type de clé, empreinte, correspondance avec la demande, chaîne vérifiée), puis un clic « Installer ».
 - **Autorité de l'entreprise** enregistrée une fois (empreinte affichée en entier, à comparer avec l'administrateur de l'AD) : un simple `.cer` suffit ensuite ; téléchargement de l'autorité pour les postes hors domaine.
-- **Types de fichier sans ambiguïté** : badge icône + texte (« Demande (.csr) — à envoyer », « Certificat (.cer/.crt) — à déposer ici », « Chaîne (.p7b) — accepté », « Clé privée — ne jamais envoyer », « PFX — refusé »). Textes plus courts et plus simples.
+- **Types de fichier sans ambiguïté** : badge icône + texte (« Demande (.csr) », « Certificat (.cer, .crt) », « Chaîne (.p7b) », « Clé privée (.key) », « PFX (.pfx, .p12) »). Textes plus courts et plus simples.
 - Nouveau tutoriel pas à pas : [Certificat de l'AD](docs/tutoriels/certificat-ad-cs.md) ; [INSTALLATION](docs/INSTALLATION.md) § 6 ter « depuis l'interface » (méthode manuelle gardée en secours) ; wiki *Serveur : secours et sauvegardes* mis à jour.
 
 **Corrigé**
@@ -41,7 +45,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - **Garde-fous contre le retour de l'incident v0.19.2** : test `durcissement-maj.test.ts` (ni `RestrictSUIDSGID`, ni `SystemCallFilter`, ni `MemoryDenyWriteExecute` dans `vaeom-maj.service` tant que l'extraction passe par tar) ; un échec de `tar` « Function not implemented » ou `ENOSYS` indique désormais quoi faire ; recette **par le bouton** sur un vrai serveur avant toute publication qui touche `deploy/` ou l'updater ([MISE-A-JOUR.md](docs/MISE-A-JOUR.md)).
 - Nettoyage : restes de dossiers de travail temporaires supprimés (hors dépôt).
 
-## v0.19.2b — 2026-11-27
+## v0.19.2b (2026-11-27)
 **Le bouton « Mettre à jour » installe de nouveau**
 - **Relancer `sudo bash install.sh` une fois** (le bouton d'une v0.19.1 n'y arrive qu'avec le fichier d'appoint décrit dans [INSTALLATION](docs/INSTALLATION.md), § Dépannage ; la page *Mises à jour* demande ensuite la relance) : seul `vaeom-maj.service` change (`DEPLOY_VERSION` 2). Aucune migration.
 
@@ -49,7 +53,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - **Mise à jour par le bouton ou automatique impossible** sur Ubuntu récent (noyau 7.0, systemd 259, GNU tar 1.35) : « Échec avant remplacement : tar : code 2 (… Cannot open: Function not implemented) ». Avec `RestrictSUIDSGID=yes`, dans `vaeom-maj.service`, `tar` échouait sur certains fichiers en extrayant la nouvelle version (cause confirmée par strace : appel `openat2` refusé sans condition par ce filtre, sans repli de `tar`). L'option est retirée de ce seul service ; `vaeom-maj` reste hors du groupe `vaeom`, sans capacité et avec `NoNewPrivileges` : il ne peut créer de bit setuid/setgid que pour lui-même, et les versions sont remises en lecture seule (bits effacés) ([EXCEPTIONS](docs/securite/EXCEPTIONS.md)). Aucune donnée n'était touchée : l'échec arrive avant toute bascule. Constaté en recette sur serveur réel : l'updater de la v0.15.1 avait mis de côté la 0.19.0 puis la 0.19.1.
 - Dépannage et contournement immédiat documentés ([INSTALLATION](docs/INSTALLATION.md), § Dépannage).
 
-## v0.19.1b — 2026-11-27
+## v0.19.1b (2026-11-27)
 **Mise à jour plus sûre**
 - **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour : nouvelle version de `vaeom-maj.service` (compilation en priorité basse) et première écriture de `/etc/vaeom/deploy-version`. Sans cette relance, tout fonctionne, mais la page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » et les mises à jour automatiques suivantes attendent.
 - Aucune migration propre à cette version. Depuis la v0.15.1, la mise à jour passe directement à cette version (migrations 17 à 22), désormais en une seule transaction.
@@ -84,7 +88,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - **Son compte** : rôle changé (sous-administrateur nommé ou révoqué), profil, photo et préférences se mettent à jour sur ses autres appareils ; nom et photo changés se relisent chez les membres de ses équipes et ses partenaires de partage. Notifications lues : la cloche des autres onglets et appareils suit.
 
 **Ajouté**
-- **« Nouvelle version installée — Recharger »** : après une mise à jour, les pages déjà ouvertes l'annoncent par un bandeau non bloquant (bouton Recharger ou Plus tard, annoncé aux lecteurs d'écran). Le flux temps réel commence par la version du serveur (`event: hello`).
+- **« Nouvelle version installée, Recharger »** : après une mise à jour, les pages déjà ouvertes l'annoncent par un bandeau non bloquant (bouton Recharger ou Plus tard, annoncé aux lecteurs d'écran). Le flux temps réel commence par la version du serveur (`event: hello`).
 - **« Temps réel indisponible »** : mention discrète sous le numéro de version quand le flux est refusé (429, 503) ou échoue trois fois de suite ; elle disparaît dès la reconnexion.
 
 **Modifié**
@@ -103,7 +107,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
   - nom ou photo changés : signal seulement s'ils changent réellement (un e-mail changé seul ne prévient que soi), et jamais vers un partage en attente (n'importe qui peut en créer un : il ne doit pas servir à observer une personne) ; idem pour un compte désactivé ou supprimé ;
   - une erreur en calculant qui prévenir est journalisée sans jamais empêcher l'écriture ni modifier la réponse.
 
-## v0.19.0f — 2026-11-26
+## v0.19.0f (2026-11-26)
 **Planning à côté du formulaire de tâche, glisser-déposer dans l'agenda, case vide « créer ou caler », droit de restauration, ménage**
 - **Les v0.17.0 et v0.18.0 n'ont jamais été publiées** : cette version les inclut. Depuis la v0.16.0, appliquer aussi leurs notes ci-dessous (migrations 20 à 22, **relancer `sudo bash install.sh`** une fois pour le composant du certificat).
 - Aucune migration propre à cette version.
@@ -124,7 +128,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Ménage**
 - Sans changement de comportement : 51 exports inutilisés rendus locaux (serveur, updater, interface) ; deux fonctions recopiées remplacées par un import (réglages dans `bootstrap.ts`, `minutes()` dans le mini-agenda) ; documentation périmée corrigée (tags signés toujours prévus, lien `releases/courante`, état réel de l'ADR-005).
 
-## v0.18.0f — 2026-11-26
+## v0.18.0f (2026-11-26)
 **Tâches récurrentes, droits fins dans les tâches d'équipe, temps réel partout, certificat HTTPS changé depuis l'administration, export JSON du journal**
 - **Relancer `sudo bash install.sh` sur les serveurs existants**, une fois, après la mise à jour. Il installe le composant root du certificat ([ADR-008](docs/adr/008-certificats-administration.md)) : programme `/usr/local/libexec/vaeom-certs/` (`vaeom-certs.mjs`, `verif.mjs`, `root:root`), unités `vaeom-certs.service` (oneshot root durci) et `vaeom-certs.path` (surveillance de la zone d'attente), zone `/var/lib/vaeom-certs` (`root:vaeom` 0750, `attente/` `vaeom` 0700, `travail/` root 0700) et `/etc/caddy/certs` toujours créé (`root:caddy` 0750). Il met aussi à jour `vaeom.service` (écriture dans `/var/lib/vaeom-certs/attente` seulement ; `/var/lib/vaeom-certs/travail` et `/etc/caddy/certs` inaccessibles) et la commande `vaeom` (`vaeom journaux certs`, `vaeom statut` avec `vaeom-certs.path`). Sans cette relance, tout fonctionne sauf *Administration → Certificat*, qui affiche « Composant d'installation absent ».
 - **La v0.17.0 n'a jamais été publiée** : cette version l'inclut. Depuis la v0.16.0, appliquer aussi les notes de la v0.17.0 ci-dessous (migration 20).
@@ -197,7 +201,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Interface : `ConfirmCountdown` (confirmation dans la page avec compte à rebours, annonces polies aux lecteurs d'écran, focus sur « Annuler »), `EveryoneCheckbox`, `RecurrenceEditor`.
 - Tests : `revue-v018.test.ts`, `droits-temps-reel.test.ts`, `recurrence-rules.test.ts`, `recurrence.test.ts`, `certs.test.ts`, `journal-export.test.ts` (JSON), `confirmations.test.tsx`, `recurrence-editor.test.tsx`, `audit-labels.test.ts`, `live.test.tsx` (anti-rebond).
 
-## v0.17.0f — 2026-11-25
+## v0.17.0f (2026-11-25)
 **Listes de contrôle, archivage manuel, fenêtre de tâche à la demande, recherche dans les tâches, droits confirmés avant envoi, assistant de création de compte, export CSV du journal**
 - Aucune action particulière sur les serveurs : la mise à jour automatique (ou **Mettre à jour**) suffit, **sans relancer `install.sh`** (ni le Caddyfile ni les unités systemd ne changent depuis la v0.16.0).
 - **Migration 20 à la mise à jour** : les membres d'équipe présents avant la migration 15 avec tous les droits d'alors (63) reçoivent aussi « Gérer les étiquettes » (127) : ce droit, arrivé avec les étiquettes d'équipe, ne leur avait jamais été donné. Sauf ceux dont les droits ont été changés depuis (63 choisi exprès) ; chaque membre promu est inscrit au journal (« « Gérer les étiquettes » ajouté par la mise à jour »).
@@ -238,7 +242,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - `journal.db` passe au schéma 3 : index `events(action, at)` ; le filtre « type d'événement » devient un intervalle indexé (plus de `LIKE`), comme le début de route.
 - Tests : `checklist-archive-rights.test.ts`, `journal-export.test.ts`, `revue-v017.test.ts` (serveur et interface), `checklist-editor.test.tsx`, `onboarding.test.tsx`, `perms-review.test.ts`, `task-filters.test.ts`.
 
-## v0.16.0f — 2026-11-25
+## v0.16.0f (2026-11-25)
 **Préférences d'affichage v2, archivage des tâches, attribution à plusieurs personnes, journal complet et temps réel**
 - **Relancer `install.sh` sur les serveurs existants** (Caddyfile : flux temps réel sans tampon, `grace_period 10s` ; `vaeom.service` : `LimitNOFILE`).
 - **Premier passage de l'archivage, juste après la mise à jour** : les tâches faites ou annulées depuis plus d'une semaine (délai par défaut) sont archivées d'un coup ; elles restent consultables et restaurables dans « Archives » (Mes tâches, tâches d'équipe).
@@ -283,12 +287,12 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Temps réel côté navigateur : lecture du flux par `fetch` (statut connu : 401, 429, 503) au lieu d'`EventSource`.
 - ADR-008 (proposée) : gestion des certificats depuis l'administration.
 
-## v0.15.2b — 2026-11-24
+## v0.15.2b (2026-11-24)
 **Compilation robuste aux coupures réseau, documentation du premier déploiement**
 - `npm ci` (installation et mises à jour) : npm réessaie chaque téléchargement (`.npmrc` : `fetch-retries=5`, 20 s à 2 min), puis `install.sh` et l'updater refont `npm ci` une fois après 30 s (pas après un délai de 20 min déjà épuisé). Constaté au premier déploiement : `ETIMEDOUT` vers `registry.npmjs.org` à l'étape Compilation. Un échec persistant arrête la mise à jour avant toute bascule.
 - Documentation : identifiants administrateur affichés une seule fois (les noter ; perdus sur une installation vide : repartir de zéro) ; commandes à coller une ligne à la fois ; `VAEOM_NTP` en variable ; dépannage `npm … ETIMEDOUT` ; publication : tag posé **après** l'avance de `production` (contrôle du commit), durée de la release, dépôt public vide (ignorer la suggestion `git init` de GitHub).
 
-## v0.15.1s — 2026-11-24
+## v0.15.1s (2026-11-24)
 **Sources récupérées en HTTPS anonyme depuis un miroir public : plus de clé de déploiement** ([ADR-007](docs/adr/007-miroir-public-https.md))
 - Motif : sur certains réseaux, le pare-feu inspecte le 443 et coupe SSH vers `ssh.github.com:443` (`kex_exchange_identification`) ; installation et mises à jour impossibles.
 - **Dépôt public miroir `DRACORIX/vaeom_task_manager`** : ne porte que `production` et les tags `vX.Y.Z`. Alimenté **uniquement par la CI** : nouveau job `miroir` de `release.yml` (après la release ; `contents: read` pour le checkout du dépôt privé, ni npm ni cache) qui vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur de manipulation, pas contre un compte compromis), puis pousse `production` et le tag en une seule opération (`--atomic`), jamais `--force`, avec la clé du secret `MIROIR_CLE` (exposée au seul step de poussée, effacée en fin de job) et les clés d'hôte de `github.com` épinglées et contrôlées contre les empreintes publiées. Rulesets du miroir : `production` et tags `v*` écrits par les clés de déploiement seulement, aucune autre branche ; second jeu sans contournement : tags ni déplaçables ni supprimables, `production` jamais forcée ni supprimée. Job `miroir` sérialisé (`concurrency`), 10 min max.
@@ -300,7 +304,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Tests : environnement fermé et options forcées transmis à toutes les commandes git (et pas à npm ni tar), remote corrigé ou ajouté, validation de `REPO_URL` (`_` accepté dans les noms, segments `.` et `..` refusés).
 - Documentation : ADR-007 (ADR-006 : partie clé de déploiement remplacée), `DEPOT-GITHUB.md` réécrit (deux dépôts, chaîne jusqu'au miroir, droits, rulesets), installation (plus de jeton ni de clé, dépannage `git ls-remote https://github.com/DRACORIX/vaeom_task_manager.git`), mises à jour, administration système, `SECURITY.md`, modèle de menaces (vol de clé de déploiement retiré, compromission de `MIROIR_CLE` ajoutée ; contrôle « tag sur production » requalifié en garde-fou contre l'erreur, barrière réelle = compte unique avec double authentification puis tags signés), exceptions, ASVS, OWASP, aide en ligne.
 
-## v0.15.0f — 2026-11-24
+## v0.15.0f (2026-11-24)
 **Installation native, sans Docker** ([ADR-006](docs/adr/006-installation-native.md))
 - Docker retiré du projet (Dockerfiles, `docker-compose.yml`, cosign, images GHCR), archivé sous le tag `archive-docker-v0.14.4`. Plus aucun sous-réseau interne (fin des conflits des ponts Docker en 172.x avec le réseau local).
 - Deux services **systemd** durcis sous comptes dédiés : `vaeom.service` (application, compte `vaeom`) et `vaeom-maj.service` (mises à jour, compte `vaeom-maj`) ; `ProtectSystem=strict`, `NoNewPrivileges`, aucune capacité, limites mémoire. Jeton partagé transmis par `LoadCredential`. **polkit** : `vaeom-maj` peut seulement démarrer, arrêter, redémarrer l'application et effacer son état d'échec (`reset-failed`), et redémarrer l'updater.
@@ -327,19 +331,19 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - CI : le job `natif` installe les outils de compilation malgré `NODE_ENV=production` (`npm ci --include=dev`, comme le serveur).
 - Dépôt GitHub : Actions en lecture seule par défaut, épinglage SHA exigé ; droits et chaîne de publication documentés ([docs/DEPOT-GITHUB.md](docs/DEPOT-GITHUB.md)).
 
-## v0.14.4f — 2026-11-23
+## v0.14.4f (2026-11-23)
 **Certificat de l'autorité AD, autres adresses**
 - `VAEOM_ALIASES` (question à l'installation, en certificat interne ou fourni) : d'autres adresses (IP, nom court) répondent en HTTPS et redirigent vers l'adresse officielle, la seule origine acceptée par l'application. Caddy : `default_sni` pour les connexions par IP (sans nom). `skip_install_trust` : plus de tentative (vaine, conteneur en lecture seule) d’installer l’autorité interne de Caddy dans le système.
 - Guide, heure : sur Ubuntu 26.04, désactiver les sources NTS d’Ubuntu injoignables pour que les contrôleurs de domaine soient retenus (constaté sur le serveur de test).
 - Guide : section « Certificat signé par l'autorité de l'AD » (demande générée sur le serveur, modèle **Serveur Web** et piège du modèle « Utilisateur », vérification sous Windows, conversion d'un `.p7b`). Validé sur le serveur de test (nom complet, nom court et IP).
 
-## v0.14.3f — 2026-11-23
+## v0.14.3f (2026-11-23)
 **Certificat fourni (wildcard d'entreprise)**
 - Installation : réponse `fichiers` (ou `VAEOM_TLS=fichiers VAEOM_CERT=… VAEOM_KEY=… VAEOM_CA=…`). Le script vérifie que la clé correspond au certificat, que le nom est couvert et que le certificat n'est pas expiré, puis copie certificat et chaîne (`fullchain.pem`) et clé (`key.pem`) dans `/opt/vaeom/certs` (600, root). La date d'expiration est affichée en fin d'installation, et une relance avec de nouveaux fichiers renouvelle le certificat.
 - `docker-compose.yml` : `./certs` monté en lecture seule dans Caddy.
 - Guide : section « Certificat fourni » (prérequis DNS, passage depuis `internal`, vérification, renouvellement, protection de la clé). Validé sur le serveur de test (wildcard, chaîne valide).
 
-## v0.14.2f — 2026-11-23
+## v0.14.2f (2026-11-23)
 **Un seul script qui fait tout** (testé sur Ubuntu 26.04 vierge)
 - `install.sh` prépare aussi le système : `apt full-upgrade`, outils de base, synchronisation de l'heure ; pare-feu `ufw` (port SSH lu dans la configuration de `sshd` et autorisé avant l'activation, puis 80/tcp, 443/tcp, 443/udp) ; Docker ; puis l'application. Étapes numérotées, invitation à redémarrer si le noyau a changé. Désactivables : `VAEOM_UPGRADE=false`, `VAEOM_FIREWALL=false`.
 - Certificat : un e-mail Let's Encrypt est refusé pour une adresse IP ou un nom interne (le certificat ne pourrait jamais être délivré) ; `internal` proposé par défaut.
@@ -348,12 +352,12 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Flux : l'heure sur Ubuntu 25.10+ (chrony avec NTS) demande aussi 4460/TCP vers `*.ntp.ubuntu.com` ; dépannage « serveur NTP interne » (constaté sur le serveur de test : heure non synchronisée).
 - README et guide d'installation réécrits autour du script unique ; étapes manuelles en annexe ; dépannage « passer en certificat interne ».
 
-## v0.14.1f — 2026-11-23
+## v0.14.1f (2026-11-23)
 - Fiche au survol : la flamme « importante » prend la couleur du texte de l'en-tête (elle disparaissait sur une étiquette rouge) ; actions rapides réparties à égale distance.
 - README et guide d'installation : commandes d'installation manuelle de Docker (dépôt officiel), avec vérification, en lignes courtes (une ligne longue coupée au copier-coller cassait la commande) ; installation de l'application en deux temps (jeton, puis script), testée sur Ubuntu 26.04.
 - README et guide d'installation : préparation d'une Ubuntu vierge pas à pas (mise à jour, heure, redémarrage, ouverture des ports avec `ufw`, pare-feu réseau).
 
-## v0.14.0f — 2026-11-23
+## v0.14.0f (2026-11-23)
 **Installation en une commande**
 - `install.sh` installe **Docker** (dépôt officiel) s'il est absent, affiche les **flux et ports à ouvrir**, pose ses questions même lancé par `curl … | sudo bash`, et propose l'IP du serveur par défaut.
 - **Mode sources** (`VAEOM_REF=developpement`) : télécharge la branche (jeton en lecture seule, non conservé), compile les images sur le serveur (fichier d'échange de 2 Go ajouté si la mémoire manque), sans mise à jour automatique. Relancer la commande met à jour.
@@ -365,10 +369,10 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Fiche au survol : largeur adaptée au contenu (320 à 460 px), date et heure jamais tronquées ; **Ouvrir** prend la couleur du texte de l'en-tête (blanc sur une étiquette foncée).
 - Étiquettes : « Auto » choisit le texte le plus lisible (noir ou blanc) sans avertissement ; l'avertissement n'apparaît que si l'on force le moins lisible, avec **Revenir en Auto**.
 
-## v0.13.1f — 2026-11-23
+## v0.13.1f (2026-11-23)
 - **Œil** dans les champs de mot de passe (connexion, mot de passe temporaire, mot de passe actuel) : affiche ou masque la saisie, comme pour le nouveau mot de passe.
 
-## v0.13.0f — 2026-11-23
+## v0.13.0f (2026-11-23)
 **Photos de profil et pastilles**
 - **Photo de profil** (Compte) : PNG, JPEG ou WebP, recadrée en 256 × 256 par le navigateur ; le serveur vérifie le vrai format dans les octets, le poids (150 Ko) et les dimensions, la stocke et la sert lui-même (type fixé, sans exécution possible). **Retirer** revient aux initiales. Migration 16.
 - Sans photo : **initiales sur une couleur unique** par personne, attribuée par le serveur (plus petit rang libre), 36 couleurs sourdes indépendantes du thème.
@@ -381,7 +385,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Photo de profil (revue de la v0.13.0) : rien ne doit suivre la fin de l'image (pas de données cachées), 10 envois par minute au plus, photo d'un compte désactivé plus servie.
 - Test « tâche passée » rendu indépendant de l'heure (il échouait entre 1 h et 3 h du matin).
 
-## v0.12.0f — 2026-11-23
+## v0.12.0f (2026-11-23)
 **Personnel et équipe séparés**
 - Menu **Personnel** (Mon agenda, Mes tâches, Mes étiquettes, Partages) : uniquement vos tâches personnelles. Le tableau de bord garde les deux.
 - **Espace d'équipe** (menu Équipe → nom de l'équipe) : onglets **Tâches**, **Agenda**, **Étiquettes**, **Membres**. L'agenda d'équipe peut afficher votre agenda personnel en même temps.
@@ -400,7 +404,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Encadrés de l'aide : rectangle simple avec un contour plus foncé.
 - Migration 15, à savoir : les étiquettes personnelles d'une personne qui avait accès à un calendrier partagé sont retirées des tâches de ce calendrier, et les étiquettes personnelles posées sur des tâches d'équipe sont remplacées par leurs copies d'équipe (sauvegarde automatique de la base avant migration).
 
-## v0.11.0f — 2026-11-22
+## v0.11.0f (2026-11-22)
 **Notifications**
 - La **cloche** regroupe désormais les **notifications** et les rappels : invitation à une équipe, partage de calendrier, **tâche attribuée** (par qui, pour quand) et chaque réponse (acceptée, en attente, autre date proposée, refusée, date acceptée, date changée). Cliquer ouvre l'objet et marque la notification lue ; **Tout marquer lu**. Migration 14.
 - **En direct** : une notification qui arrive pendant que l'application est ouverte s'affiche en bas à droite (vérifiée toutes les 30 s) et met à jour le tableau de bord.
@@ -419,7 +423,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Interface**
 - Bouton du profil (bas du menu) : prénom et nom seulement.
 
-## v0.10.0f — 2026-11-22
+## v0.10.0f (2026-11-22)
 **Tâches d'équipe attribuées**
 - **Attribuer à** un membre de l'équipe (ou à soi) en créant ou modifiant une tâche d'équipe ; un membre peut attribuer au responsable et inversement.
 - La personne répond depuis **À décider** (tableau de bord) ou la fenêtre de la tâche : **Accepter**, **En attente**, **Proposer une autre date**, **Refuser**. Une date proposée n'est appliquée qu'une fois acceptée par l'autre personne. Migration 13.
@@ -436,7 +440,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Agenda : un calendrier mémorisé sur le navigateur mais plus accessible (autre compte, équipe quittée, partage retiré) revient à « Tous mes calendriers » au lieu d’afficher « Calendrier introuvable ».
 - Attributions remises en cohérence quand une équipe est supprimée, un membre retiré ou désactivé, un compte supprimé.
 
-## v0.9.0f — 2026-11-22
+## v0.9.0f (2026-11-22)
 **Sous-administrateurs**
 - L'administrateur nomme ou révoque un **sous-administrateur** (bouton bouclier, page Utilisateurs) ; effet immédiat, journalisé. Migration 12.
 - Le sous-administrateur gère les comptes **utilisateurs** (créer, réinitialiser, désactiver, exporter, supprimer), les **équipes** et lit le **Journal**. Il ne touche pas aux comptes d'administration (boutons grisés avec la raison, refus du serveur), ni aux paramètres, mises à jour et réponses au support.
@@ -444,7 +448,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Corrections**
 - Page Utilisateurs : plus de débordement horizontal quand l'encadré « Inscription libre » n'est pas affiché.
 
-## v0.8.0f — 2026-11-22
+## v0.8.0f (2026-11-22)
 **Partager mon calendrier**
 - Nouveau menu **Partages** : inviter une personne à voir son calendrier personnel, avec les droits choisis (voir, modifier, replanifier, supprimer). Elle **accepte ou refuse** depuis son tableau de bord ; droits modifiables et accès retirable à tout moment.
 - Agenda : **Calendrier de …** dans la liste des calendriers. Ces tâches ne comptent pas dans votre charge.
@@ -455,7 +459,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Projet**
 - En développement, la version (nom des sauvegardes de migration) suit le `package.json`.
 
-## v0.7.1b — 2026-11-22
+## v0.7.1b (2026-11-22)
 **Corrections**
 - Grands écrans : l'agrandissement général (texte, icônes ×1 à ×1,5) est retiré ; seul le calendrier prend la place disponible. Les tâches hautes y montrent plus de détails (étiquettes, début de la description), contenu calé en haut de la case.
 
@@ -463,7 +467,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Branche `main` supprimée : `production` est la branche par défaut, `developpement` la branche de travail. CI sur ces deux branches.
 - Fichiers de travail hors dépôt : `CLAUDE.md` retiré (ADR-003 révisée), ajouté à `.gitignore` et `.dockerignore`.
 
-## v0.7.0f — 2026-11-22
+## v0.7.0f (2026-11-22)
 **Comptes**
 - **Réinitialiser le mot de passe** depuis Utilisateurs : mot de passe temporaire affiché une fois, sessions fermées, compte déverrouillé. Pas sur soi ni sur l'administrateur local.
 - **Mot de passe temporaire à changer** : après une création ou une réinitialisation par un admin, la personne choisit son mot de passe avant tout le reste (imposé par le serveur). Mention « temporaire » dans la liste. Migration 10.
@@ -473,7 +477,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Corrections**
 - Déconnexion : l'écran ne revenait pas à la connexion alors que le serveur avait bien fermé la session (régression de la v0.6.1, jamais publiée).
 
-## v0.6.1b — 2026-11-22
+## v0.6.1b (2026-11-22)
 **Corrections**
 - Version du pied de menu figée en `0.2.1-dev` : en développement, le serveur relit maintenant `package.json` à chaque appel (`DEV_VERSION_FILE`), sans redémarrage.
 - « C'est passé » → **Déplacer** proposait la date d'origine, si bien que valider ne changeait rien : la date proposée est maintenant le lendemain, à la même heure ; **Valider** reste grisé tant que le créneau est identique.
@@ -488,7 +492,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Projet**
 - Historique Git réécrit : un seul auteur (DRACORIX), sans co-auteur.
 
-## v0.6.0f — 2026-11-20
+## v0.6.0f (2026-11-20)
 **Équipes : invitations**
 - Un responsable ou un administrateur **invite** ; la personne **accepte ou refuse** depuis son tableau de bord. Personne n'entre dans une équipe sans son accord.
 - Invitations en attente visibles par les gestionnaires, avec **Retirer**. Seul un administrateur invite comme responsable. Migration 9 (`team_invitations`).
@@ -500,7 +504,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 **Projet**
 - Nettoyage : exports morts retirés (`Username`, `validTiming`), dépendance `zod` en double retirée de l'interface (fournie par le paquet partagé), notes techniques rangées par sujet (équipes, comptes) au lieu de s'empiler dans le tutoriel de l'agenda.
 
-## v0.5.0f — 2026-11-20
+## v0.5.0f (2026-11-20)
 **Rappels v2**
 - Rappel **maintenant**, à une **date précise**, ou avant le début ou l'échéance ; jusqu'à 10 rappels par tâche.
 - **Répétition** chaque jour, semaine ou mois jusqu'à une date (un an au plus) : « Vu » passe à l'occurrence suivante. Plusieurs jours précis = plusieurs rappels.
@@ -514,7 +518,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Texte des tâches sur trame (hachures, motifs) détaché par un léger halo de la couleur du fond (agenda, tableau de bord, liste).
 - Liste des tâches : poignée de glisser-déposer en haut à droite, plus grande.
 
-## v0.4.0f — 2026-11-20
+## v0.4.0f (2026-11-20)
 **Tableau de bord**
 - Bandeau **Rappels du jour** en haut : rappels échus ou qui sonnent aujourd'hui (calculés par le serveur), avec Ouvrir, 1 h, Vu.
 - Le repère « maintenant » descend avec l'heure, dans la tâche en cours (journée et colonne du jour), comme dans l'agenda.
@@ -535,7 +539,7 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Pages chargées à la demande (le premier affichage ne charge que le tableau de bord), squelettes de chargement.
 - Animations courtes en CSS pur (aucune bibliothèque) : apparition des listes, menus, fenêtres, jauges, coche, repère « maintenant ». Coupées si le système demande moins d'animations.
 
-## v0.3.0f — 2026-11-20
+## v0.3.0f (2026-11-20)
 **Vue semaine au choix** (agenda et tableau de bord)
 - Semaine par semaine (lundi → vendredi ou dimanche), **aujourd'hui en premier** (fenêtre glissante : mer, jeu, ven, lun, mar…) ou **hier puis aujourd'hui**. Les week-ends masqués sont sautés. Réglage dans l'agenda et dans Compte → Affichage.
 
@@ -549,10 +553,10 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Branches `developpement` (travail courant) et `production` (versions publiées) ; script d'installation servi depuis `production`.
 - Version réelle affichée en pied de menu, y compris en local (`X.Y.Z-dev`).
 
-## v0.2.1s — 2026-11-20
+## v0.2.1s (2026-11-20)
 - Image updater : cosign recompilé avec Go 1.27.4 (CVE-2026-97054, HIGH, Go stdlib), exception de délai documentée.
 
-## v0.2.0f — 2026-11-19
+## v0.2.0f (2026-11-19)
 **Étiquettes**
 - Fond, contour et forme réglables séparément, chacun avec sa couleur ; texte noir, blanc ou automatique, avec contrôle de lisibilité.
 - 50 icônes, ou un emoji ; couleurs mémorisées dans le compte.
@@ -590,5 +594,5 @@ Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d
 - Préférences et absences validées côté serveur.
 - Horodatage « fait » et annulation des tâches.
 
-## v0.1.0 — 2026-11-18
+## v0.1.0 (2026-11-18)
 - Socle : authentification, tâches, agenda, équipes et droits, jours fériés, mises à jour signées.

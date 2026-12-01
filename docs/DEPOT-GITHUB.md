@@ -47,7 +47,7 @@ curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/produc
 |---|---|---|
 | Développeur (`DRACORIX`) | Seul compte en écriture sur le dépôt privé (propriétaire, aucun collaborateur), double authentification | Dépôt privé |
 | CI (job `miroir`) | **Seule à écrire sur le miroir** : clé de déploiement en écriture de `DRACORIX/vaeom_task_manager`, clé privée dans le secret Actions `MIROIR_CLE` du dépôt privé, exposée au seul step qui pousse | Miroir : Settings → Deploy keys ; privé : Settings → Secrets → Actions |
-| Serveurs Vaeom | Lecture anonyme du miroir en HTTPS ; **aucun secret** | — |
+| Serveurs Vaeom | Lecture anonyme du miroir en HTTPS ; **aucun secret** | aucun |
 | Workflows GitHub Actions | `GITHUB_TOKEN` en **lecture seule** par défaut ; seul `github-release` a `contents: write` ; `miroir` n'a que `contents: read` (checkout du dépôt privé) | Settings → Actions → General |
 | Actions tierces | Épinglées par **SHA complet** (exigé par le réglage du dépôt) | Settings → Actions → General |
 

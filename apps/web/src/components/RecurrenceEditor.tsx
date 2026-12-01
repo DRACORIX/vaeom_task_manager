@@ -123,7 +123,7 @@ export function RecurrenceEditor({ value, onChange, date, teamId, disabled }: {
             Le
             <select aria-label="Jour du mois" className="input h-8 w-auto py-0 text-sm" disabled={disabled || r.monthly.mode !== "jour"}
               value={r.monthly.mode === "jour" ? r.monthly.day : ""} onChange={(e) => set({ monthly: { mode: "jour", day: Number(e.target.value) } })}>
-              {r.monthly.mode !== "jour" && <option value="">—</option>}
+              {r.monthly.mode !== "jour" && <option value="">Choisir</option>}
               {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i ? i + 1 : "1er"}</option>)}
             </select>
             {r.monthly.mode === "jour" && r.monthly.day > 28 && <span className="text-ink-3">(ou le dernier jour d'un mois plus court)</span>}

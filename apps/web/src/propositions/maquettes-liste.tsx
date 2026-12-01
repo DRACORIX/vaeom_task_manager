@@ -309,8 +309,8 @@ export function MockVueListe() {
                     <tr key={t.id} className="border-b hairline hover:bg-surface-2/40">
                       <td className="px-3 py-1.5 text-ink">{t.important && <span className="sr-only">Importante : </span>}{t.title}</td>
                       <td className="px-3 py-1.5"><StatusPill s={t.status} /></td>
-                      <td className="px-3 py-1.5 whitespace-nowrap text-ink-2 tabular-nums">{t.date ?? "—"}</td>
-                      <td className={`px-3 py-1.5 whitespace-nowrap tabular-nums ${late(t) ? "text-danger" : "text-ink-2"}`}>{t.deadline ?? "—"}{late(t) && <span className="sr-only"> (en retard)</span>}</td>
+                      <td className="px-3 py-1.5 whitespace-nowrap text-ink-2 tabular-nums">{t.date ?? "sans date"}</td>
+                      <td className={`px-3 py-1.5 whitespace-nowrap tabular-nums ${late(t) ? "text-danger" : "text-ink-2"}`}>{t.deadline ?? "aucune"}{late(t) && <span className="sr-only"> (en retard)</span>}</td>
                       <td className="px-3 py-1.5"><Prio p={t.priority} /></td>
                       <td className="px-3 py-1.5"><span className="flex gap-1">{t.labels.map((l) => <LabelBadge key={l.id} label={l} />)}</span></td>
                     </tr>

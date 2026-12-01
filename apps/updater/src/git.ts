@@ -88,7 +88,7 @@ export function gitRepo(repoDir: string, repoUrl: string, run: Run = defaultRun)
           // Appel système refusé par le bac à sable systemd (incident v0.19.2 : RestrictSUIDSGID bloque openat2) : dire quoi faire.
           const m = e instanceof Error ? e.message : String(e);
           // Consigne en tête : le message affiché est coupé à 300 caractères.
-          throw new Error(/Function not implemented|ENOSYS/.test(m) ? `Filtre systemd de vaeom-maj.service : relancer sudo bash install.sh (INSTALLATION.md, Dépannage) — ${m}` : m);
+          throw new Error(/Function not implemented|ENOSYS/.test(m) ? `Filtre systemd de vaeom-maj.service : relancer sudo bash install.sh (INSTALLATION.md, Dépannage). Détail : ${m}` : m);
         });
       } finally {
         rmSync(tar, { force: true });

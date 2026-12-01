@@ -1,7 +1,7 @@
 export type Health = {
   /**
    * Attend /healthz 200 et, si `version` est fournie, que l'application annonce exactement cette version
-   * (`lenient` : une application qui n'annonce aucune version est acceptée — retour vers une ancienne version).
+   * (`lenient` : une application qui n'annonce aucune version est acceptée : retour vers une ancienne version).
    */
   wait(version: string | null, timeoutMs: number, lenient?: boolean): Promise<void>;
 };

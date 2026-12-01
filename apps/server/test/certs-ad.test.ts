@@ -219,7 +219,7 @@ describe("appariement et chaîne (analyserAd, ADR-010 § 5 et 6)", () => {
   it("certificat seul : chaîne incomplète refusée ; complétée par les autorités enregistrées", () => {
     const d = nouvelleDemande();
     const cert = signerCsr(j, d.pem);
-    expect(base(cert, d.empreinteSpki).erreurs.join()).toContain("chaîne incomplète");
+    expect(base(cert, d.empreinteSpki).erreurs.join()).toContain("chaîne incomplète : il manque l'autorité « Intermediaire Test Vaeom » qui a signé ce certificat. Enregistrez-la une fois dans « Autorité de l'entreprise »");
     const a = base(cert, d.empreinteSpki, { autorites: [j.inter.cert, j.racine.cert] });
     expect(a).toMatchObject({ ok: true, chaineComplete: true, autoriteUtilisee: true });
     // Une « autorité » qui n'en est pas une (feuille) ne complète rien.

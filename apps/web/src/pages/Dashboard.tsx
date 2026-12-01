@@ -174,7 +174,7 @@ export function Dashboard({ me }: { me: Me }) {
                   ))}
                   {x === today && ongoing < 0 && before < 0 && shown.length > 0 && <li><MiniNow now={now} /></li>}
                   {items.length > 4 && <li className="px-1.5 text-xs text-ink-3">+ {items.length - 4}</li>}
-                  {items.length === 0 && abs.length === 0 && <li className="px-1.5 text-xs text-ink-3">{x < today ? "—" : "libre"}</li>}
+                  {items.length === 0 && abs.length === 0 && <li className="px-1.5 text-xs text-ink-3">{x < today ? "rien" : "libre"}</li>}
                 </ul>
               </li>
             );

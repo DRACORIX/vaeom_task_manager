@@ -91,7 +91,7 @@ describe("git", () => {
       if (cmd === "tar") throw new Error(`tar : code 2 (${"tar: x: Cannot open: Function not implemented | ".repeat(6)}tar: Exiting with failure status)`);
       return "";
     });
-    await expect(g.exportTo("a".repeat(40), "/tmp/vaeom-x")).rejects.toThrow(/^Filtre systemd de vaeom-maj\.service : relancer sudo bash install\.sh \(INSTALLATION\.md, Dépannage\) — tar : code 2/);
+    await expect(g.exportTo("a".repeat(40), "/tmp/vaeom-x")).rejects.toThrow(/^Filtre systemd de vaeom-maj\.service : relancer sudo bash install\.sh \(INSTALLATION\.md, Dépannage\)\. Détail : tar : code 2/);
     // Même coupé à 300 caractères (état de l'updater), la consigne reste entière.
     const cut = ((await g.exportTo("a".repeat(40), "/tmp/vaeom-x").catch((e: Error) => e)) as Error).message.slice(0, 300);
     expect(cut).toContain("relancer sudo bash install.sh (INSTALLATION.md, Dépannage)");

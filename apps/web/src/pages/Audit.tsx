@@ -146,7 +146,7 @@ function SecurityEvents({ canExport }: { canExport: boolean }) {
                   </span>
                 </td>
                 <td className="px-5 py-2.5">
-                  {a.actorName && a.actorName !== a.actor ? <><span className="block">{a.actorName}</span><span className="block text-sm text-ink-3">{a.actor}</span></> : (a.actor ?? "—")}
+                  {a.actorName && a.actorName !== a.actor ? <><span className="block">{a.actorName}</span><span className="block text-sm text-ink-3">{a.actor}</span></> : (a.actor ?? "inconnu")}
                 </td>
                 <td className="px-5 py-2.5 text-ink-2 tabular-nums">{a.ip ?? ""}</td>
                 <td className="px-5 py-2.5 text-ink-2">{a.detail}</td>
