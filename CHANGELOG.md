@@ -2,13 +2,16 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
-## Non publié (prochaine version)
+## v0.20.1b (2026-12-01)
+- **Relancer `sudo bash install.sh` une fois après la mise à jour, avec le script retéléchargé** (`DEPLOY_VERSION` 4) : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`. Le Caddyfile et le composant du certificat changent.
+
+**Corrigé** (installation du certificat de l'AD, recette du 2026-12-01)
+- **« configuration Caddy refusée par « caddy validate » » avec un certificat de l'AD** : Caddy cherchait à joindre le répondeur OCSP annoncé par le certificat ; sans accès réseau pendant la vérification, il restait bloqué jusqu'au délai de 30 s. Agrafage OCSP désactivé (`ocsp_stapling off`) ; un délai dépassé est désormais signalé comme tel, et un vrai refus affiche le message de Caddy dans *Dernière demande*. Après la mise à jour et la relance d'`install.sh`, redéposer le certificat : la demande et l'autorité restent enregistrées. Voir le [registre des incidents](docs/exploitation/INCIDENTS.md).
 **Corrigé** (recette serveur de la v0.20.0)
 - **Plus aucun tiret cadratin** dans l'interface et la documentation. Badges de fichier : le type seul avec ses extensions (« Certificat (.cer, .crt) », « Chaîne (.p7b) », « Clé privée (.key) », « PFX (.pfx, .p12) », « Demande (.csr) »). Cases vides : un mot (« aucun », « inconnu »). Titres du CHANGELOG : `## vX.Y.Z (date)`.
 - **Import d'un certificat existant** : extensions attendues à côté de chaque titre (« Certificat (.crt, .cer, .pem) », « Clé privée (.key, .pem) », « Chaîne (.crt, .pem, .p7b) »).
 - **Demande à l'AD : modifier le nom principal (CN) met à jour les noms couverts** (l'ancien CN y est remplacé, une adresse IP y reste). Avant, un CN modifié bloquait avec « le nom principal (CN) doit aussi figurer dans les noms couverts ».
 - **Chaîne incomplète** : le message nomme l'autorité qui manque (« il manque l'autorité « … » qui a signé ce certificat ») et dit où la prendre sur `/certsrv` (enregistrement dans « Autorité de l'entreprise », ou chaîne .p7b par « Download certificate chain »).
-- **Relancer `sudo bash install.sh` une fois, avec le script retéléchargé** (`DEPLOY_VERSION` 4) : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`.
 - **Ancienne copie d'`install.sh`** : relancée après une mise à jour, elle notait la nouvelle version des fichiers d'installation sans poser ceux qu'elle ne connaissait pas (`vaeom-certs.timer` absent en v0.20.0). Le script connaît désormais sa propre version (`SCRIPT_DEPLOY_VERSION`) : trop ancien, il s'arrête avant la compilation avec la commande de téléchargement ; différent, il avertit. Page *Mises à jour* : « Téléchargez d'abord le nouveau install.sh ». Voir le [registre des incidents](docs/exploitation/INCIDENTS.md).
 - **Certificat du serveur déposé dans « Autorité de l'entreprise »** (`certnew.cer`) : au lieu de « Aucune autorité dans ce fichier », la page dit qu'il s'agit du certificat d'un serveur, qu'il se dépose à l'étape 3 de l'assistant, et où trouver l'autorité sur `/certsrv` (libellés anglais et français).
 - **Numéro de série** du certificat fourni affiché dans *Certificat en service* (pour le faire révoquer sur l'AD après un remplacement).

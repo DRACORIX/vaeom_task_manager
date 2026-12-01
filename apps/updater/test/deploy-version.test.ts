@@ -50,6 +50,11 @@ describe("deploy/DEPLOY_VERSION", () => {
     expect(sh).toMatch(/^SCRIPT_PATH=.*\n(?:.*\n)?cd \/$/m); // chemin pris avant « cd / »
   });
 
+  it("Caddyfile : agrafage OCSP désactivé (sinon « caddy validate » sans réseau reste bloqué sur un certificat de l'AD)", () => {
+    const caddy = readFileSync(join(import.meta.dirname, "../../../deploy/Caddyfile"), "utf8");
+    expect(caddy).toMatch(/^\tocsp_stapling off$/m);
+  });
+
   it("valeurs croissantes, empreintes toutes différentes, la plus haute = la valeur actuelle", () => {
     const keys = Object.keys(prints).map(Number);
     expect(keys.every((k) => Number.isInteger(k) && k > 0)).toBe(true);

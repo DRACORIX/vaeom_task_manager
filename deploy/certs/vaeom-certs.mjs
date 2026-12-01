@@ -456,7 +456,7 @@ const resumeAutorites = () => autoritesEnregistrees().map(resumer);
 function lancer(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: opts.timeout ?? 60_000, env: opts.env ?? { PATH: PATH_SYS }, cwd: "/", maxBuffer: 256 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, sortie: `${stdout}${stderr}`.slice(-2000) });
+      resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, expire: Boolean(err?.killed) && err?.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", sortie: `${stdout}${stderr}`.slice(-2000) });
     });
   });
 }
@@ -473,8 +473,18 @@ async function caddyValide(conf, tlsVise = { tls: CERT_FILE, cle: KEY_FILE }) {
     },
   });
   fs.rmSync(maison, { recursive: true, force: true });
-  if (!r.ok) log("caddy validate a échoué", { sortie: r.sortie.split("\n").slice(-5).join(" | ") });
-  return r.ok;
+  if (r.ok) return { ok: true, raison: null };
+  log("caddy validate a échoué", { expire: r.expire, sortie: r.sortie.split("\n").slice(-5).join(" | ") });
+  // Raison montrée dans « Dernière demande » : délai dépassé, ou dernier message d'erreur de Caddy (texte borné, sans contrôle).
+  if (r.expire) return { ok: false, raison: "Caddy n'a pas répondu en 30 s pendant la vérification de sa configuration (accès réseau bloqué ? voir vaeom journaux certs)" };
+  const ligne = r.sortie.split("\n").reverse().find((l) => /error/i.test(l)) ?? "";
+  const brut = /"(?:msg|error)":"((?:[^"\\]|\\.){1,300})"/.exec(ligne)?.[1];
+  let texte = ligne;
+  if (brut !== undefined) {
+    try { texte = JSON.parse(`"${brut}"`); } catch { texte = brut; }
+  }
+  const msg = String(texte).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").slice(0, 300).trim();
+  return { ok: false, raison: `configuration Caddy refusée par « caddy validate »${msg ? ` : ${msg}` : ""}` };
 }
 
 const recharger = () => lancer(SYSTEMCTL, ["reload", "caddy.service"], { timeout: 30_000 });
@@ -843,7 +853,8 @@ async function appliquer(ids, conf, demande, base, cible) {
     // 3. Lignes VAEOM_TLS / VAEOM_TLS_KEY : valeurs FIXES, anciennes lignes gardées dans precedent/caddy.env.
     if (envChange) ecrireAtomique(CADDY_ENV, nouvelEnv, 0o640, 0, ids.gidCaddy);
     // 4. Validation de la configuration, puis rechargement.
-    if (!(await caddyValide(conf, cible.tls))) return await retour("configuration Caddy refusée par « caddy validate »");
+    const v = await caddyValide(conf, cible.tls);
+    if (!v.ok) return await retour(v.raison);
     const r = await recharger();
     if (!r.ok) return await retour("rechargement de Caddy en échec");
     // 5. Contrôles.

@@ -13,6 +13,11 @@
 	admin unix//run/caddy/admin.sock
 	# Ne pas tenter d'installer l'autorité interne dans le magasin de certificats du système.
 	skip_install_trust
+	# Pas d'agrafage OCSP. Un certificat de l'AD annonce souvent un répondeur OCSP interne ou injoignable : Caddy
+	# l'interrogeait au chargement du certificat, et « caddy validate » (lancé sans accès réseau par vaeom-certs) restait
+	# bloqué jusqu'au délai (recette du 2026-12-01). Les navigateurs vérifient la révocation eux-mêmes ; Let's Encrypt
+	# n'a plus de répondeur OCSP depuis 2025.
+	ocsp_stapling off
 	# Connexion sans nom (adresse IP tapée dans le navigateur) : certificat de l'adresse officielle.
 	default_sni {$VAEOM_DOMAIN}
 	# Pas de serveur de redirection HTTP -> HTTPS : rien n'écoute sur le port 80.

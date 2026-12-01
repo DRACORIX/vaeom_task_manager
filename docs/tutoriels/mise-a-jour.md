@@ -12,6 +12,17 @@ Une mise à jour en échec revient seule à la version précédente, avec la bas
 
 ---
 
+## Mettre à jour un serveur vers la v0.20.1
+
+Corrige l'installation d'un certificat de l'AD (Caddy bloqué sur le répondeur OCSP) et protège contre une ancienne copie d'`install.sh`. Depuis une v0.20.0 : sauvegarde, bouton **Mettre à jour vers 0.20.1**, puis, comme la page le demande, retélécharger et relancer `install.sh` :
+```bash
+curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
+```
+```bash
+sudo bash install.sh
+```
+Vérifier : `cat /etc/vaeom/deploy-version` affiche `4`. Une demande à l'AD en attente et l'autorité enregistrée sont conservées : redéposer le certificat reçu.
+
 ## Mettre à jour un serveur vers la v0.20.0
 
 La v0.20.0 apporte l'archivage revu (droit « Archiver, restaurer », migration 23) et le certificat HTTPS géré depuis l'interface (mode local, demande à l'AD, import). Depuis une v0.19.2 installée par `install.sh` :
