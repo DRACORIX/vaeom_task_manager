@@ -55,7 +55,7 @@ jobs:
           echo "$GITLEAKS_SHA256  $d/$archive" | sha256sum -c --strict -
           tar -xzf "$d/$archive" -C "$d" gitleaks
           "$d/gitleaks" version
-          "$d/gitleaks" git --redact --no-banner --exit-code 1 .
+          "$d/gitleaks" git --redact --verbose --no-banner --exit-code 1 .
 
   sast:
     runs-on: ubuntu-24.04

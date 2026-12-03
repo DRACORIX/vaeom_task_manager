@@ -79,7 +79,8 @@ run_cli() {
 
 # Appel de l'updater : en-tête d'authentification lu par curl sur son entrée (invisible dans « ps »). Réponse filtrée.
 updater_call() {
-  local method=$1 path=$2 cible=("$UPDATER$path")
+  local method=$1 path=$2
+  local cible=("$UPDATER$path")
   # Socket Unix de l'updater (S-43) : le jeton ne passe pas par un port que d'autres comptes pourraient prendre.
   # Repli sur le port 8081 seulement pour un updater d'une version antérieure (unité sans RuntimeDirectory) : avec
   # l'unité actuelle, un socket absent veut dire « updater en cours de redémarrage », moment où un autre compte pourrait
