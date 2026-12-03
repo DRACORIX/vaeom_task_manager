@@ -9,14 +9,17 @@ Toutes les commandes passent par `vaeom` (installée avec l'application) : `vaeo
 | Besoin | Commande |
 |---|---|
 | Revoir les identifiants de l'installation (une seule fois) | `sudo vaeom premier-acces` |
-| Admin local : mot de passe perdu ou compte bloqué | `sudo vaeom reset-admin`, puis coller la clé de récupération |
-| Autre compte : mot de passe perdu ou compte bloqué | `sudo vaeom reset-mdp <identifiant>` |
+| Admin local : mot de passe ou double authentification perdus, compte désactivé | `sudo vaeom reset-admin`, puis coller la clé de récupération |
+| Autre compte : mot de passe ou double authentification perdus | `sudo vaeom reset-mdp <identifiant>` |
+| Confirmer un changement de certificat en attente | `sudo vaeom certificat-confirmer` |
+| Abandonner ce changement | `sudo vaeom certificat-annuler` |
+| Remettre en route le certificat après trop de demandes | `sudo vaeom certificat-relancer` |
 | État des services (dont la surveillance du certificat), version, santé | `sudo vaeom statut` |
 | Journaux (application, mises à jour, HTTPS, certificat) | `sudo vaeom journaux app` (ou `maj`, `caddy`, `certs`) |
 | Journaux : suivre en direct, plus de lignes, depuis une date | `sudo vaeom journaux app -f`, `-n 500`, `--since -1h` ou `--since "2026-11-24 08:00"` |
 
-- `reset-admin` donne un nouveau mot de passe **et** une nouvelle clé de récupération : l'ancienne clé ne fonctionne plus.
-- `reset-mdp` donne un mot de passe temporaire (à changer à la connexion), débloque le compte et ferme ses sessions. Un administrateur peut aussi le faire depuis **Utilisateurs** (bouton clé).
+- `reset-admin` donne un nouveau mot de passe **et** une nouvelle clé de récupération : l'ancienne clé ne fonctionne plus. Il **réactive** le compte s'il était désactivé et retire sa **double authentification**. L'administrateur local ne peut plus être désactivé depuis l'interface.
+- `reset-mdp` donne un mot de passe temporaire (à changer à la connexion), ferme ses sessions et retire sa double authentification. Un administrateur peut aussi le faire depuis **Utilisateurs** (bouton clé).
 
 Tout est inscrit au journal.
 
@@ -55,6 +58,13 @@ La clé privée est créée **par le serveur** et y reste. Personne ne la voit, 
 2. Lisez l'aperçu. Les **erreurs** bloquent (clé qui ne correspond pas, adresse officielle non couverte, moins de 7 jours de validité, algorithme faible, certificat qui n'est pas prévu pour un serveur). Les **avertissements** informent.
 3. Confirmez si l'**autorité change** ou si l'installation **quitte le certificat local ou Let's Encrypt**. Le bouton *Installer* s'active après 5 secondes.
 
+### Changement d'autorité : confirmation sur le serveur
+Un certificat d'une **autre autorité** que celle en service, un **changement de mode** (premier certificat de l'AD sur un serveur en certificat local, par exemple) ou le **passage au certificat local** ne s'appliquent pas tout de suite : la page affiche « **En attente de confirmation sur le serveur** ». Ainsi, un compte administrateur volé ne suffit pas à remplacer le certificat. Sur le serveur, en SSH :
+- `sudo vaeom certificat-confirmer` affiche l'ancien et le nouveau certificat (émetteur, empreinte, dates) et demande « oui ». Comparez l'empreinte avec celle de l'aperçu ;
+- `sudo vaeom certificat-annuler` abandonne le changement.
+
+Sans confirmation sous **24 heures**, le changement est abandonné. Le **renouvellement** par la même autorité s'installe directement. L'ancienne clé est gardée sur le serveur, lisible par root seulement. Au plus 3 dépôts en 10 minutes ; si le composant s'arrête après trop de demandes, `sudo vaeom certificat-relancer`.
+
 ### Après l'installation
 Le serveur revérifie tout, installe le certificat, recharge HTTPS et contrôle le résultat. En cas de problème, **l'ancien certificat revient seul** (« retour arrière »). La page suit l'avancement en direct. Le journal garde l'empreinte et les dates, jamais la clé. Le rechargement coupe le temps réel quelques secondes ; les navigateurs se reconnectent seuls.
 
@@ -80,7 +90,10 @@ sudo tar czf /var/backups/vaeom-config-$(date +%F).tar.gz -C /etc vaeom
 ## Restaurer
 Voir §5.3 du guide d'administration système. Après une mise à jour ratée, rien à faire : la version précédente revient et l'application remet elle-même la base d'avant la migration (journal « base restaurée »). Une mise à jour **validée** ne revient plus en arrière : revenir à la base d'avant se fait à la main depuis les sauvegardes `pre-*.db` (procédure dans `docs/MISE-A-JOUR.md`, « Restauration manuelle »).
 
-## Relancer install.sh après une mise à jour
-Le bouton **Mettre à jour** ne change pas les fichiers d'installation du serveur (services systemd, règles, configuration HTTPS). Quand une version en apporte de nouveaux, la page **Mises à jour** affiche « Cette version demande aussi de relancer install.sh » : sur le serveur, lancer `sudo bash install.sh` (données, réglages et jeton conservés). En attendant, l'application fonctionne, mais aucune mise à jour automatique ne s'applique. C'est le cas de la **v0.19.1** et de la **v0.19.2** (service de mise à jour corrigé : avant elle, le bouton pouvait échouer avec « Cannot open: Function not implemented ») sur un serveur déjà installé.
+## Node.js et Caddy
+Depuis la v0.21.0, Node.js et Caddy (le serveur HTTPS) se mettent à jour **automatiquement** avec les correctifs d'Ubuntu ; l'application ou Caddy redémarre seul après (coupure de quelques secondes). Vérifier : `apt list --upgradable` ne doit pas les lister longtemps. Si les dépôts sont bloqués par le pare-feu : `sudo apt update && sudo apt install --only-upgrade nodejs caddy` chaque mois.
 
-Relire le script avant de le lancer. Pour le récupérer : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`. Ensuite, vérifier : `sudo vaeom statut`, `sudo vaeom maj-etat`, et la page **Mises à jour** sans avertissement. Après validation, une mise à jour ne revient plus en arrière d'elle-même. Procédure complète : `docs/tutoriels/mise-a-jour.md`.
+## Relancer install.sh après une mise à jour
+Le bouton **Mettre à jour** ne change pas les fichiers d'installation du serveur (services systemd, règles, configuration HTTPS). Quand une version en apporte de nouveaux, la page **Mises à jour** affiche « Cette version demande aussi de relancer install.sh » : sur le serveur, lancer `sudo bash install.sh` (données, réglages et jeton conservés). En attendant, l'application fonctionne, mais aucune mise à jour automatique ne s'applique. C'est le cas de la **v0.19.1** et de la **v0.19.2** (service de mise à jour corrigé : avant elle, le bouton pouvait échouer avec « Cannot open: Function not implemented ») sur un serveur déjà installé, et de la **v0.21.0** (signature des versions : sans cette relance, plus aucune mise à jour ne s'installe et la page demande « relancez sudo bash install.sh »).
+
+Pour le récupérer : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh`. **Vérifiez sa signature avant de le lancer** (fichier `install.sh.sig`, empreinte de la clé de publication à comparer à celle reçue hors GitHub) : procédure dans `docs/MISE-A-JOUR.md`, « Vérifier install.sh ». Ensuite, vérifier : `sudo vaeom statut`, `sudo vaeom maj-etat`, et la page **Mises à jour** sans avertissement. Après validation, une mise à jour ne revient plus en arrière d'elle-même. Procédure complète : `docs/tutoriels/mise-a-jour.md`.

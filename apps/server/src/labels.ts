@@ -7,6 +7,7 @@ import { hasPerm } from "@vaeom/shared";
 import { memberOf } from "./teams.js";
 import { timezone } from "./settings.js";
 import { nextOccurrence, toInstant, todayIn } from "./time.js";
+import { visibleToSql } from "./task-rights.js";
 
 type LabelRow = { id: number; name: string; icon: Label["icon"]; emoji: string | null; fill: string | null; outline: string | null; pattern: Label["pattern"]; pattern_color: string | null; text_color: Label["text"]; color: string };
 export const LABEL_COLS = "l.id, l.name, l.icon, l.emoji, l.fill, l.outline, l.pattern, l.pattern_color, l.text_color, l.color";
@@ -112,29 +113,33 @@ export async function labelRoutes(app: FastifyInstance, db: Db) {
   });
 
   // ── Rappels : ceux qui sont échus (à afficher) et ceux à venir ──
+  // Seulement sur une tâche que la personne voit ENCORE (même règle que la liste des tâches) : un rappel posé avant un
+  // retrait d'équipe ou la fin d'un partage ne montre plus le titre ni la date (les rappels orphelins sont aussi supprimés
+  // à la perte d'accès, purgeReminders).
   const SEL = `SELECT r.id, r.task_id taskId, t.title, r.urgency, r.fire_at fireAt, r.anchor, r.offset_minutes offsetMinutes, r.at_local "at", r.repeat_every "repeat", r.repeat_until "until"
                FROM reminders r JOIN tasks t ON t.id = r.task_id
-               WHERE r.user_id = ? AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL AND t.archived_at IS NULL`;
+               WHERE r.user_id = ?1 AND r.fire_at IS NOT NULL AND r.dismissed_at IS NULL AND t.status <> 'fait' AND t.cancelled_at IS NULL AND t.archived_at IS NULL
+                 AND ${visibleToSql("t", "?1")}`;
   const URGENCY = "CASE r.urgency WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
   // fire_at est comparé en texte et souvent stocké sans millisecondes (« …:00Z », Temporal) : « maintenant » au même
   // format, sinon un rappel de la seconde en cours (« Z » > « . ») ne serait pas encore échu.
   const nowIso = (t = Date.now()) => new Date(Math.floor(t / 1000) * 1000).toISOString().replace(".000Z", "Z");
 
   app.get("/api/reminders/due", async (req): Promise<DueReminder[]> =>
-    db.prepare(`${SEL} AND r.fire_at <= ? ORDER BY ${URGENCY}, r.fire_at`).all(req.user!.id, nowIso()) as DueReminder[],
+    db.prepare(`${SEL} AND r.fire_at <= ?2 ORDER BY ${URGENCY}, r.fire_at LIMIT 100`).all(req.user!.id, nowIso()) as DueReminder[],
   );
 
   app.get("/api/reminders/upcoming", async (req): Promise<DueReminder[]> => {
     const q = parse(z.object({ days: z.coerce.number().int().min(1).max(366).default(30) }), req.query);
     const t = Date.now();
-    return db.prepare(`${SEL} AND r.fire_at > ? AND r.fire_at <= ? ORDER BY r.fire_at LIMIT 100`).all(req.user!.id, nowIso(t), nowIso(t + q.days * 864e5)) as DueReminder[];
+    return db.prepare(`${SEL} AND r.fire_at > ?2 AND r.fire_at <= ?3 ORDER BY r.fire_at LIMIT 100`).all(req.user!.id, nowIso(t), nowIso(t + q.days * 864e5)) as DueReminder[];
   });
 
   // Rappels du jour : échus non traités + ceux qui sonnent d'ici la fin de la journée (fuseau de l'instance).
   app.get("/api/reminders/today", async (req): Promise<DueReminder[]> => {
     const tz = timezone(db);
     const tomorrow = Temporal.PlainDate.from(todayIn(tz)).add({ days: 1 }).toString();
-    return db.prepare(`${SEL} AND r.fire_at < ? ORDER BY ${URGENCY}, r.fire_at LIMIT 50`).all(req.user!.id, toInstant(tomorrow, "00:00", tz)) as DueReminder[];
+    return db.prepare(`${SEL} AND r.fire_at < ?2 ORDER BY ${URGENCY}, r.fire_at LIMIT 50`).all(req.user!.id, toInstant(tomorrow, "00:00", tz)) as DueReminder[];
   });
 
   app.post("/api/reminders/:id/dismiss", async (req, reply) => {

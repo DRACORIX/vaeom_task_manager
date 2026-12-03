@@ -14,8 +14,11 @@ import { URL, domainToASCII } from "node:url";
  * Plafonds (ADR-008, validation 2). Demande : 8 Kio depuis l'ADR-010 (une demande à l'AD porte jusqu'à 20 noms).
  */
 export const LIMITES = Object.freeze({ certificats: 64 * 1024, nbCertificats: 10, cle: 16 * 1024, demande: 8 * 1024 });
-/** Fonctions offertes par le composant root, publiées dans etat.json : 3 = demande à l'AD CS, mode local, autorités (ADR-010). */
-export const COMPOSANT_VERSION = 3;
+/**
+ * Fonctions offertes par le composant root, publiées dans etat.json : 3 = demande à l'AD CS, mode local, autorités
+ * (ADR-010) ; 4 = confirmation sur le serveur des changements d'émetteur (« sudo vaeom certificat-confirmer »).
+ */
+export const COMPOSANT_VERSION = 4;
 /** Autorités de l'entreprise enregistrées : 5 au plus (ADR-010 § 6). */
 export const AUTORITES_MAX = 5;
 /** Durée de vie d'une demande à l'AD en attente (ADR-010 § 3). */
@@ -166,14 +169,15 @@ export function modeTls(tls) {
  * @param {string} p.domaine     VAEOM_DOMAIN (lu par root dans /etc/vaeom/caddy.env, jamais dans la demande)
  * @param {string[]} [p.aliases] VAEOM_ALIASES : avertissement pour chaque adresse non couverte
  * @param {Date} [p.maintenant]
- * @param {{ mode: string, emetteur: string | null } | null} [p.actuel] configuration en place
+ * @param {{ mode: string, emetteur: string | null, chaine?: X509Certificate[] } | null} [p.actuel] configuration en place
+ *   (chaine : certificats du fichier EN SERVICE, lus par root ; voir autoriteInconnue)
  * @param {{ emetteur?: boolean, bascule?: boolean }} [p.confirmations]
  * @param {string[]} [p.racines]  autorités de confiance (PEM) : absence de lien = avertissement seulement
  */
 export function analyser(p) {
   const erreurs = [];
   const avertissements = [];
-  const res = { ok: false, erreurs, avertissements, resume: null, chaine: [], fullchain: null, cle: null, changementEmetteur: false, bascule: false };
+  const res = { ok: false, erreurs, avertissements, resume: null, chaine: [], fullchain: null, cle: null, changementEmetteur: false, bascule: false, autoriteInconnue: false };
   const certTexte = typeof p.certificat === "string" ? p.certificat : "";
   const chaineTexte = typeof p.chaine === "string" ? p.chaine : "";
   const cleTexte = typeof p.cle === "string" ? p.cle : "";
@@ -383,6 +387,14 @@ function verifierFeuille(res, x509, feuilleIdx, p, opts) {
   if (actuel) {
     res.bascule = actuel.mode !== "fichiers";
     res.changementEmetteur = actuel.mode === "fichiers" && !!actuel.emetteur && actuel.emetteur !== res.resume.emetteur;
+    // Même NOM d'émetteur ne veut pas dire même autorité : une autorité fabriquée peut porter le nom exact de celle de
+    // l'entreprise (S-20). Quand root fournit la chaîne EN SERVICE (fichier de root, déjà confirmé), la nouvelle feuille
+    // doit être signée par l'un de ses certificats ; sinon (autre clé, ou chaîne en service sans l'autorité), le
+    // changement attend la confirmation sur le serveur. Pas d'erreur ici : l'application, qui ne voit que le nom, ne
+    // peut pas demander cette confirmation-là ; root met simplement le changement en attente (exigeConfirmation).
+    res.autoriteInconnue = actuel.mode === "fichiers" && !res.changementEmetteur && Array.isArray(actuel.chaine)
+      && !actuel.chaine.some((c) => c instanceof X509Certificate && c.fingerprint256 !== feuille.fingerprint256 && signePar(feuille, c));
+    if (res.autoriteInconnue) avertissements.push("même nom d'émetteur, mais le certificat n'est pas signé par l'autorité du certificat en service : confirmation sur le serveur requise");
     if (res.changementEmetteur) {
       if (conf.emetteur !== true) erreurs.push("émetteur différent du certificat actuel : confirmation requise");
       else avertissements.push(`émetteur différent du certificat actuel (${actuel.emetteur}) : confirmé`);
@@ -412,14 +424,14 @@ export function empreinteSpki(k) {
  * @param {string} p.domaine
  * @param {string[]} [p.aliases]
  * @param {Date} [p.maintenant]
- * @param {{ mode: string, emetteur: string | null } | null} [p.actuel]
+ * @param {{ mode: string, emetteur: string | null, chaine?: X509Certificate[] } | null} [p.actuel]
  * @param {{ emetteur?: boolean, bascule?: boolean }} [p.confirmations]
  */
 export function analyserAd(p) {
   const erreurs = [];
   const avertissements = [];
   const res = {
-    ok: false, erreurs, avertissements, resume: null, chaine: [], fullchain: null, cle: null, changementEmetteur: false, bascule: false,
+    ok: false, erreurs, avertissements, resume: null, chaine: [], fullchain: null, cle: null, changementEmetteur: false, bascule: false, autoriteInconnue: false,
     correspond: false, chaineComplete: false, autoriteUtilisee: false, algoCle: null, autoritesDuFichier: [],
   };
   const texte = typeof p.certificat === "string" ? p.certificat : "";
@@ -973,4 +985,201 @@ export function planReprise(etat, manifeste) {
       ? "interruption pendant l'installation : configuration précédente restaurée"
       : "interruption avant l'installation : configuration en place inchangée",
   };
+}
+
+/**
+ * Variables du Caddyfile lues dans caddy.env (VAEOM_DOMAIN, VAEOM_ALIASES, VAEOM_TLS, VAEOM_TLS_KEY), valeurs brutes
+ * comme les lit systemd (guillemets doubles retirés) : environnement de « caddy validate » et « caddy reload » lancés
+ * par le composant root, identique à celui que systemd donne à caddy.service. Jamais exécuté.
+ * @param {string} texte
+ */
+export function variablesCaddy(texte) {
+  const v = { VAEOM_DOMAIN: "", VAEOM_ALIASES: "", VAEOM_TLS: "", VAEOM_TLS_KEY: "" };
+  for (const l of texte.split("\n")) {
+    const m = /^(VAEOM_DOMAIN|VAEOM_ALIASES|VAEOM_TLS|VAEOM_TLS_KEY)=(.*)$/.exec(l.replace(/\r$/, ""));
+    if (m) v[m[1]] = m[2].replace(/^"(.*)"$/, "$1");
+  }
+  return v;
+}
+
+// --- Confirmation sur le serveur (décision S-20 du 2026-12-03) -----------------------------------------------------------
+// Un changement d'émetteur (autre autorité, ou passage d'un mode à un autre) et l'effacement de la clé de l'entreprise
+// (passage au certificat local) ne sont JAMAIS appliqués sur la seule demande de l'application : le composant root
+// valide, met l'opération de côté (dossier de root 0700) et attend « sudo vaeom certificat-confirmer » sur le serveur.
+// Un compte administrateur volé, ou une exécution de code sous le compte vaeom, ne suffit donc plus à installer un
+// certificat dont l'attaquant garde la clé. Le renouvellement par le même émetteur ne change pas.
+
+/** Délai de confirmation : passé ce délai, l'opération en attente est effacée et rien ne change. */
+export const CONFIRMATION_HEURES = 24;
+/** Sauvegardes de l'ancienne clé (rotation, root:root 0600) : les plus récentes gardées. */
+export const SAUVEGARDES_MAX = 5;
+const TYPES_CONFIRMABLES = new Set(["installer", "installer_ad", "interne"]);
+
+/**
+ * Le changement demandé attend-il la confirmation sur le serveur ? Passage au certificat local : toujours (autre
+ * émetteur, et clé de l'entreprise effacée si le mode était « fichiers »). Certificat fourni ou de l'AD : si l'émetteur
+ * change ou si le mode change (bascule). Renouvellement par le même émetteur en mode « fichiers » : non.
+ * @param {string} type
+ * @param {{ changementEmetteur?: boolean, bascule?: boolean } | null} [a]
+ */
+export function exigeConfirmation(type, a) {
+  if (type === "interne") return true;
+  if (type === "installer" || type === "installer_ad") return !!(a?.changementEmetteur || a?.bascule || a?.autoriteInconnue);
+  return false;
+}
+
+/**
+ * Référence de la configuration en place, comparée au moment de la confirmation : mode, et en mode « fichiers »
+ * l'empreinte du certificat. Le certificat présenté en mode local ou Let's Encrypt change seul (12 heures, 90 jours) :
+ * seul le mode compte alors.
+ * @param {{ mode?: string, certificat?: { empreinte?: string } | null } | null} actuel
+ */
+export function referenceEnPlace(actuel) {
+  if (!actuel?.mode) return "inconnu";
+  return actuel.mode === "fichiers" ? `fichiers:${actuel.certificat?.empreinte ?? "aucun"}` : String(actuel.mode);
+}
+
+/** Texte sûr pour un terminal ou un journal : caractères de contrôle et de mise en forme remplacés, longueur bornée. */
+export const sansControle = (s, max = 600) => String(s ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").slice(0, max);
+
+const ID_OP_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const COTE_CHAMPS = ["debut", "emetteur", "empreinte", "fin", "mode", "san", "sujet"];
+
+/** Côté « avant » ou « après » d'une opération : résumé public (aucun secret), champs bornés. */
+function cote(mode, r) {
+  return {
+    mode: sansControle(mode, 20),
+    sujet: r ? sansControle(r.sujet, 500) : null,
+    emetteur: r ? sansControle(r.emetteur, 500) : null,
+    empreinte: r ? sansControle(r.empreinte, 120) : null,
+    debut: r ? sansControle(r.debut, 40) : null,
+    fin: r ? sansControle(r.fin, 40) : null,
+    san: r && Array.isArray(r.san) ? r.san.slice(0, 60).map((s) => sansControle(s, 300)) : [],
+  };
+}
+
+/**
+ * Opération mise en attente de confirmation (écrite par root dans confirmation/operation.json, 0600).
+ * @param {{ id: string, type: string }} demande
+ * @param {{ mode: string, certificat: object | null }} actuel   configuration en place
+ * @param {{ mode: string, certificat: object | null }} vise     configuration demandée
+ * @param {Date} [maintenant]
+ */
+export function operationConfirmation(demande, actuel, vise, maintenant = new Date()) {
+  return {
+    version: 1,
+    id: demande.id,
+    type: demande.type,
+    creee: maintenant.toISOString(),
+    expire: new Date(maintenant.getTime() + CONFIRMATION_HEURES * 3_600_000).toISOString(),
+    reference: referenceEnPlace(actuel),
+    avant: cote(actuel?.mode ?? "inconnu", actuel?.certificat ?? null),
+    apres: cote(vise.mode, vise.certificat ?? null),
+  };
+}
+
+const coteValide = (c) =>
+  !!c && typeof c === "object" && Object.keys(c).sort().join(",") === COTE_CHAMPS.join(",") && typeof c.mode === "string" && c.mode.length <= 20
+  && ["sujet", "emetteur", "empreinte", "debut", "fin"].every((k) => c[k] === null || (typeof c[k] === "string" && c[k].length <= 600))
+  && Array.isArray(c.san) && c.san.length <= 60 && c.san.every((s) => typeof s === "string" && s.length <= 300);
+
+/**
+ * Opération en attente relue (fichier de root) : forme exacte, sinon null (elle est alors effacée).
+ * @param {Buffer|string|null} brut
+ */
+export function lireOperation(brut) {
+  if (!brut) return null;
+  try {
+    const o = JSON.parse(Buffer.isBuffer(brut) ? brut.toString("utf8") : String(brut));
+    if (!o || typeof o !== "object" || Object.keys(o).sort().join(",") !== "apres,avant,creee,expire,id,reference,type,version") return null;
+    if (o.version !== 1 || typeof o.id !== "string" || !ID_OP_RE.test(o.id) || !TYPES_CONFIRMABLES.has(o.type)) return null;
+    if (typeof o.creee !== "string" || Number.isNaN(Date.parse(o.creee)) || typeof o.expire !== "string" || Number.isNaN(Date.parse(o.expire))) return null;
+    if (typeof o.reference !== "string" || o.reference.length > 200 || !coteValide(o.avant) || !coteValide(o.apres)) return null;
+    return o;
+  } catch {
+    return null;
+  }
+}
+
+/** Résumé public de l'opération en attente (etat.json, lu par l'application) : jamais un chemin ni une clé. */
+export const resumeOperation = (o) => (o ? { id: o.id, type: o.type, creee: o.creee, expire: o.expire, avant: o.avant, apres: o.apres } : null);
+
+/**
+ * Ordre écrit par « sudo vaeom certificat-confirmer » ou « certificat-annuler » (fichier de root), sur une ligne :
+ * l'identifiant de l'opération affichée, puis (confirmation) l'empreinte SHA-256 du texte affiché (empreinteTexte).
+ * null si la forme n'est pas exactement celle-là.
+ * @param {Buffer|string|null} brut
+ * @returns {{ id: string, resume: string | null } | null}
+ */
+export function lireOrdre(brut) {
+  if (!brut) return null;
+  const t = (Buffer.isBuffer(brut) ? brut.toString("utf8") : String(brut)).replace(/\n$/, "");
+  const [id, resume, ...reste] = t.split(" ");
+  if (reste.length || !ID_OP_RE.test(id ?? "")) return null;
+  if (resume === undefined) return { id, resume: null };
+  return /^[0-9a-f]{64}$/.test(resume) ? { id, resume } : null;
+}
+
+/**
+ * Empreinte SHA-256 (hexadécimal) du texte affiché par « vaeom certificat-confirmer » (resume.txt, octets exacts). La
+ * confirmation la porte : root n'applique que l'opération dont le texte est exactement celui que l'administrateur a lu.
+ * L'identifiant seul ne suffit pas : il vient de la demande, donc du compte vaeom, qui pourrait déposer une autre
+ * demande sous le même identifiant pendant la lecture (S-20).
+ * @param {string} texte
+ */
+export const empreinteTexte = (texte) => createHash("sha256").update(String(texte), "utf8").digest("hex");
+
+const LIBELLES_MODE = { fichiers: "certificat fourni (fichiers)", internal: "certificat local (autorité interne de Caddy)", letsencrypt: "Let's Encrypt", inconnu: "inconnu" };
+const LIBELLES_TYPE = { installer: "import d'un certificat", installer_ad: "certificat rendu par l'AD", interne: "passage au certificat local" };
+
+/**
+ * Texte affiché par « sudo vaeom certificat-confirmer » : ce qui va changer (émetteur, empreinte, dates). Sans
+ * caractère de contrôle (le terminal de root n'interprète aucune séquence venue d'un certificat déposé).
+ * @param {ReturnType<typeof operationConfirmation>} o
+ */
+export function texteConfirmation(o) {
+  const l = [];
+  const bloc = (titre, c) => {
+    l.push(`${titre}`);
+    l.push(`  Mode        : ${LIBELLES_MODE[c.mode] ?? sansControle(c.mode, 20)}`);
+    if (c.emetteur) l.push(`  Émetteur    : ${c.emetteur}`);
+    if (c.sujet) l.push(`  Sujet       : ${c.sujet}`);
+    if (c.san.length) l.push(`  Noms        : ${c.san.join(", ").slice(0, 600)}`);
+    if (c.empreinte) l.push(`  Empreinte   : ${c.empreinte} (SHA-256)`);
+    if (c.debut && c.fin) l.push(`  Validité    : du ${c.debut.slice(0, 10)} au ${c.fin.slice(0, 10)}`);
+    if (o.type === "interne" && titre.startsWith("APRÈS")) l.push("  (certificat créé par Caddy lui-même, renouvelé seul)");
+  };
+  l.push("Changement de certificat HTTPS en attente de confirmation");
+  l.push(`  Demande     : ${LIBELLES_TYPE[o.type] ?? o.type}, déposée depuis l'administration le ${o.creee.slice(0, 16).replace("T", " ")} (UTC)`);
+  l.push(`  Expire le   : ${o.expire.slice(0, 16).replace("T", " ")} (UTC) ; sans confirmation, rien ne change`);
+  l.push("");
+  bloc("AVANT (en service)", o.avant);
+  l.push("");
+  bloc("APRÈS (demandé)", o.apres);
+  l.push("");
+  if (o.avant.emetteur !== o.apres.emetteur || o.avant.mode !== o.apres.mode) {
+    l.push("ATTENTION : l'émetteur change. Les postes doivent reconnaître la nouvelle autorité, sinon les navigateurs avertiront.");
+  } else if (o.type !== "interne") {
+    // Même nom, même mode : la seule raison d'attendre est une autorité non prouvée (autre clé sous le même nom).
+    l.push("ATTENTION : même NOM d'émetteur, mais le certificat n'est PAS signé par l'autorité du certificat en service (autre clé, ou chaîne en service incomplète). Refusez, sauf changement d'autorité voulu et vérifié.");
+  }
+  if (o.avant.mode === "fichiers" && o.apres.mode !== "fichiers") {
+    l.push("ATTENTION : le certificat de l'entreprise et sa clé seront retirés de Caddy (copie gardée dans /var/lib/vaeom-certs/sauvegardes, lisible par root seulement).");
+  }
+  l.push("Vérifiez que ce changement a bien été demandé par un administrateur (empreinte, émetteur).");
+  return `${l.map((x) => sansControle(x, 800)).join("\n")}\n`;
+}
+
+/** Nom d'une sauvegarde de l'ancienne clé : instant UTC compact (tri chronologique = tri alphabétique). */
+export const NOM_SAUVEGARDE_RE = /^\d{8}T\d{6}Z(?:$|-\d{1,3}$)/;
+export const nomSauvegarde = (d = new Date()) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+
+/**
+ * Sauvegardes à effacer (rotation) : seuls les noms de la forme attendue comptent, les plus anciens au-delà de `garder`.
+ * @param {unknown[]} noms
+ * @param {number} [garder]
+ */
+export function sauvegardesAEffacer(noms, garder = SAUVEGARDES_MAX) {
+  const valides = noms.filter((n) => typeof n === "string" && NOM_SAUVEGARDE_RE.test(n)).sort();
+  return valides.slice(0, Math.max(0, valides.length - garder));
 }

@@ -128,7 +128,8 @@ describe("rappels", () => {
     const leaId = (db.prepare("SELECT id FROM users WHERE username='lea'").get() as { id: number }).id;
     await call(app, a, "PUT", `/api/teams/${team.id}/members/${leaId}`, { role: "membre", perms: 1 });
     const adminId = (db.prepare("SELECT id FROM users WHERE username='admin'").get() as { id: number }).id;
-    await call(app, a, "PUT", `/api/teams/${team.id}/members/${adminId}`, { role: "responsable", perms: 63 });
+    // L'administrateur ne s'ajoute pas lui-même (S-11) : membre posé en base.
+    db.prepare("INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,'responsable',255,?)").run(team.id, adminId, new Date().toISOString());
     const t = (await call(app, a, "POST", "/api/tasks", { title: "Réunion", teamId: team.id, date: "2027-04-12" })).json();
     const r = await call(app, lea, "PATCH", `/api/tasks/${t.id}`, { reminders: [{ anchor: "debut", offsetMinutes: 1440, urgency: "normal" }] });
     expect(r.statusCode).toBe(200);
@@ -142,8 +143,8 @@ describe("profil et support", () => {
     const { app, db } = await makeApp();
     const a = await setupAdmin(app);
     const b = await createUser(app, db, "bob");
-    await call(app, b, "PUT", "/api/auth/profile", { firstName: "Bob", lastName: "Martin", email: "bob@x.fr" });
-    expect((await call(app, a, "PUT", "/api/auth/profile", { firstName: "A", lastName: "B", email: "BOB@x.fr" })).statusCode).toBe(409);
+    await call(app, b, "PUT", "/api/auth/profile", { firstName: "Bob", lastName: "Martin", email: "bob@x.fr", currentPassword: "motdepasse-solide-2" });
+    expect((await call(app, a, "PUT", "/api/auth/profile", { firstName: "A", lastName: "B", email: "BOB@x.fr", currentPassword: "motdepasse-solide-1" })).statusCode).toBe(409);
     const p = (await call(app, a, "PUT", "/api/auth/profile", { firstName: "Alice", lastName: "Durand", email: "" })).json();
     expect(p).toEqual({ username: "admin", firstName: "Alice", lastName: "Durand", email: null });
     expect((await call(app, a, "GET", "/api/auth/me")).json().displayName).toBe("Alice Durand");

@@ -144,3 +144,27 @@ describe("recette serveur 2026-11-30 : certificat du serveur déposé dans « Au
     expect(container.textContent).toContain("Download CA certificate");
   });
 });
+
+describe("S-20 : changement d'émetteur en attente de confirmation sur le serveur", () => {
+  it("bandeau : rien n'a changé, commande à lancer, avant / après avec émetteur et empreinte, échéance", async () => {
+    const { ConfirmationServeur, COMMANDE_CONFIRMER, confirmationDe } = await import("../src/pages/certificat/Confirmation");
+    const c = {
+      id: "e".repeat(32), type: "installer" as const, creee: new Date(NOW).toISOString(), expire: new Date(NOW + 24 * H).toISOString(),
+      avant: { mode: "fichiers", sujet: "CN=taches.exemple.local", emetteur: "CN=AC Entreprise", empreinte: `${"AB:".repeat(31)}AB`, debut: new Date(NOW).toISOString(), fin: new Date(NOW + 300 * 86_400_000).toISOString(), san: [] },
+      apres: { mode: "fichiers", sujet: "CN=taches.exemple.local", emetteur: "CN=Autre AC", empreinte: `${"CD:".repeat(31)}CD`, debut: new Date(NOW).toISOString(), fin: new Date(NOW + 365 * 86_400_000).toISOString(), san: [] },
+    };
+    expect(confirmationDe({ confirmation: c } as unknown as CertificatEtat)).toEqual(c);
+    expect(confirmationDe(undefined)).toBeNull();
+    const { container } = render(<ConfirmationServeur c={c} />);
+    const t = container.textContent ?? "";
+    expect(COMMANDE_CONFIRMER).toBe("sudo vaeom certificat-confirmer");
+    expect(t).toContain("En attente de confirmation sur le serveur");
+    expect(t).toContain("rien n'a changé");
+    expect(t).toContain(COMMANDE_CONFIRMER);
+    expect(t).toContain("sudo vaeom certificat-annuler");
+    expect(t).toContain("CN=AC Entreprise");
+    expect(t).toContain("CN=Autre AC");
+    expect(t).toContain(`${"CD:".repeat(31)}CD`);
+    expect(container.querySelector("svg")).not.toBeNull();
+  });
+});

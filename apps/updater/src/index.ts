@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
-import { npmBuilder } from "./build.js";
+import { chmodSync, lstatSync, rmSync } from "node:fs";
+import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
+import { unitBuilder } from "./build.js";
 import { loadConfig } from "./config.js";
 import { gitRepo } from "./git.js";
 import { httpHealth } from "./health.js";
@@ -13,8 +14,9 @@ const STOP_GRACE_MS = 50_000;
 const cfg = loadConfig();
 const systemd = systemctl();
 const up = createUpdater(cfg, {
-  git: gitRepo(cfg.repoDir, cfg.repoUrl),
-  builder: npmBuilder(),
+  // Fichier des signataires exigé à root (non modifiable par vaeom-maj) sur le serveur.
+  git: gitRepo(cfg.repoDir, cfg.repoUrl, { allowedSignersFile: cfg.allowedSignersFile, strictOwner: process.platform === "linux" }),
+  builder: unitBuilder(cfg.compileDir),
   systemd,
   // Sortie anticipée de l'attente si l'application est tombée en échec (systemctl is-failed).
   // Sortie anticipée aussi si elle redémarre en boucle (migration en échec, plantage au démarrage) : pas 120 s d'attente.
@@ -34,8 +36,12 @@ function track<T>(p: Promise<T>): Promise<T> {
   return p;
 }
 
-// Boucle locale uniquement (UPDATER_HOST, 127.0.0.1 par défaut) ; jeton partagé avec l'application.
-createServer((req, res) => {
+// Jeton partagé avec l'application. Deux points d'écoute, même traitement :
+// - socket local UPDATER_SOCKET (S-43), dans le dossier de vaeom-maj (/run/vaeom-maj, RuntimeDirectory) : aucun autre
+//   compte ne peut le créer à sa place, l'application y envoie son jeton sans risque d'usurpation ;
+// - boucle locale UPDATER_HOST:UPDATER_PORT (127.0.0.1:8081), gardée pour une application d'une version antérieure
+//   (retour arrière) qui ne connaît que ce port.
+function handle(req: IncomingMessage, res: ServerResponse) {
   const send = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body));
@@ -50,7 +56,23 @@ createServer((req, res) => {
     return send(202, up.state);
   }
   send(404, { error: "introuvable" });
-}).listen(cfg.port, cfg.host, () => log("updater démarré", { host: cfg.host, port: cfg.port, autoUpdate: cfg.autoUpdate }));
+}
+createServer(handle).listen(cfg.port, cfg.host, () => log("updater démarré", { host: cfg.host, port: cfg.port, autoUpdate: cfg.autoUpdate }));
+
+// Socket : un reste d'un arrêt brutal (socket ordinaire de vaeom-maj) est retiré ; tout autre objet à ce nom est laissé.
+// Échec (unité sans RuntimeDirectory, install.sh pas encore relancé) : l'updater continue sur la boucle locale seule.
+try {
+  if (lstatSync(cfg.socketPath, { throwIfNoEntry: false })?.isSocket()) rmSync(cfg.socketPath, { force: true });
+} catch {
+  // Dossier inaccessible : l'écoute ci-dessous échouera et le dira.
+}
+const local = createServer(handle);
+local.on("error", (e) => log("socket local indisponible : relancer « sudo bash install.sh » (retéléchargé)", { socket: cfg.socketPath, err: String(e).slice(0, 200) }));
+local.listen(cfg.socketPath, () => {
+  // Connexion ouverte à tous les comptes locaux (le jeton reste exigé) ; personne d'autre ne peut prendre ce nom.
+  chmodSync(cfg.socketPath, 0o666);
+  log("updater : socket local prêt", { socket: cfg.socketPath });
+});
 
 async function cycle() {
   if (stopping) return;

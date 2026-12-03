@@ -49,6 +49,26 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
+type TaskRange = { from?: string; to?: string; team?: number; owner?: number; ouvertes?: 1 };
+/**
+ * Liste de tâches. Sur une période (ou « ouvertes ») : une requête. Sinon le serveur sert des pages (en-tête
+ * x-vaeom-suite: 1 tant qu'il en reste) : elles sont lues l'une après l'autre, 40 au plus (20 000 tâches).
+ */
+async function taskList(range: TaskRange): Promise<Task[]> {
+  if ((range.from && range.to) || range.ouvertes) return req<Task[]>("GET", `/api/tasks?${qs(range)}`);
+  const all: Task[] = [];
+  for (let page = 0; page < 40; page++) {
+    const r = await fetch(`/api/tasks?${qs({ ...range, page })}`, { method: "GET", credentials: "same-origin", headers: {} });
+    const data: unknown = await r.json().catch(() => ({}));
+    if (r.status === 401) unauthorized();
+    if (!r.ok) throw new ApiError(r.status, (data as { error?: string }).error ?? `Erreur ${r.status}`);
+    if (!Array.isArray(data)) throw new ApiError(r.status, "Réponse inattendue du serveur");
+    all.push(...(data as Task[]));
+    if (r.headers.get("x-vaeom-suite") !== "1") break;
+  }
+  return all;
+}
+
 /** Téléchargement d'un fichier produit par le serveur (export CSV) : contenu brut et nom proposé par le serveur. */
 async function reqFile(url: string): Promise<{ blob: Blob; disposition: string | null }> {
   const r = await fetch(url, { method: "GET", credentials: "same-origin" });
@@ -60,8 +80,16 @@ async function reqFile(url: string): Promise<{ blob: Blob; disposition: string |
   return { blob: await r.blob(), disposition: r.headers.get("content-disposition") };
 }
 
+/** Connexion, première étape : session ouverte (Me), ou code de double authentification attendu. */
+export type LoginStep = { totpRequired: true; ticket: string };
+export const needsCode = (r: Me | LoginStep): r is LoginStep => "totpRequired" in r;
+/** Session ouverte du compte (page Compte, « Sessions actives »). */
+export type SessionInfo = { ref: string; current: boolean; ip: string | null; userAgent: string; createdAt: string; lastSeenAt: string; expiresAt: string };
+export type AccountSecurity = { totp: boolean; recoveryLeft: number };
+
 export const api = {
-  login: (b: { username: string; password: string }) => req<Me>("POST", "/api/auth/login", b),
+  login: (b: { username: string; password: string }) => req<Me | LoginStep>("POST", "/api/auth/login", b),
+  loginCode: (b: { ticket: string; code: string }) => req<Me>("POST", "/api/auth/login/code", b),
   register: (b: RegisterBody) => req<Me>("POST", "/api/auth/register", b),
   registration: () => req<{ open: boolean; firstAccess: boolean }>("GET", "/api/auth/registration"),
   logout: () => req<void>("POST", "/api/auth/logout"),
@@ -69,8 +97,19 @@ export const api = {
   person: () => req<Person>("GET", "/api/auth/personne"),
   uploadAvatar: (data: string) => req<Person>("PUT", "/api/auth/avatar", { data }),
   deleteAvatar: () => req<void>("DELETE", "/api/auth/avatar"),
-  changePassword: (b: { current: string; next: string }) => req<void>("POST", "/api/auth/password", b),
-  tasks: (range: { from?: string; to?: string; team?: number; owner?: number; ouvertes?: 1 } = {}) => req<Task[]>("GET", `/api/tasks?${qs(range)}`),
+  /** Nouvelle session émise par le serveur : le jeton CSRF rendu remplace l'ancien (setCsrf). */
+  changePassword: (b: { current: string; next: string }) => req<{ csrfToken: string }>("POST", "/api/auth/password", b),
+  sessions: () => req<SessionInfo[]>("GET", "/api/auth/sessions"),
+  closeSession: (ref: string) => req<void>("DELETE", `/api/auth/sessions/${encodeURIComponent(ref)}`),
+  closeOtherSessions: () => req<{ closed: number }>("POST", "/api/auth/sessions/fermer-autres"),
+  accountSecurity: () => req<AccountSecurity>("GET", "/api/auth/securite"),
+  totpPrepare: (password: string) => req<{ secret: string; uri: string }>("POST", "/api/auth/totp/preparer", { password }),
+  totpEnable: (code: string) => req<{ recoveryCodes: string[] }>("POST", "/api/auth/totp/activer", { code }),
+  totpDisable: (b: { password: string; code: string }) => req<void>("POST", "/api/auth/totp/desactiver", b),
+  totpNewCodes: (b: { password: string; code: string }) => req<{ recoveryCodes: string[] }>("POST", "/api/auth/totp/codes-secours", b),
+  tasks: (range: TaskRange = {}) => taskList(range),
+  /** Une tâche, description complète (les listes n'en donnent qu'un extrait). */
+  task: (id: number) => req<Task>("GET", `/api/tasks/${id}`),
   createTask: (b: TaskInput) => req<Task>("POST", "/api/tasks", b),
   patchTask: (id: number, b: TaskPatch) => req<Task>("PATCH", `/api/tasks/${id}`, b),
   /** Cocher / décocher un élément de la liste de contrôle (droit « cocher » revérifié par le serveur). */
@@ -176,11 +215,13 @@ export const api = {
   dismissReminder: (id: number) => req<void>("POST", `/api/reminders/${id}/dismiss`),
   snoozeReminder: (id: number, minutes: number) => req<void>("POST", `/api/reminders/${id}/snooze`, { minutes }),
   profile: () => req<Profile>("GET", "/api/auth/profile"),
-  saveProfile: (b: { firstName: string; lastName: string; email: string }) => req<Profile>("PUT", "/api/auth/profile", b),
+  /** Changer d'adresse e-mail : mot de passe actuel (et code si double authentification), vérifiés par le serveur. */
+  saveProfile: (b: { firstName: string; lastName: string; email: string; currentPassword?: string; code?: string }) => req<Profile>("PUT", "/api/auth/profile", b),
   tickets: () => req<TicketSummary[]>("GET", "/api/support/tickets"),
   ticket: (id: number) => req<TicketDetail>("GET", `/api/support/tickets/${id}`),
   createTicket: (b: { subject: string; category: string; body: string }) => req<TicketDetail>("POST", "/api/support/tickets", b),
   replyTicket: (id: number, body: string) => req<TicketDetail>("POST", `/api/support/tickets/${id}/messages`, { body }),
   setTicketStatus: (id: number, status: "ouvert" | "en_cours" | "resolu") => req<TicketDetail>("PATCH", `/api/support/tickets/${id}`, { status }),
-  searchUsers: (q: string) => req<{ id: number; username: string; displayName: string }[]>("GET", `/api/users/search?${qs({ q })}`),
+  /** Annuaire : 3 caractères au moins ; nom affiché seulement (jamais l'identifiant de connexion). */
+  searchUsers: (q: string) => req<{ id: number; displayName: string }[]>("GET", `/api/users/search?${qs({ q })}`),
 };

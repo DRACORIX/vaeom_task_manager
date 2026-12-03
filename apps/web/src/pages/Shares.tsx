@@ -21,7 +21,7 @@ export function Shares() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["shares"] });
   const [search, setSearch] = useState("");
   const [perms, setPerms] = useState(1);
-  const found = useQuery({ queryKey: ["user-search", search], queryFn: () => api.searchUsers(search), enabled: search.trim().length >= 2 });
+  const found = useQuery({ queryKey: ["user-search", search], queryFn: () => api.searchUsers(search), enabled: search.trim().length >= 3 });
   const invite = useMutation({
     mutationFn: (userId: number) => api.share({ userId, perms }),
     onSuccess: (s) => { refresh(); setSearch(""); toast({ message: `Invitation envoyée à ${s.userName}` }); },
@@ -40,7 +40,7 @@ export function Shares() {
           </fieldset>
           <div className="relative max-w-md">
             <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-            <input type="search" className="input pl-9" placeholder="Nom ou identifiant (2 lettres au moins)" aria-label="Rechercher une personne" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="search" className="input pl-9" placeholder="Prénom ou nom (3 lettres au moins)" aria-label="Rechercher une personne" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           {found.data && (
             <ul className="divide-y hairline rounded-lg border hairline">
@@ -49,7 +49,7 @@ export function Shares() {
                 const already = given.some((g) => g.userId === u.id);
                 return (
                   <li key={u.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                    <span>{u.displayName} <span className="text-sm text-ink-3">{u.username}</span></span>
+                    <span>{u.displayName}</span>
                     <button className="btn-secondary h-8 px-3 text-sm" disabled={already || invite.isPending} title={already ? "Déjà partagé : modifiez ses droits ci-dessous" : undefined}
                       onClick={() => invite.mutate(u.id)}><Send aria-hidden />Inviter</button>
                   </li>

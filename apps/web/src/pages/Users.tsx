@@ -2,7 +2,8 @@ import { type AdminUser, type CreatedUser, type Me, ROLE_LABEL } from "@vaeom/sh
 import { useToast } from "../components/Toast";
 import { downloadJson, exportName } from "../lib/download";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, ChevronLeft, ChevronRight, Copy, Download, KeyRound, Lock, LockOpen, RotateCcw, Search, ShieldCheck, ShieldOff, Trash2, UserPlus, X } from "lucide-react";
+import { Ban, ChevronLeft, ChevronRight, Download, KeyRound, Lock, LockOpen, RotateCcw, Search, ShieldCheck, ShieldOff, Trash2, UserPlus, X } from "lucide-react";
+import { CopyButton } from "../components/CopyButton";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorText, Field, PageHeader } from "../components/Form";
@@ -96,7 +97,7 @@ export function Users({ me }: { me: Me }) {
                         {u.displayName}
                         {u.disabled && <span title="Désactivé par un administrateur : connexion impossible" className="inline-flex items-center gap-1 rounded bg-danger-soft px-1.5 text-sm text-danger"><Ban aria-hidden className="size-3.5" strokeWidth={1.5} />désactivé</span>}
                         {u.tempPassword && !u.disabled && <span title="Mot de passe temporaire : la personne le changera à sa prochaine connexion" className="inline-flex items-center gap-1 text-sm text-ink-3"><KeyRound aria-hidden className="size-3.5" strokeWidth={1.5} />temporaire</span>}
-                        {u.locked && <span title="Verrouillé 15 min après trop d'échecs de connexion" className="inline-flex items-center gap-1 text-sm text-danger"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />verrouillé</span>}
+                        {u.locked && <span title="Connexions ralenties depuis au moins une adresse après des échecs récents ; la personne peut toujours se connecter depuis un autre appareil ou réseau" className="inline-flex items-center gap-1 text-sm text-danger"><Lock aria-hidden className="size-3.5" strokeWidth={1.5} />ralenti</span>}
                       </span>
                     </td>
                     <td className="px-5 py-2.5 text-ink-2">{u.username}</td>
@@ -123,7 +124,7 @@ export function Users({ me }: { me: Me }) {
 
         {admin && <div className="card space-y-3">
           <h2>Inscription libre</h2>
-          <p className="text-sm text-ink-2">Permet à toute personne qui accède au serveur de créer son compte depuis la page de connexion.</p>
+          <p className="text-sm text-ink-2">Permet à toute personne qui accède au serveur de créer son compte depuis la page de connexion. Fermée par défaut : ne l'ouvrez que si seules les personnes concernées peuvent joindre le serveur.</p>
           <label className="flex cursor-pointer items-center justify-between gap-3">
             <span>{settings.data?.registrationOpen ? "Ouverte" : "Fermée"}</span>
             <input type="checkbox" role="switch" className="peer sr-only" checked={!!settings.data?.registrationOpen} disabled={!settings.data || toggle.isPending}
@@ -138,12 +139,7 @@ export function Users({ me }: { me: Me }) {
 }
 
 function CreatedCard({ created, onClose }: { created: CreatedUser & { reset?: boolean }; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
   const text = `Identifiant : ${created.user.username}\nMot de passe temporaire : ${created.password}`;
-  const copy = async () => {
-    await navigator.clipboard.writeText(text).catch(() => {});
-    setCopied(true);
-  };
   return (
     <div role="status" className="card mb-6 max-w-3xl space-y-3 border-l-4 border-l-accent">
       <h2>{created.reset ? "Mot de passe réinitialisé" : "Compte créé"} : {created.user.displayName}</h2>
@@ -151,9 +147,9 @@ function CreatedCard({ created, onClose }: { created: CreatedUser & { reset?: bo
         <dt className="text-ink-2">Identifiant</dt><dd>{created.user.username}</dd>
         <dt className="text-ink-2">Mot de passe temporaire</dt><dd className="tabular-nums">{created.password}</dd>
       </dl>
-      <p className="text-sm text-ink-2">Affiché une seule fois. Transmettez-le en main propre ou par téléphone, jamais par e-mail ; la personne devra le changer à sa prochaine connexion{created.reset ? " (ses sessions ouvertes ont été fermées)" : ""}.</p>
+      <p className="text-sm text-ink-2">Affiché une seule fois. Transmettez-le en main propre ou par téléphone, jamais par e-mail ; la personne devra le changer à sa prochaine connexion{created.reset ? " (ses sessions ouvertes ont été fermées et sa double authentification retirée : elle pourra la réactiver)" : ""}.</p>
       <div className="flex gap-2">
-        <button className="btn-secondary" onClick={copy}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? "Copié" : "Copier"}</button>
+        <CopyButton text={text} />
         <button className="btn-ghost" onClick={onClose}><X aria-hidden />Fermer</button>
       </div>
     </div>
@@ -205,7 +201,7 @@ function UserActions({ u, self, admin, onPassword }: { u: AdminUser; self: boole
           onClick={() => role.mutate(u.role === "sous_admin" ? "user" : "sous_admin")}>{u.role === "sous_admin" ? <ShieldOff aria-hidden /> : <ShieldCheck aria-hidden />}</button>
       )}
       {u.locked && (
-        <button className="btn-icon" disabled={!!blocked} title="Déverrouiller maintenant (sinon automatique après 15 min)" aria-label={`Déverrouiller ${u.displayName}`} onClick={() => act.mutate("deverrouiller")}><LockOpen aria-hidden /></button>
+        <button className="btn-icon" disabled={!!blocked} title="Lever le ralentissement maintenant (sinon automatique en 15 min au plus)" aria-label={`Déverrouiller ${u.displayName}`} onClick={() => act.mutate("deverrouiller")}><LockOpen aria-hidden /></button>
       )}
       <button className="btn-icon" disabled={self || !!blocked} title={self ? "Votre mot de passe se change dans Compte" : blocked ?? "Nouveau mot de passe temporaire"}
         aria-label={`Réinitialiser le mot de passe de ${u.displayName}`} onClick={() => setAskReset(true)}><KeyRound aria-hidden /></button>

@@ -46,20 +46,26 @@ Si le lien « Créer un compte » n'apparaît pas, l'inscription libre est ferm�
 Si le mot de passe temporaire est perdu, l'administrateur en génère un nouveau : bouton **clé** sur la ligne du compte (ou, sur le serveur, `reset-mdp <identifiant>` : [guide d'administration](administration-systeme.md), §3.2).
 
 ## 2 bis. Réinitialiser, exporter, supprimer (administrateur)
-- **Réinitialiser le mot de passe** (clé) : nouveau temporaire affiché une fois, sessions fermées, compte déverrouillé. Pas sur soi ni sur l'administrateur local.
-- **Exporter** (flèche) : JSON complet du compte, journalisé. Chacun peut aussi exporter ses propres données dans **Compte → Mes données**.
+- **Réinitialiser le mot de passe** (clé) : nouveau temporaire affiché une fois, sessions fermées, double authentification retirée. Pas sur soi ni sur l'administrateur local.
+- **Après une création ou une réinitialisation** (v0.21.0) : pendant 7 jours, et tant que le mot de passe temporaire n'est pas changé, la personne qui a créé ou réinitialisé le compte (vous connaissez son mot de passe) ne peut ni l'ajouter ni l'inviter dans une équipe, ni lui donner des droits : un responsable de l'équipe l'invite.
+- **Désactiver** : impossible pour l'administrateur local (compte de secours) ; `sudo vaeom reset-admin` le réactive s'il l'avait été avant la v0.21.0.
+- **Exporter** (flèche) : JSON du compte, journalisé ; tâches personnelles complètes, tâches d'équipe et attributions réduites à leurs identifiants (v0.21.0 : l'administration ne lit pas le contenu des équipes). Chacun peut aussi exporter ses propres données dans **Compte → Mes données**.
 - **Supprimer** (corbeille) : tâches personnelles supprimées, tâches d'équipe confiées à un membre actif ayant « Modifier » dans chaque équipe concernée, confirmation par l'identifiant. Pas sur soi, l'administrateur local ni le dernier administrateur actif.
 
 ## 3. Ouvrir ou fermer l'inscription libre
 **Administration → Utilisateurs**, encadré **Inscription libre** : un interrupteur Ouverte / Fermée. Chaque changement est inscrit au journal.
 
+**Fermée par défaut** depuis la v0.21.0, y compris sur les serveurs déjà installés : elle ne reste ouverte que si un administrateur l'avait ouverte lui-même.
+
 Recommandation :
-- **Ouverte** si l'outil n'est joignable que depuis le réseau de l'entreprise ;
+- **Ouverte** seulement si l'outil n'est joignable que par les personnes concernées (réseau de l'entreprise) ;
 - **Fermée** s'il est accessible depuis Internet : seuls les administrateurs créent alors les comptes.
 
 Protections actives dans tous les cas :
 - 5 inscriptions par heure et par adresse IP ;
 - un compte inscrit est toujours « utilisateur », jamais administrateur ;
+- noms réservés (« Administrateur », « Admin », « Support »…) et caractères invisibles refusés ;
+- même réponse que l'adresse e-mail soit déjà utilisée ou non (le compte est alors créé sans adresse, l'inscription au journal le signale) : l'inscription ne permet pas de savoir qui a un compte ;
 - chaque inscription apparaît au journal (« Inscription »).
 
 ## 4. Rechercher un compte
@@ -71,11 +77,12 @@ Les administrateurs gèrent les **comptes**, pas le **contenu** : ils ne voient 
 ## Dépannage
 | Message | Cause | Solution |
 |---|---|---|
-| « Adresse e-mail déjà utilisée » | Un compte existe avec cet e-mail | Se connecter avec cet e-mail, ou en saisir un autre |
+| « Adresse e-mail déjà utilisée » (profil, création par un admin) | Un compte existe avec cet e-mail | En saisir un autre. À l'inscription libre, ce message n'apparaît plus : le compte est créé sans adresse |
 | « Inscription fermée » | Un admin a fermé l'inscription | Demander un compte à un administrateur |
 | « Trop de requêtes » | Plus de 5 inscriptions en une heure depuis la même adresse | Attendre une heure |
-| « Identifiants invalides » | Erreur d'identifiant ou de mot de passe (le message ne précise pas lequel, par sécurité) | Vérifier ; au bout de 10 échecs, le compte est verrouillé 15 min (l'administrateur peut le **déverrouiller** dans Utilisateurs) |
-| « Compte désactivé : contactez un administrateur » | L'administrateur a désactivé le compte | L'administrateur le **réactive** dans Utilisateurs |
+| « Identifiants invalides » | Erreur d'identifiant ou de mot de passe, ou compte désactivé (le message ne précise pas lequel, par sécurité) | Vérifier ; un administrateur voit dans Utilisateurs si le compte est désactivé (**Réactiver**) |
+| « Trop d'essais depuis votre adresse : réessayez dans … » | 5 échecs en 15 min depuis cette adresse : connexions ralenties (v0.21.0) | Attendre, ou se connecter depuis un autre poste ; l'administrateur peut lever le ralentissement (**Déverrouiller**, mention « ralenti ») |
+| « Mot de passe trop courant… » ou « Le mot de passe ne doit contenir ni votre identifiant… » | Mot de passe de la liste des mots de passe courants, ou construit sur l'identifiant, le nom, le prénom ou l'e-mail | En choisir un autre, par exemple une phrase de plusieurs mots |
 | « Changez d'abord votre mot de passe temporaire » | Mot de passe donné par un administrateur, pas encore remplacé | Se reconnecter : l'écran de changement s'affiche |
 | « Cette personne doit être active et avoir le droit « Modifier » dans chaque équipe concernée » | Suppression : la personne choisie ne peut pas reprendre toutes les tâches d'équipe | En choisir une autre, ou lui donner d'abord ce droit |
 

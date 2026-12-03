@@ -3,6 +3,8 @@
 ## Statut
 **Acceptée (2026-11-30)**. Proposée le même jour, complétée après une revue de sécurité indépendante (points M1 à M3, L4
 à L9, recommandations de sécurité sur les questions ouvertes), puis validée par l'humain avec les décisions ci-dessous.
+
+**Révisée le 2026-12-03 (v0.21.0)** : les décisions de l'[ADR-008](008-certificats-administration.md) révisées s'appliquent ici. Le premier certificat de l'AD sur un serveur en certificat local, un certificat d'une autre autorité que celle en service et le passage au mode local attendent `sudo vaeom certificat-confirmer` sur le serveur ; le renouvellement signé par l'autorité en service reste direct. `caddy.env` est désormais `/etc/vaeom/caddy/caddy.env`. Tests : `certs-confirmation.test.ts`.
 Maquette interactive (développement uniquement) : `/propositions/certificats-ad-cs`
 (`apps/web/src/propositions/certificats-ad-cs.tsx`).
 
@@ -125,7 +127,7 @@ Décision proposée : **K3**.
 Recommandation : **C1**, avec un test qui relit la demande (`openssl req -verify -noout -text` en CI Linux, relecture DER
 en Node partout). C2 reste le repli si l'encodeur pose problème.
 
-**Contenu de la demande** (proposé ici : construit **par root** depuis `/etc/vaeom/caddy.env` ; **décision du 2026-11-30** : noms pré-remplis et modifiables, validés par le serveur puis par root, voir « Décisions ») :
+**Contenu de la demande** (proposé ici : construit **par root** depuis `/etc/vaeom/caddy/caddy.env` ; **décision du 2026-11-30** : noms pré-remplis et modifiables, validés par le serveur puis par root, voir « Décisions ») :
 - Sujet : `CN=<VAEOM_DOMAIN>` seulement (pas d'`O`, `OU`, `C` : le modèle « Serveur Web » de l'AD CS prend le sujet de
   la demande ; un champ libre serait une entrée de plus).
 - SAN : `DNS:<VAEOM_DOMAIN>` puis chaque `VAEOM_ALIASES` (`DNS:` pour un nom, `IP:` pour une adresse IPv4 ou IPv6),

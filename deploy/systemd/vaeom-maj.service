@@ -1,7 +1,10 @@
 # Vaeom Task Manager : service de mise à jour (updater), installé par deploy/install.sh dans /etc/systemd/system/.
-# Écoute sur 127.0.0.1:8081 uniquement (jeton obligatoire). Suit les tags vX.Y.Z du dépôt public par git
-# (HTTPS anonyme vers github.com:443, lecture seule, aucun identifiant), compile la version sur le serveur, bascule /opt/vaeom/releases/courante,
-# redémarre vaeom.service (autorisé par polkit : /etc/polkit-1/rules.d/50-vaeom-maj.rules), retour arrière automatique.
+# Écoute sur le socket /run/vaeom-maj/updater.sock et sur 127.0.0.1:8081 (jeton obligatoire). Suit les tags vX.Y.Z du
+# dépôt public par git (HTTPS anonyme vers github.com:443, lecture seule, aucun identifiant), vérifie la signature de
+# chaque tag (clés de /etc/vaeom/signataires-autorises, posées par install.sh), fait compiler la version par les unités
+# isolées vaeom-dependances.service et vaeom-compilation.service (compte vaeom-compil), copie le résultat dans
+# /opt/vaeom/releases, bascule le lien « courante », redémarre vaeom.service (polkit :
+# /etc/polkit-1/rules.d/50-vaeom-maj.rules), retour arrière automatique.
 # Ne touche jamais aux données (/var/lib/vaeom) : en retour arrière, il dépose une demande de restauration
 # (/opt/vaeom/releases/restauration.json) que l'application traite elle-même au démarrage.
 [Unit]
@@ -23,22 +26,24 @@ WorkingDirectory=/var/lib/vaeom-maj
 ExecStart=/usr/bin/node /opt/vaeom/current/updater.mjs
 Restart=on-failure
 RestartSec=10
-# Laisser une compilation en cours se terminer proprement avant l'arrêt forcé.
+# Laisser une opération en cours se terminer proprement avant l'arrêt forcé.
 TimeoutStopSec=60
-# Versions compilées lisibles par le groupe vaeom (l'application, via le setgid de /opt/vaeom/releases),
-# rien pour les autres comptes.
+# Versions lisibles par le groupe vaeom (l'application, via le setgid de /opt/vaeom/releases), rien pour les autres.
 UMask=0027
+# Socket local (S-43) : /run/vaeom-maj appartient à vaeom-maj, aucun autre compte ne peut y créer le socket à sa place.
+RuntimeDirectory=vaeom-maj
+RuntimeDirectoryMode=0755
 
-# Durcissement. Le service doit joindre le bus système (systemctl via D-Bus, autorisé par polkit) et Internet
-# en 443/TCP (git en HTTPS vers github.com, npm). Pas de MemoryDenyWriteExecute (V8), pas de filtre
-# d'appels système : git, tar, npm, esbuild et Vite y sont exécutés, une compilation ne doit pas échouer
-# sur un appel système rare.
+# Durcissement. Le service joint le bus système (systemctl via D-Bus, autorisé par polkit), github.com en 443/TCP
+# (git en HTTPS) et l'application sur 127.0.0.1:8080 (contrôle de santé). Il n'exécute plus ni npm, ni esbuild, ni
+# Vite (compilation dans les unités isolées) : seulement node, git, ssh-keygen (vérification des signatures) et systemctl.
+# Pas de MemoryDenyWriteExecute (V8).
 NoNewPrivileges=yes
 ProtectSystem=strict
-# Écriture : versions et lien « courante », dépôt de l'updater, état et compilations. Rien d'autre
-# (ni /opt/vaeom, ni /opt/vaeom/current, ni /var/lib/vaeom).
-ReadWritePaths=/opt/vaeom/releases /opt/vaeom/repo /var/lib/vaeom-maj
-InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-install
+# Écriture : versions et lien « courante », dépôt de l'updater, état, archive à compiler. Rien d'autre
+# (ni /opt/vaeom, ni /opt/vaeom/current, ni /var/lib/vaeom, ni l'arbre de compilation).
+ReadWritePaths=/opt/vaeom/releases /opt/vaeom/repo /var/lib/vaeom-maj /var/lib/vaeom-compil/source
+InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-install -/var/lib/vaeom-certs
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -49,26 +54,35 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# Seuls les dossiers des processus sont visibles dans /proc (S-46).
+ProcSubset=pid
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes
-# Pas de RestrictSUIDSGID (v0.19.2) : avec lui, tar échoue sur certains fichiers (« Cannot open: Function not
-# implemented ») en extrayant une version ; constaté sur Ubuntu, noyau 7.0, systemd 259, GNU tar 1.35 (le bouton
-# « Mettre à jour » n'installait plus rien). Cause (confirmée par strace) : ce filtre refuse openat2 sans condition (ENOSYS, mode
-# illisible pour seccomp) et ce tar n'a pas de repli. Sans effet sur l'élévation : NoNewPrivileges, aucune capacité,
-# vaeom-maj hors du groupe vaeom (docs/securite/EXCEPTIONS.md).
+# Pas de RestrictSUIDSGID (incident v0.19.2 : ce filtre refuse openat2 sans condition, voir docs/securite/EXCEPTIONS.md) ;
+# sans effet sur l'élévation : NoNewPrivileges, aucune capacité, vaeom-maj hors du groupe vaeom.
 LockPersonality=yes
 RemoveIPC=yes
 SystemCallArchitectures=native
+# Liste de REFUS (S-46) : appels système sans usage pour node, git, ssh-keygen et systemctl. Une liste d'autorisation
+# (@system-service) risquerait de refuser un appel récent (openat2, clone3…) sur un noyau plus jeune que les tests.
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallFilter=~bpf io_uring_setup io_uring_enter io_uring_register keyctl add_key request_key userfaultfd kexec_load kexec_file_load
+SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
 AmbientCapabilities=
-# Compilation Vite : 1,5 Go au plus.
-MemoryMax=1536M
-# Compilation (npm ci, Vite, esbuild) en priorité basse : l'application reste fluide pendant ce temps.
+# Aucune écoute réseau hors de son port (S-04) : impossible de prendre 127.0.0.1:8080 à l'application.
+SocketBindDeny=any
+SocketBindAllow=tcp:8081
+# Sortant : boucle locale (application, résolveur DNS local 127.0.0.53) et Internet (github.com : adresses variables,
+# pas de filtre par nom possible). Refusés : réseaux privés, lien local (métadonnées de nuage), multidiffusion.
+# Résolveur DNS sur un réseau privé (sans systemd-resolved) : install.sh ajoute son adresse (vaeom-maj.service.d/dns.conf).
+IPAddressDeny=link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+MemoryMax=1G
 Nice=10
 CPUWeight=20
 IOWeight=20
-TasksMax=400
+TasksMax=100
 
 [Install]
 WantedBy=multi-user.target

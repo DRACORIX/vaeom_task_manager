@@ -40,7 +40,8 @@ ProtectSystem=strict
 # autorites.pem lus (lecture seule). demande-ad/ (clé de la demande à l'AD, ADR-010) : inaccessible ; install.sh le crée
 # AVANT de démarrer ce service (avec « - », un chemin absent au démarrage est ignoré en silence).
 ReadWritePaths=/var/lib/vaeom -/var/lib/vaeom-certs/attente
-InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs/travail -/var/lib/vaeom-certs/demande-ad -/etc/caddy/certs
+# confirmation/ (changement d'émetteur en attente, S-20) et sauvegardes/ (anciennes clés) : root 0700, inaccessibles aussi.
+InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs/travail -/var/lib/vaeom-certs/demande-ad -/var/lib/vaeom-certs/confirmation -/var/lib/vaeom-certs/sauvegardes -/etc/caddy/certs
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -51,7 +52,17 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Réseau (S-18) : l'application ne parle qu'à la boucle locale (Caddy -> 127.0.0.1:8080) et à l'updater par son socket
+# Unix (UPDATER_URL=unix:/run/vaeom-maj/updater.sock ; 127.0.0.1:8081 sur une configuration antérieure). Aucun DNS,
+# LDAP, SMTP, OCSP ni appel sortant : après une exécution de code, ni exfiltration vers Internet, ni attaque du réseau
+# interne, ni prise d'un autre port local (8081 pendant un redémarrage de l'updater). Les sockets Unix ne sont pas
+# concernés par IPAddress*/SocketBind* ; /run reste lisible (ProtectSystem n'empêche pas connect() sur un socket).
+# IPv6 inutile (HOST=127.0.0.1). Changer PORT dans vaeom.env => changer SocketBindAllow.
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+SocketBindDeny=any
+SocketBindAllow=tcp:8080
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

@@ -33,19 +33,19 @@ describe("journal des requêtes (journal.db)", () => {
     expect(rows.every((r) => r.ip === "127.0.0.1")).toBe(true);
   });
 
-  it("connexions : réussie, échouée (identifiant d'un compte existant seulement, jamais le mot de passe), verrouillage, déconnexion", async () => {
+  it("connexions : réussie, échouée (identifiant d'un compte existant seulement, jamais le mot de passe), rafale d'échecs, déconnexion", async () => {
     const { app, db } = await makeApp();
     const admin = await setupAdmin(app);
     await createUser(app, db, "alice");
     const long = "MotDePasseCollePourLIdentifiant-0123456789-abcdefghij";
     await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN }, payload: { username: long, password: "SECRET-MDP-123" } });
-    for (let i = 0; i < 10; i++) await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN, "x-forwarded-for": `10.0.0.${i}` }, payload: { username: "alice", password: "faux-mot-de-passe" } });
+    for (let i = 0; i < 20; i++) await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN, "x-forwarded-for": `10.0.0.${i}` }, payload: { username: "alice", password: "faux-mot-de-passe" } });
     await app.inject({ method: "POST", url: "/api/auth/logout", headers: auth(admin) });
     const all = dump(app);
     expect(all).not.toContain("SECRET-MDP-123");
     expect(all).not.toContain(long);
     const ev = app.journal.read().prepare("SELECT action, actor, user_id FROM events ORDER BY id").all() as { action: string; actor: string | null; user_id: number | null }[];
-    expect(ev.map((e) => e.action)).toEqual(expect.arrayContaining(["auth.connexion", "auth.echec", "auth.verrouillage", "auth.deconnexion"]));
+    expect(ev.map((e) => e.action)).toEqual(expect.arrayContaining(["auth.connexion", "auth.echec", "auth.rafale", "auth.deconnexion"]));
     // Identifiant sans compte : masqué (peut être un mot de passe mal placé) ; celui d'un compte existant est gardé.
     expect(ev.find((e) => e.action === "auth.echec")!.actor).toBe("(inconnu)");
     expect(ev.filter((e) => e.action === "auth.echec").map((e) => e.actor)).toContain("alice");

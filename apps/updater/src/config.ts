@@ -64,7 +64,13 @@ export function loadConfig(e: Env = process.env) {
     releasesDir: path("RELEASES_DIR", "/opt/vaeom/releases"),
     // Lien basculé par l'updater, DANS le dossier des versions (/opt/vaeom/current -> releases/courante, posé une fois par install.sh).
     currentLink: path("CURRENT_LINK", "/opt/vaeom/releases/courante"),
-    buildDir: path("BUILD_DIR", "/var/lib/vaeom-maj/build"),
+    // Compilation isolée (S-04) : source/ (archive du tag, écrite par l'updater), travail/ et journal/ (unités
+    // vaeom-dependances et vaeom-compilation, compte vaeom-compil). L'ancien BUILD_DIR n'est plus utilisé.
+    compileDir: path("COMPILE_DIR", "/var/lib/vaeom-compil"),
+    // Clés autorisées à signer les tags (S-01), posées par install.sh (root:root 0644) ; jamais lues dans le dépôt.
+    allowedSignersFile: path("ALLOWED_SIGNERS_FILE", "/etc/vaeom/signataires-autorises"),
+    // Socket local de l'updater (S-43) : dossier de vaeom-maj (RuntimeDirectory), qu'aucun autre compte ne peut prendre.
+    socketPath: path("UPDATER_SOCKET", "/run/vaeom-maj/updater.sock"),
     // Dépôt public miroir, lu en HTTPS anonyme (aucun identifiant sur le serveur).
     repoUrl: repoUrl(env("REPO_URL", "https://github.com/DRACORIX/vaeom_task_manager.git")),
     stateFile: path("STATE_FILE", "/var/lib/vaeom-maj/etat.json"),
@@ -75,21 +81,27 @@ export function loadConfig(e: Env = process.env) {
     keepReleases: int("KEEP_RELEASES", 3, 1, 50),
     autoUpdate: bool("AUTO_UPDATE", false),
     checkIntervalHours: int("CHECK_INTERVAL_HOURS", 6, 1, 168),
+    // Mise à jour AUTOMATIQUE seulement d'une version publiée (date du tag signé) depuis au moins ce délai (S-21).
+    autoDelayHours: int("AUTO_UPDATE_DELAY_HOURS", 72, 72, 2160),
     // Version des fichiers d'installation posés par install.sh (lecture seule) : une mise à jour AUTOMATIQUE qui en
     // demande une plus récente est suspendue (relance d'install.sh requise) ; le bouton reste possible.
     installedDeployVersionFile: path("INSTALLED_DEPLOY_VERSION_FILE", "/etc/vaeom/deploy-version"),
   };
   if (cfg.appUnit === cfg.selfUnit) throw new Error("APP_UNIT et SELF_UNIT doivent différer");
-  const dirs = [cfg.repoDir, cfg.releasesDir, cfg.currentLink, cfg.buildDir];
-  if (new Set(dirs).size !== dirs.length) throw new Error("REPO_DIR, RELEASES_DIR, CURRENT_LINK et BUILD_DIR doivent être distincts");
+  const dirs = [cfg.repoDir, cfg.releasesDir, cfg.currentLink, cfg.compileDir];
+  if (new Set(dirs).size !== dirs.length) throw new Error("REPO_DIR, RELEASES_DIR, CURRENT_LINK et COMPILE_DIR doivent être distincts");
   const linkName = basename(cfg.currentLink);
   if (dirname(cfg.currentLink) !== cfg.releasesDir || !/^[a-z][a-z0-9_-]*$/.test(linkName) || linkName === "restauration") {
     throw new Error("CURRENT_LINK invalide : lien directement dans RELEASES_DIR attendu (ex. /opt/vaeom/releases/courante)");
   }
   // Le dossier des versions est lu par l'application : rien de l'updater (dépôt, compilation, état) ne doit s'y trouver.
   const inside = (p: string, dir: string) => p.startsWith(`${dir}/`) || p.startsWith(`${dir}\\`);
-  for (const [name, p] of [["REPO_DIR", cfg.repoDir], ["BUILD_DIR", cfg.buildDir], ["STATE_FILE", cfg.stateFile]] as const) {
+  for (const [name, p] of [["REPO_DIR", cfg.repoDir], ["COMPILE_DIR", cfg.compileDir], ["STATE_FILE", cfg.stateFile]] as const) {
     if (inside(p, cfg.releasesDir) || inside(cfg.releasesDir, p)) throw new Error(`${name} et RELEASES_DIR ne doivent pas s'imbriquer`);
+  }
+  // Le compte de compilation écrit dans COMPILE_DIR : ni le dépôt, ni l'état de l'updater ne doivent s'y trouver.
+  for (const [name, p] of [["REPO_DIR", cfg.repoDir], ["STATE_FILE", cfg.stateFile]] as const) {
+    if (inside(p, cfg.compileDir) || inside(cfg.compileDir, p)) throw new Error(`${name} et COMPILE_DIR ne doivent pas s'imbriquer`);
   }
   return cfg;
 }

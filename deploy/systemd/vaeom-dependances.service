@@ -1,0 +1,62 @@
+# Vaeom Task Manager : compilation isolée, étape 1 (dépendances), installée par deploy/install.sh (S-04).
+# Lancée par l'updater (vaeom-maj, autorisé par polkit) ou par install.sh, jamais au démarrage de la machine.
+# Compte vaeom-compil, qui n'a aucun droit sur les versions en service, les données, le jeton ou la configuration :
+# extrait l'archive du tag vérifié (/var/lib/vaeom-compil/source/source.tar, écrite par l'updater) dans
+# /var/lib/vaeom-compil/travail/arbre, puis « npm ci --ignore-scripts » : téléchargement depuis registry.npmjs.org
+# (contrôlé par package-lock.json), AUCUN script de dépendance exécuté. Le code des dépendances ne s'exécute qu'à
+# l'étape 2 (vaeom-compilation.service), sans réseau. Unité « oneshot » : à sa fin, systemd arrête tous ses processus.
+[Unit]
+Description=Vaeom Task Manager (compilation : dépendances)
+Documentation=https://github.com/DRACORIX/vaeom_task_manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vaeom-compil
+Group=vaeom-compil
+WorkingDirectory=/var/lib/vaeom-compil/travail
+Environment=HOME=/var/lib/vaeom-compil/travail LANG=C.UTF-8 TZ=UTC npm_config_cache=/var/lib/vaeom-compil/cache npm_config_update_notifier=false
+# Dossier de travail vidé EN ENTIER d'abord (pas seulement arbre/) : rien de ce qu'a laissé l'étape 2 (code des
+# dépendances) ne survit d'une compilation à l'autre, en particulier un ~/.npmrc (HOME = travail) lu ensuite par npm.
+ExecStart=/bin/sh -c 'set -eu; find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; mkdir arbre; tar -x --no-same-owner --no-same-permissions -f /var/lib/vaeom-compil/source/source.tar -C arbre; cd arbre; exec npm ci --ignore-scripts --no-audit --no-fund --include=dev --loglevel=error'
+# Journal lisible par l'updater (dossier de root, groupe vaeom-maj) : il y prend la cause d'un échec.
+StandardOutput=truncate:/var/lib/vaeom-compil/journal/dependances.log
+StandardError=inherit
+TimeoutStartSec=20min
+UMask=0027
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vaeom-compil/travail /var/lib/vaeom-compil/cache /var/lib/vaeom-compil/journal
+InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs -/etc/vaeom -/opt/vaeom -/etc/caddy
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+# Pas de RestrictSUIDSGID : tar (incident v0.19.2, docs/securite/EXCEPTIONS.md). Pas de MemoryDenyWriteExecute (V8).
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallFilter=~bpf io_uring_setup io_uring_enter io_uring_register keyctl add_key request_key userfaultfd kexec_load kexec_file_load
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Aucune écoute réseau ; sortant vers Internet seulement (registry.npmjs.org), comme vaeom-maj.service.
+SocketBindDeny=any
+IPAddressDeny=link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+MemoryMax=1536M
+Nice=10
+CPUWeight=20
+IOWeight=20
+TasksMax=400

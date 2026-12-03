@@ -5,7 +5,6 @@ export const UNIT_RE = /^[a-z0-9@._-]+\.service$/;
 export type Systemd = {
   /** reset-failed puis restart (un service en échec ou à sa limite de démarrages repart). */
   restart(unit: string): Promise<void>;
-  stop(unit: string): Promise<void>;
   /** reset-failed puis start. */
   start(unit: string): Promise<void>;
   /** Redémarrage sans attendre la fin du travail (l'updater se relance lui-même). */
@@ -20,7 +19,8 @@ export type Systemd = {
   crashLooping(unit: string): Promise<boolean>;
 };
 
-// Droits accordés par polkit (deploy/polkit) : start, stop, restart, reset-failed de l'application ; restart de l'updater. Rien d'autre.
+// Droits accordés par polkit (deploy/polkit) : start, restart, reset-failed de l'application ; restart de l'updater ;
+// start des deux unités de compilation (build.ts). Rien d'autre : en particulier, pas d'arrêt de l'application (S-04).
 export function systemctl(run: Run = defaultRun): Systemd {
   const check = (unit: string) => {
     if (!UNIT_RE.test(unit)) throw new Error(`unité systemd invalide : ${unit.slice(0, 60)}`);
@@ -44,7 +44,6 @@ export function systemctl(run: Run = defaultRun): Systemd {
       await resetFailed(u);
       await ctl(["restart"], u);
     },
-    stop: (u) => ctl(["stop"], u),
     start: async (u) => {
       check(u);
       await resetFailed(u);

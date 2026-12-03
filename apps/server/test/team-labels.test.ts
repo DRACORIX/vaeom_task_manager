@@ -79,9 +79,9 @@ describe("étiquettes d'équipe", () => {
     const urgent = ((await call(app, julie, "GET", `/api/labels?equipe=${team.id}`)).json() as { id: number; name: string }[]).find((l) => l.name === "Urgent")!.id;
     const t = (await call(app, julie, "POST", "/api/tasks", { title: "À moi", teamId: team.id, labelIds: [urgent] })).json();
     await call(app, admin, "DELETE", `/api/teams/${team.id}/members/${jid}`);
-    // Julie, sortie de l'équipe, garde sa tâche mais ne voit plus les étiquettes de l'équipe et ne peut plus en poser.
-    expect((await call(app, julie, "GET", "/api/tasks")).json().find((x: { id: number }) => x.id === t.id).labels).toEqual([]);
-    expect((await call(app, julie, "PATCH", `/api/tasks/${t.id}`, { labelIds: [urgent] })).statusCode).toBe(403);
+    // Julie, sortie de l'équipe : elle ne voit plus la tâche d'équipe dont elle est l'auteur (S-29), ni ne la modifie.
+    expect((await call(app, julie, "GET", "/api/tasks")).json().find((x: { id: number }) => x.id === t.id)).toBeUndefined();
+    expect((await call(app, julie, "PATCH", `/api/tasks/${t.id}`, { labelIds: [urgent] })).statusCode).toBe(404);
     // Membre avec « Gérer les membres » mais sans « Gérer les étiquettes » : il ne donne pas ce droit, ni ne change ses propres droits.
     const autreId = (db.prepare("SELECT id FROM users WHERE username='autre.p'").get() as { id: number }).id;
     await call(app, admin, "PUT", `/api/teams/${team.id}/members/${autreId}`, { role: "membre", perms: PERM.voir | PERM.gerer });

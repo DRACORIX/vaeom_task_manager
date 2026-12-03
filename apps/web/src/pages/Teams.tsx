@@ -322,7 +322,9 @@ function RoleConfirm({ ask, team, pending, onConfirm, onCancel }: { ask: RoleAsk
   );
 }
 
-type Found = { id: number; username: string; displayName: string };
+type Found = { id: number; displayName: string };
+/** Annuaire : le serveur exige 3 caractères (prénom ou nom). */
+const MIN_SEARCH = 3;
 
 /**
  * Inviter : rechercher une personne, choisir son rôle et ses droits, puis « Inviter » (récapitulatif : personne, rôle, droits).
@@ -336,7 +338,7 @@ function AddMember({ existing, admin, grantable, sending, sent, onReset, onInvit
   const [who, setWho] = useState<Found | null>(null);
   const [role, setRole] = useState<"responsable" | "membre">("membre");
   const [perms, setPerms] = useState(DEFAULT_PERMS & grantable || PERM.voir);
-  const res = useQuery({ queryKey: ["user-search", q], queryFn: () => api.searchUsers(q), enabled: q.trim().length >= 2 && !who });
+  const res = useQuery({ queryKey: ["user-search", q], queryFn: () => api.searchUsers(q), enabled: q.trim().length >= MIN_SEARCH && !who });
   const found = (res.data ?? []).filter((u) => !existing.includes(u.id));
   const finalPerms = role === "responsable" ? ALL_PERMS : perms;
   const pick = (u: Found) => {
@@ -361,14 +363,14 @@ function AddMember({ existing, admin, grantable, sending, sent, onReset, onInvit
         <>
           <div className="relative max-w-xl">
             <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" strokeWidth={1.5} />
-            <input className="input pl-9" type="search" placeholder="Inviter quelqu'un : nom ou identifiant" aria-label="Rechercher une personne à inviter" value={q} onChange={(e) => { setQ(e.target.value); if (sent) onReset(); }} />
+            <input className="input pl-9" type="search" placeholder="Inviter quelqu'un : prénom ou nom (3 lettres au moins)" aria-label="Rechercher une personne à inviter" value={q} onChange={(e) => { setQ(e.target.value); if (sent) onReset(); }} />
           </div>
-          {q.trim().length >= 2 && (
+          {q.trim().length >= MIN_SEARCH && (
             <ul className="max-h-56 max-w-xl overflow-y-auto rounded-lg border hairline bg-field">
               {found.map((u) => (
                 <li key={u.id}>
                   <button className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2" onClick={() => pick(u)}>
-                    <span>{u.displayName} <span className="text-sm text-ink-3">{u.username}</span></span>
+                    <span>{u.displayName}</span>
                     <span className="flex items-center gap-1.5 text-sm text-ink-2"><UserPlus aria-hidden className="size-4" strokeWidth={1.5} />Choisir</span>
                   </button>
                 </li>
@@ -381,7 +383,7 @@ function AddMember({ existing, admin, grantable, sending, sent, onReset, onInvit
       )}
       {who && (
         <form onSubmit={submit} className="max-w-2xl space-y-3 rounded-lg border border-accent bg-surface-2/60 p-3" aria-label={`Inviter ${who.displayName}`}>
-          <p className="text-ink"><span className="font-medium">Inviter {who.displayName}</span> <span className="text-sm text-ink-3">{who.username}</span></p>
+          <p className="text-ink"><span className="font-medium">Inviter {who.displayName}</span></p>
           {admin && (
             <label className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
               Rôle

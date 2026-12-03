@@ -10,7 +10,45 @@ Quand une version apporte de nouveaux fichiers d'installation, ses notes (`CHANG
 
 Une mise à jour en échec revient seule à la version précédente, avec la base d'avant (l'application la restaure elle-même). En revanche, **une fois la nouvelle version validée** (contrôle de santé réussi), il n'y a **plus de retour arrière automatique** : revenir à l'état d'avant demande une restauration manuelle, avec perte de ce qui a été saisi depuis.
 
+**Depuis la v0.21.0**, chaque version est **signée** : l'updater et `install.sh` n'installent qu'un tag signé par la clé de publication de Vaeom, et la mise à jour automatique attend **72 heures** après la publication (le bouton reste immédiat).
+
 ---
+
+## Mettre à jour un serveur vers la v0.21.0
+
+La v0.21.0 corrige l'audit de sécurité du 2026-12-03 (versions signées, compilation isolée, double authentification facultative, inscription libre fermée…, voir `CHANGELOG.md`). Migration 24. Elle demande de **relancer `install.sh` une fois** (`DEPLOY_VERSION` 5) avec un script **vérifié** : c'est lui qui pose sur le serveur la clé de publication que l'updater utilisera ensuite.
+
+1. **Sauvegarde** (section v0.19.1, étape 2).
+2. *Administration → Mises à jour* → **Mettre à jour vers 0.21.0** (le bouton d'une v0.20.x l'installe ; l'automatique attend la relance). On peut aussi passer directement à l'étape 3 : `install.sh` met à jour et relance en une seule opération.
+3. **Télécharger et vérifier `install.sh`**, puis le lancer. L'empreinte de la clé de publication vous est communiquée **hors GitHub** (document interne, courriel du responsable de publication) : c'est elle qu'on compare.
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
+   ```
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh.sig
+   ```
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/signataires-autorises | grep -v '^#' > signataires-install
+   ```
+   ```bash
+   ssh-keygen -lf <(awk '{print $3, $4}' signataires-install)
+   ```
+   Comparer l'empreinte affichée (`SHA256:…`) à celle reçue hors GitHub. Puis :
+   ```bash
+   ssh-keygen -Y verify -f signataires-install -I vaeom-publication -n vaeom-install -s install.sh.sig < install.sh
+   ```
+   Attendu : `Good "vaeom-install" signature for vaeom-publication with ED25519-SK key SHA256:…` (même empreinte). Sinon : **ne pas lancer le script**, prévenir le responsable de publication. Ensuite :
+   ```bash
+   sudo bash install.sh
+   ```
+4. **Vérifier** : `cat /etc/vaeom/deploy-version` affiche `5` ; `sudo vaeom statut` (services actifs, application « en bonne santé » en 0.21.0) ; `ls -l /etc/vaeom/signataires-autorises /etc/vaeom/caddy/caddy.env` (les deux existent ; `caddy.env` a été déplacé depuis `/etc/vaeom/`) ; *Administration → Mises à jour* sans avertissement.
+
+À savoir après cette version :
+- **Plus de retour vers une version non signée** (v0.20.2 et avant), même avec `VAEOM_REF` ; le retour arrière automatique d'une mise à jour ratée reste possible.
+- **Inscription libre fermée**, sauf si un administrateur l'avait ouverte (*Utilisateurs*).
+- Un **changement d'autorité du certificat** attend `sudo vaeom certificat-confirmer` sur le serveur ([administration système](administration-systeme.md), section 1).
+- Ubuntu **24.04 ou 26.04 LTS** exigé ; Node.js et Caddy se mettent désormais à jour seuls ([INSTALLATION.md](../INSTALLATION.md), 10 bis).
+- Si Caddy ne redémarre pas après la relance (durcissement incompatible avec la machine) : [INSTALLATION.md](../INSTALLATION.md), section 12.
 
 ## Mettre à jour un serveur vers la v0.20.2
 

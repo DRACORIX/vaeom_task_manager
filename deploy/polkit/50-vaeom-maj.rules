@@ -1,12 +1,16 @@
 // Vaeom Task Manager : droits du compte vaeom-maj (service de mise à jour), installé par deploy/install.sh
 // dans /etc/polkit-1/rules.d/50-vaeom-maj.rules (root:root 0644).
-// Autorisé, et RIEN d'autre :
-//   - démarrer, arrêter, redémarrer vaeom.service et effacer son état d'échec (reset-failed : sinon la limite
-//     de démarrages de systemd pourrait bloquer un retour arrière) ;
-//   - redémarrer vaeom-maj.service (l'updater se relance sur sa nouvelle version).
+// Autorisé, et RIEN d'autre (minimum nécessaire, S-04) :
+//   - démarrer, redémarrer vaeom.service et effacer son état d'échec (reset-failed : sinon la limite de démarrages
+//     de systemd pourrait bloquer un retour arrière). PAS d'arrêt : l'updater ne laisse jamais l'application arrêtée
+//     (le retour arrière redémarre directement la version précédente) ;
+//   - redémarrer vaeom-maj.service (l'updater se relance sur sa nouvelle version) ;
+//   - démarrer les deux unités de compilation isolée (compte vaeom-compil, deploy/systemd) : leur contenu est fixé
+//     par root, l'updater ne choisit ni la commande, ni le compte, ni le bac à sable.
 // Les détails « unit » et « verb » de l'action org.freedesktop.systemd1.manage-units sont fournis par systemd
 // (verbes possibles : start, stop, reload, restart, try-restart, reload-or-restart, reload-or-try-restart,
-// reset-failed, …). « systemctl is-failed » / « is-active » ne demandent aucune autorisation.
+// reset-failed, …). « systemctl is-failed » / « is-active » / « show » ne demandent aucune autorisation.
+// Unités transitoires (systemd-run), fichiers d'unité, activation : refusés (règle finale).
 polkit.addRule(function (action, subject) {
     if (subject.user !== "vaeom-maj") {
         return polkit.Result.NOT_HANDLED;
@@ -15,10 +19,13 @@ polkit.addRule(function (action, subject) {
         var unit = action.lookup("unit");
         var verb = action.lookup("verb");
         if (unit === "vaeom.service" &&
-            (verb === "start" || verb === "stop" || verb === "restart" || verb === "reset-failed")) {
+            (verb === "start" || verb === "restart" || verb === "reset-failed")) {
             return polkit.Result.YES;
         }
         if (unit === "vaeom-maj.service" && verb === "restart") {
+            return polkit.Result.YES;
+        }
+        if ((unit === "vaeom-dependances.service" || unit === "vaeom-compilation.service") && verb === "start") {
             return polkit.Result.YES;
         }
     }

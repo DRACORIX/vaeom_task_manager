@@ -7,6 +7,7 @@ import type { Config } from "./config.js";
 import { type Db, now } from "./db.js";
 import { HttpError } from "./http.js";
 import { hubOf } from "./events.js";
+import { throttleOf } from "./login-throttle.js";
 import { displayName } from "./users.js";
 
 const COOKIE = "__Host-vaeom_sid";
@@ -42,6 +43,9 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ha, hb);
 }
 
+/** Sessions ouvertes au plus par compte : au-delà, les moins récemment utilisées sont fermées (S-26). */
+export const MAX_SESSIONS_PER_USER = 10;
+
 export function createSession(db: Db, cfg: Config, req: FastifyRequest, reply: FastifyReply, userId: number) {
   const sid = token();
   const csrf = token();
@@ -50,9 +54,27 @@ export function createSession(db: Db, cfg: Config, req: FastifyRequest, reply: F
   db.prepare(
     "INSERT INTO sessions(id_hash,user_id,csrf_token,ip,user_agent,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
   ).run(sha256(sid), userId, csrf, req.ip, (req.headers["user-agent"] ?? "").slice(0, 200), t.toISOString(), t.toISOString(), expires.toISOString());
+  // Plafond : la nouvelle session est gardée, les plus anciennes au-delà du plafond sont supprimées (leurs flux temps
+  // réel sont fermés au prochain contrôle périodique du bus, EventHub.revalidate).
+  db.prepare(
+    `DELETE FROM sessions WHERE user_id=?1 AND id_hash NOT IN
+       (SELECT id_hash FROM sessions WHERE user_id=?1 ORDER BY id_hash=?2 DESC, last_seen_at DESC, created_at DESC LIMIT ?3)`,
+  ).run(userId, sha256(sid), MAX_SESSIONS_PER_USER);
   reply.setCookie(COOKIE, sid, { path: "/", httpOnly: true, secure: true, sameSite: "strict", expires });
   return csrf;
 }
+
+/** Référence publique d'une session (page « Sessions actives ») : dérivée du haché, ne permet pas de la reprendre. */
+export const sessionRef = (idHash: string) => sha256(`ref:${idHash}`).slice(0, 24);
+
+/** Sessions expirées (durée maximale ou inactivité) supprimées de la base. */
+export function purgeSessions(db: Db, cfg: Config, t = Date.now()) {
+  const idle = new Date(t - cfg.SESSION_IDLE_MINUTES * 60e3).toISOString();
+  return Number(db.prepare("DELETE FROM sessions WHERE expires_at < ? OR last_seen_at < ?").run(new Date(t).toISOString(), idle).changes);
+}
+
+/** Purge toutes les 10 minutes (et plus seulement au démarrage). */
+const PURGE_MS = 10 * 60_000;
 
 /** Supprime la session portée par le cookie de ce navigateur (connexion, inscription) et ferme ses flux temps réel. */
 export function dropBrowserSession(db: Db, req: FastifyRequest) {
@@ -105,6 +127,8 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
       },
     },
     strictTransportSecurity: { maxAge: 31536000, includeSubDomains: true },
+    // Même règle que frame-ancestors 'none' de la CSP, pour les navigateurs qui ne lisent que X-Frame-Options.
+    xFrameOptions: { action: "deny" },
     referrerPolicy: { policy: "no-referrer" },
     crossOriginEmbedderPolicy: true,
   });
@@ -125,12 +149,27 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
    * ne donne pas de nouvelle clé, la requête reste comptée sur l'IP. Clé = identifiant du compte (et non la session) :
    * ouvrir plusieurs sessions ne multiplie pas le quota ; des collègues derrière la même adresse (NAT, mandataire) ne se
    * partagent plus 300 requêtes. IP : regroupement IPv6 par /64 (normalizeIP), comme la clé par défaut du module.
-   * Limites de route : elles héritent de la clé par compte, SAUF celles qui ont leur propre clé par IP (/64), parce
-   * qu'elles visent aussi l'abus par plusieurs comptes : connexion et changement de mot de passe (`login:`, auth.ts),
-   * inscription (`register:`, users.ts), invitation de partage de calendrier (`partage:`, shares.ts) et ouverture de
-   * ticket de support (`ticket:`, support.ts). Voir ipKey().
+   * Limites de route : elles héritent de la clé par compte, SAUF celles qui ont leur propre clé par IP, parce qu'elles
+   * visent aussi l'abus sans compte ou par plusieurs comptes : connexion et code de double authentification (`login:`,
+   * `totp:`, IPv6 par /48, auth.ts), inscription (`register:`, users.ts), invitation de partage de calendrier
+   * (`partage:`, shares.ts) et ouverture de ticket de support (`ticket:`, support.ts). Voir ipKey(). Les routes qui
+   * revérifient le mot de passe (changement de mot de passe, double authentification) comptent par compte (`reauth:`).
+   * La connexion est en plus ralentie par couple (compte visé, source) : login-throttle.ts.
    */
-  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute", keyGenerator: (req) => (req.user ? `compte:${req.user.id}` : normalizeIP(req.ip)) });
+  // cache : nombre de clés suivies (LRU). 5000 par défaut : une rotation d'adresses suffisait à évincer un compteur.
+  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute", cache: 100_000, keyGenerator: (req) => (req.user ? `compte:${req.user.id}` : normalizeIP(req.ip)) });
+
+  const purge = () => {
+    try {
+      purgeSessions(db, cfg);
+      throttleOf(db).prune();
+    } catch (err) {
+      app.log.error({ err }, "purge des sessions en échec");
+    }
+  };
+  const timer = setInterval(purge, PURGE_MS);
+  timer.unref();
+  app.addHook("onClose", async () => clearInterval(timer));
 
   // Session : résolue avant la limite de débit (clé par compte), jamais refusée ici.
   app.addHook("onRequest", async (req) => {
@@ -144,10 +183,12 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
   // brute : /%61pi/... = /api/...
   app.addHook("preParsing", async (req, _reply, payload) => {
     if (!req.routeOptions.url?.startsWith("/api/")) return payload;
+    // Méthode non sûre : Origin, s'il est présent, doit être exactement l'origine publique ; sinon Sec-Fetch-Site doit
+    // dire « same-origin ». Ni l'un ni l'autre : refusé (tout navigateur actuel envoie au moins Origin sur un POST).
     if (!SAFE.has(req.method)) {
       const origin = req.headers.origin;
       const site = req.headers["sec-fetch-site"];
-      if (origin ? origin !== cfg.PUBLIC_ORIGIN : site !== undefined && site !== "same-origin") {
+      if (origin !== undefined ? origin !== cfg.PUBLIC_ORIGIN : site !== "same-origin") {
         throw new HttpError(403, "Origine refusée");
       }
     }
@@ -169,7 +210,8 @@ export async function security(app: FastifyInstance, db: Db, cfg: Config) {
     const e = err as { statusCode?: number; status?: number; message: string; code?: string };
     const status = e instanceof HttpError ? e.status : (e.statusCode ?? 500);
     if (status >= 500) req.log.error({ err }, "erreur interne");
-    const message = status >= 500 ? "Erreur interne" : status === 429 ? "Trop de requêtes" : e.message;
+    // 429 du module de limite de débit : message générique ; 429 levé par l'application (ralentissement de la connexion) : son message.
+    const message = status >= 500 ? "Erreur interne" : status === 429 && !(e instanceof HttpError) ? "Trop de requêtes" : e.message;
     reply.code(status).send({ error: message });
   });
 }

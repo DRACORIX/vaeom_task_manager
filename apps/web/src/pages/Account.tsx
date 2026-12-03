@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Palette, Save, Download } from "lucide-react";
+import { SecurityCard, SessionsCard } from "../components/AccountSecurity";
 import { type Profile, THEMES } from "@vaeom/shared";
 import { usePrefs } from "../lib/prefs";
 import { applyTheme } from "../lib/theme";
 import { type FormEvent, useState } from "react";
-import { api } from "../api";
+import { api, setCsrf } from "../api";
 import { useToast } from "../components/Toast";
 import { downloadJson, exportName } from "../lib/download";
 import { ErrorText, Field, PageHeader } from "../components/Form";
@@ -20,6 +21,8 @@ export function Account() {
         <ProfileCard />
         <AvatarCard />
         <PasswordCard />
+        <SecurityCard />
+        <SessionsCard />
         <section className="card space-y-3 lg:col-span-2" aria-labelledby="h-affichage">
           <h2 id="h-affichage">Affichage</h2>
           <PreferencesForm full />
@@ -41,9 +44,15 @@ function ProfileForm({ profile }: { profile: Profile }) {
   const qc = useQueryClient();
   const q = { data: profile, error: null };
   const [f, setF] = useState({ firstName: profile.firstName, lastName: profile.lastName, email: profile.email ?? "" });
+  // Changer d'adresse e-mail (elle sert à se connecter) : mot de passe actuel, et code si la double authentification est
+  // active. Le serveur l'exige ; ces champs n'apparaissent que si l'adresse change.
+  const [proof, setProof] = useState({ currentPassword: "", code: "" });
+  const sec = useQuery({ queryKey: ["securite"], queryFn: api.accountSecurity });
+  const emailChanged = f.email.trim().toLowerCase() !== (profile.email ?? "");
   const m = useMutation({
-    mutationFn: () => api.saveProfile(f),
+    mutationFn: () => api.saveProfile({ ...f, ...(emailChanged ? { currentPassword: proof.currentPassword, ...(sec.data?.totp ? { code: proof.code } : {}) } : {}) }),
     onSuccess: (p) => {
+      setProof({ currentPassword: "", code: "" });
       qc.setQueryData(["profile"], p);
       qc.invalidateQueries({ queryKey: ["me"] });
     },
@@ -61,10 +70,17 @@ function ProfileForm({ profile }: { profile: Profile }) {
         <Field label="Nom" required maxLength={60} value={f.lastName} onChange={(e) => setF({ ...f, lastName: e.target.value })} />
       </div>
       <Field label="E-mail" hint="(facultatif, permet de se connecter avec)" type="email" maxLength={254} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+      {emailChanged && (
+        <div className="space-y-3 rounded-lg border hairline bg-field p-3">
+          <p className="text-sm text-ink-2">L'adresse e-mail sert à vous connecter : confirmez qu'il s'agit bien de vous.</p>
+          <Field label="Mot de passe actuel" type="password" autoComplete="current-password" required maxLength={128} value={proof.currentPassword} onChange={(e) => setProof({ ...proof, currentPassword: e.target.value })} />
+          {sec.data?.totp && <Field label="Code de double authentification" autoComplete="one-time-code" required maxLength={40} value={proof.code} onChange={(e) => setProof({ ...proof, code: e.target.value })} />}
+        </div>
+      )}
       <p className="text-sm text-ink-3">Identifiant de connexion : <span className="text-ink-2">{q.data?.username}</span> (il ne change pas).</p>
       <ErrorText error={q.error ?? m.error} />
       {m.isSuccess && !changed && <p role="status" className="flex items-center gap-2 text-sm text-ok"><Check aria-hidden className="size-4" strokeWidth={2} />Profil enregistré</p>}
-      <button className="btn-primary" disabled={!changed || m.isPending || !f.firstName.trim() || !f.lastName.trim()}><Save aria-hidden />Enregistrer</button>
+      <button className="btn-primary" disabled={!changed || m.isPending || !f.firstName.trim() || !f.lastName.trim() || (emailChanged && (!proof.currentPassword || (!!sec.data?.totp && !proof.code.trim())))}><Save aria-hidden />Enregistrer</button>
     </form>
   );
 }
@@ -72,7 +88,17 @@ function ProfileForm({ profile }: { profile: Profile }) {
 function PasswordCard() {
   const empty = { current: "", next: "", confirm: "" };
   const [f, setF] = useState(empty);
-  const m = useMutation({ mutationFn: api.changePassword, onSuccess: () => setF(empty) });
+  const qc = useQueryClient();
+  // Le serveur ferme TOUTES les sessions et en ouvre une nouvelle : nouveau jeton CSRF à utiliser dès maintenant.
+  const m = useMutation({
+    mutationFn: api.changePassword,
+    onSuccess: (r) => {
+      setCsrf(r.csrfToken);
+      setF(empty);
+      qc.invalidateQueries({ queryKey: ["me"] });
+      qc.invalidateQueries({ queryKey: ["sessions"] });
+    },
+  });
   const ready = f.current.length > 0 && passwordReady(f.next, f.confirm);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -85,7 +111,7 @@ function PasswordCard() {
       <PasswordFields label="Nouveau mot de passe" value={f.next} confirm={f.confirm} onChange={(next) => setF({ ...f, next })} onConfirm={(confirm) => setF({ ...f, confirm })} />
       <ErrorText error={m.error} />
       {m.isSuccess && <p role="status" className="flex items-center gap-2 text-sm text-ok"><Check aria-hidden className="size-4" strokeWidth={2} />Mot de passe changé, autres sessions fermées</p>}
-      <p className="text-sm text-ink-3">Changer de mot de passe ferme vos autres sessions ouvertes.</p>
+      <p className="text-sm text-ink-3">Changer de mot de passe ferme vos autres sessions ouvertes. Les mots de passe courants et ceux qui contiennent votre nom ou votre identifiant sont refusés.</p>
       <button className="btn-primary" disabled={!ready || m.isPending}><Save aria-hidden />Enregistrer</button>
     </form>
   );

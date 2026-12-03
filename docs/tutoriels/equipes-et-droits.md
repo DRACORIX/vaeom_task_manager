@@ -62,10 +62,12 @@ Un membre invité reçoit par défaut **Voir**, **Ajouter des tâches** et **Mod
 
 ## 2. Inviter des membres
 1. Sélectionner l'équipe dans la liste de gauche.
-2. Dans « Inviter quelqu'un », taper au moins 2 lettres du nom ou de l'identifiant, puis **Choisir** la personne.
+2. Dans « Inviter quelqu'un », taper au moins 3 lettres du prénom ou du nom, puis **Choisir** la personne. L'annuaire ne montre que le nom affiché, jamais l'identifiant de connexion (v0.21.0) ; le compte de secours n'y figure pas.
 3. Choisir le rôle (**Membre** ou **Responsable** : administrateur seulement) et cocher les droits. Par défaut : **Voir**, **Ajouter des tâches** et **Modifier**. On ne peut pas donner un droit qu'on n'a pas.
 4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton ; **Annuler** abandonne.
-5. La personne est prévenue aussitôt (cloche, haut du tableau de bord) : **Accepter** ou **Refuser**. Tant qu'elle n'a pas répondu, l'invitation figure dans **Invitations en attente** (bouton **Retirer**). À l'acceptation, elle reçoit les droits choisis.
+5. La personne est prévenue aussitôt (cloche, haut du tableau de bord) : **Accepter** ou **Refuser**. Tant qu'elle n'a pas répondu, l'invitation figure dans **Invitations en attente** (bouton **Retirer**). À l'acceptation, elle reçoit les droits choisis, bornés à ceux que l'invitant a encore à ce moment ; une invitation disparaît si l'invitant perd « Gérer les membres ».
+
+**Garde-fous de l'administration** (v0.21.0) : un administrateur ou un sous-administrateur ne s'ajoute pas et ne s'invite pas lui-même dans une équipe (un responsable l'invite) ; il n'ajoute, n'invite ni ne donne de droits à un compte qu'il a créé ou réinitialisé depuis moins de 7 jours, ni tant que le mot de passe temporaire qu'il a donné n'a pas été changé (il connaît ce mot de passe). Les responsables de l'équipe reçoivent une notification à chaque ajout fait par l'administration.
 
 ## 3. Régler les droits
 1. Cocher ou décocher les cases sur la ligne du membre : rien n'est encore envoyé, la ligne est marquée « modifié ». On peut changer plusieurs personnes d'un coup.

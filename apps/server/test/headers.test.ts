@@ -19,6 +19,8 @@ describe("en-têtes de sécurité", () => {
     expect(r.headers["cross-origin-opener-policy"]).toBe("same-origin");
     expect(r.headers["permissions-policy"]).toContain("camera=()");
     expect(r.headers["x-powered-by"]).toBeUndefined();
+    // Anti-clickjacking : DENY, cohérent avec frame-ancestors 'none' (S-55).
+    expect(r.headers["x-frame-options"]).toBe("DENY");
   });
 
   it("ne divulgue ni pile d'appel ni détail interne", async () => {

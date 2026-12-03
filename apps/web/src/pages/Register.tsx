@@ -63,7 +63,8 @@ export function Welcome({ me, email, onDone }: { me: Me; email: string; onDone: 
       <div className="card flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-sm text-ink-2">Votre identifiant de connexion</span>
         <span className="font-display text-xl text-ink">{me.username}</span>
-        {email && <span className="w-full text-sm text-ink-2">Vous pouvez aussi vous connecter avec {email.toLowerCase()}.</span>}
+        {/* Adresse déjà utilisée par un autre compte : non enregistrée, sans que la réponse le dise (S-25). */}
+        {email && <span className="w-full text-sm text-ink-2">Si l'adresse {email.toLowerCase()} n'était pas déjà associée à un autre compte, vous pouvez aussi vous connecter avec elle : vérifiez-la dans Compte.</span>}
       </div>
       {ready ? <Steps initial={prefs} saving={saving} error={error} onFinish={finish} onSkip={onDone} /> : <p className="text-sm text-ink-3">Chargement…</p>}
     </AuthShell>

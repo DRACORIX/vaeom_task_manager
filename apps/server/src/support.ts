@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { type TicketDetail, TicketInput, TicketStatus, type TicketSummary } from "@vaeom/shared";
+import { TicketBody, type TicketDetail, TicketInput, TicketStatus, type TicketSummary } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { type Db, now, tx } from "./db.js";
@@ -13,6 +13,8 @@ const LIST = `
          (SELECT count(*) FROM ticket_messages m WHERE m.ticket_id = k.id) messages
   FROM tickets k LEFT JOIN users u ON u.id = k.author_id`;
 type ListRow = Omit<TicketSummary, "author"> & { author_id: number | null; username: string; first_name: string; last_name: string };
+/** Plafond de volume (S-06) : messages d'un ticket ; au-delà, ouvrir un nouveau ticket. */
+export const MAX_TICKET_MESSAGES = 200;
 const summary = ({ author_id: _a, username, first_name, last_name, ...r }: ListRow): TicketSummary => ({ ...r, author: displayName({ username, first_name, last_name }) });
 
 export async function supportRoutes(app: FastifyInstance, db: Db) {
@@ -28,9 +30,9 @@ export async function supportRoutes(app: FastifyInstance, db: Db) {
       .prepare(
         `SELECT m.id, m.body, m.created_at createdAt, coalesce(u.username,'compte supprimé') username, coalesce(u.first_name,'') first_name,
                 coalesce(u.last_name,'') last_name, coalesce(u.role,'user') role
-         FROM ticket_messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.ticket_id=? ORDER BY m.id`,
+         FROM ticket_messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.ticket_id=? ORDER BY m.id LIMIT ?`,
       )
-      .all(id) as { id: number; body: string; createdAt: string; username: string; first_name: string; last_name: string; role: string }[];
+      .all(id, MAX_TICKET_MESSAGES) as { id: number; body: string; createdAt: string; username: string; first_name: string; last_name: string; role: string }[];
     return { ...summary(t), thread: thread.map((m) => ({ id: m.id, body: m.body, createdAt: m.createdAt, author: displayName(m), staff: m.role === "admin" })) };
   };
 
@@ -49,7 +51,9 @@ export async function supportRoutes(app: FastifyInstance, db: Db) {
       db.prepare("INSERT INTO ticket_messages(ticket_id,author_id,body,created_at) VALUES(?,?,?,?)").run(id, req.user!.id, b.body, ts);
       return id;
     });
-    audit(db, req, "support.ticket_ouvert", `#${id} ${b.subject}`.slice(0, 200));
+    // Numéro et catégorie seulement (S-32) : le sujet, réservé à l'administrateur, peut être personnel (santé…) et l'audit
+    // est lu par les sous-administrateurs.
+    audit(db, req, "support.ticket_ouvert", `#${id} (${b.category})`);
     return reply.code(201).send(detail(req, id));
   });
 
@@ -58,7 +62,8 @@ export async function supportRoutes(app: FastifyInstance, db: Db) {
   app.post("/api/support/tickets/:id/messages", async (req) => {
     const id = IdParam(req.params);
     const t = visible(req, id);
-    const b = parse(z.object({ body: z.string().trim().min(1).max(5000) }).strict(), req.body);
+    const b = parse(z.object({ body: TicketBody }).strict(), req.body);
+    if (t.messages >= MAX_TICKET_MESSAGES) throw new HttpError(409, `${MAX_TICKET_MESSAGES} messages au plus par demande : ouvrez une nouvelle demande`);
     const ts = now();
     tx(db, () => {
       db.prepare("INSERT INTO ticket_messages(ticket_id,author_id,body,created_at) VALUES(?,?,?,?)").run(id, req.user!.id, b.body, ts);

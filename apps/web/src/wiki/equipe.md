@@ -68,7 +68,7 @@ Chaque réponse (acceptée, en attente, autre date proposée, refusée, date acc
 
 ## Si vous êtes responsable
 Dans **Mes équipes**, vous pouvez :
-- **inviter** quelqu'un : chercher son nom (2 lettres au moins), **Choisir**, cocher ses droits (par défaut : voir, ajouter des tâches et modifier), puis **Inviter**. Un récapitulatif (personne, rôle, droits) s'affiche avant l'envoi ; rien n'est envoyé avant ce bouton. La personne voit l'invitation aussitôt et l'accepte ou la refuse ; vous pouvez **retirer** une invitation en attente ;
+- **inviter** quelqu'un : chercher son prénom ou son nom (3 lettres au moins), **Choisir**, cocher ses droits (par défaut : voir, ajouter des tâches et modifier), puis **Inviter**. Un récapitulatif (personne, rôle, droits) s'affiche avant l'envoi ; rien n'est envoyé avant ce bouton. La personne voit l'invitation aussitôt et l'accepte ou la refuse ; vous pouvez **retirer** une invitation en attente ;
 - **régler ses droits** : cocher ou décocher les cases ne change qu'un **brouillon** (la ligne est marquée « modifié »). **Enregistrer les droits** affiche ce qui est ajouté et retiré pour chaque personne ; **Confirmer et envoyer** l'enregistre, **Revenir** ou **Annuler** n'envoie rien. La personne est prévenue par une notification ;
 - **retirer** un membre : une confirmation s'affiche, et le bouton **Retirer** ne s'active qu'après 5 secondes. Pour revenir, la personne devra être réinvitée.
 

@@ -116,7 +116,9 @@ describe("A2 × C : noms des attributions par displayName", () => {
     const alice = await createUser(app, db, "alice");
     const aliceId = idOf(db, "alice");
     const team = (await call(app, adm, "POST", "/api/admin/teams", { name: "Juridique" })).json();
-    for (const id of [admId, aliceId]) expect((await call(app, adm, "PUT", `/api/teams/${team.id}/members/${id}`, { role: "membre", perms: 63 })).statusCode).toBeLessThan(300);
+    // L'administrateur ne s'ajoute pas lui-même (S-11) : membre posé en base.
+    db.prepare("INSERT INTO team_members(team_id,user_id,role,perms,added_at) VALUES(?,?,'membre',63,?)").run(team.id, admId, new Date().toISOString());
+    expect((await call(app, adm, "PUT", `/api/teams/${team.id}/members/${aliceId}`, { role: "membre", perms: 63 })).statusCode).toBeLessThan(300);
     const t = (await call(app, adm, "POST", "/api/tasks", { title: "Contrat", teamId: team.id, assigneeIds: [admId, aliceId] })).json();
     expect(t.assignees).toHaveLength(2);
     const seen = (await call(app, alice, "GET", "/api/tasks/a-decider")).json()[0];

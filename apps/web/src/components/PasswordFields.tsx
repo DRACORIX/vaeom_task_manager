@@ -49,6 +49,7 @@ export function PasswordFields({ value, confirm, onChange, onConfirm, label = "M
               </li>
             ))}
           </ul>
+          <p className="text-sm text-ink-3">Refusés par le serveur : les mots de passe courants et ceux qui contiennent votre nom, votre prénom, votre identifiant ou votre adresse e-mail.</p>
         </div>
       </div>
       <div>

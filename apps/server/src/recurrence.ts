@@ -33,6 +33,8 @@ const SWEEP_MAX_BATCHES = 10; // au plus 1 000 séries par passage ; le reste au
 /** Séries actives au plus : par personne (séries personnelles), par équipe. Au-delà : 409. */
 export const MAX_SERIES_PERSONAL = 50;
 export const MAX_SERIES_TEAM = 200;
+/** Séries actives d'une même personne dans une équipe (S-64) : un seul membre n'épuise pas le quota de l'équipe. */
+export const MAX_SERIES_TEAM_MEMBER = 50;
 /** Créations de série et « et les suivantes » : au plus SERIES_RATE.max par personne et par fenêtre glissante. */
 export const SERIES_RATE = { max: 20, windowMs: 10 * 60_000 };
 /** Jours non travaillés d'une série d'équipe : samedi et dimanche (les préférences sont personnelles). */
@@ -155,6 +157,8 @@ export function guardNewSeries(db: Db, uid: number, teamId: number | null) {
   if (teamId) {
     const n = (db.prepare("SELECT count(*) n FROM task_series WHERE team_id=? AND ended_at IS NULL").get(teamId) as { n: number }).n;
     if (n >= MAX_SERIES_TEAM) throw new HttpError(409, `Cette équipe a déjà ${MAX_SERIES_TEAM} tâches récurrentes actives : arrêtez-en une avant d'en créer une autre`);
+    const mine = (db.prepare("SELECT count(*) n FROM task_series WHERE team_id=? AND owner_id=? AND ended_at IS NULL").get(teamId, uid) as { n: number }).n;
+    if (mine >= MAX_SERIES_TEAM_MEMBER) throw new HttpError(409, `Vous avez déjà ${MAX_SERIES_TEAM_MEMBER} tâches récurrentes actives dans cette équipe : arrêtez-en une avant d'en créer une autre`);
   } else {
     const n = (db.prepare("SELECT count(*) n FROM task_series WHERE owner_id=? AND team_id IS NULL AND ended_at IS NULL").get(uid) as { n: number }).n;
     if (n >= MAX_SERIES_PERSONAL) throw new HttpError(409, `Vous avez déjà ${MAX_SERIES_PERSONAL} tâches récurrentes personnelles actives : arrêtez-en une avant d'en créer une autre`);
@@ -373,15 +377,15 @@ const UNTOUCHED = "status = 'a_faire' AND cancelled_at IS NULL AND archived_at I
 
 export async function seriesRoutes(app: FastifyInstance, db: Db) {
   /**
-   * Série vue par uid : même visibilité que ses tâches (auteur, équipe avec « voir », calendrier personnel partagé avec
-   * « voir »). Gérer la série : règle de seriesRightsOf (task-rights.ts) ; personnelle = son propriétaire seul ; équipe =
+   * Série vue par uid : même visibilité que ses tâches (série personnelle : son auteur ; série d'équipe : membre avec
+   * « voir », l'auteur sorti de l'équipe compris, S-29 ; calendrier personnel partagé avec « voir »). Gérer la série : règle de seriesRightsOf (task-rights.ts) ; personnelle = son propriétaire seul ; équipe =
    * l'auteur avec « Ajouter », une autre personne avec « Supprimer » (plus « Modifier » et « Ajouter » pour les suivantes).
    */
   const load = (id: number, uid: number) => {
     const s = db.prepare(`SELECT ${SERIES_COLS} FROM task_series s
       LEFT JOIN team_members m ON m.team_id = s.team_id AND m.user_id = ?1
       LEFT JOIN calendar_shares sh ON s.team_id IS NULL AND sh.owner_id = s.owner_id AND sh.grantee_id = ?1 AND sh.accepted_at IS NOT NULL
-      WHERE s.id = ?2 AND (s.owner_id = ?1 OR (s.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (s.team_id IS NULL AND (sh.perms & 1) = 1))`).get(uid, id) as SeriesRow | undefined;
+      WHERE s.id = ?2 AND ((s.team_id IS NULL AND s.owner_id = ?1) OR (s.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (s.team_id IS NULL AND (sh.perms & 1) = 1))`).get(uid, id) as SeriesRow | undefined;
     if (!s) throw new HttpError(404, "Série introuvable");
     const m = s.team_id ? memberOf(db, s.team_id, uid) : null;
     const tp = m && hasPerm(m.perms, "voir") ? m.perms : 0;

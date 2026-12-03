@@ -1,0 +1,9 @@
+{
+  "name": "vaeom-outil-sbom",
+  "private": true,
+  "description": "Outil de la CI seulement (release.yml) : génère la SBOM CycloneDX. Verrou séparé, hors de l'application : jamais installé sur les serveurs.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "6.0.1"
+  }
+}

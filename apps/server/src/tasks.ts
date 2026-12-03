@@ -2,7 +2,7 @@ import { sweepAssignments } from "./assignments.js";
 import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
-  type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -17,7 +17,7 @@ import { archiveTransition, restoreArchived } from "./archive.js";
 import { audit } from "./audit.js";
 import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
-import { ARCHIVE_DENIED, STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, canRestoreOf, flagsOf, notArchived, permsOf } from "./task-rights.js";
+import { ARCHIVE_DENIED, STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, canRestoreOf, flagsOf, notArchived, permsOf, purgeReminders } from "./task-rights.js";
 import { applyUndo, captureBefore, rememberMove, takeMove } from "./move-undo.js";
 import { acceptFollowing, guardNewSeries, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
 
@@ -37,19 +37,23 @@ type Entry = {
 const ENTRIES = `SELECT x.*, a.username a_username, a.first_name a_first, a.last_name a_last, g.username g_username, g.first_name g_first, g.last_name g_last
   FROM task_assignees x JOIN tasks t ON t.id = x.task_id JOIN users a ON a.id = x.user_id LEFT JOIN users g ON g.id = coalesce(x.assigned_by, t.owner_id)`;
 
-// Visibilité (ADR-004) : mes tâches, celles des calendriers d'équipe où j'ai « voir », et les tâches personnelles
-// des personnes qui m'ont partagé leur calendrier (partage accepté, « voir »). Le rôle admin ne donne aucun accès.
+// Visibilité (ADR-004) : mes tâches personnelles, celles des calendriers d'équipe où j'ai « voir » (y compris celles
+// dont je suis l'auteur : sorti de l'équipe ou privé de « voir », je ne les lis ni ne les modifie plus), et les tâches
+// personnelles des personnes qui m'ont partagé leur calendrier (partage accepté, « voir »). Le rôle admin ne donne aucun
+// accès. Même règle en SQL autonome : visibleToSql (task-rights.ts).
 // ?1 = utilisateur courant ; les « ? » suivants sont numérotés 2, 3… par SQLite.
 const SELECT = `
   SELECT t.*, u.username, u.first_name, u.last_name, coalesce(m.perms, s.perms) perms
   FROM tasks t JOIN users u ON u.id = t.owner_id
   LEFT JOIN team_members m ON m.team_id = t.team_id AND m.user_id = ?1
   LEFT JOIN calendar_shares s ON t.team_id IS NULL AND s.owner_id = t.owner_id AND s.grantee_id = ?1 AND s.accepted_at IS NOT NULL
-  WHERE (t.owner_id = ?1 OR (t.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (t.team_id IS NULL AND (s.perms & 1) = 1))`;
+  WHERE ((t.team_id IS NULL AND t.owner_id = ?1) OR (t.team_id IS NOT NULL AND (m.perms & 1) = 1) OR (t.team_id IS NULL AND (s.perms & 1) = 1))`;
 
-// « Mes » tâches (charge, bilan, tableau de bord) : attribuées à moi (parmi d'autres, éventuellement), ou à moi sans attribution.
+// « Mes » tâches (charge, bilan, tableau de bord) : attribuées à moi (parmi d'autres, éventuellement), ou à moi sans
+// attribution (tâche d'équipe : seulement si j'y ai encore « voir »).
 const MINE = `(t.id IN (SELECT task_id FROM task_assignees WHERE user_id = ?1)
-  OR (t.owner_id = ?1 AND NOT EXISTS (SELECT 1 FROM task_assignees x WHERE x.task_id = t.id)))`;
+  OR (t.owner_id = ?1 AND NOT EXISTS (SELECT 1 FROM task_assignees x WHERE x.task_id = t.id)
+    AND (t.team_id IS NULL OR EXISTS (SELECT 1 FROM team_members mm WHERE mm.team_id = t.team_id AND mm.user_id = ?1 AND (mm.perms & 1) = 1))))`;
 // C'est à moi de répondre : on m'a attribué la tâche (ou proposé une date) et je n'ai pas encore accepté,
 // ou une personne à qui je l'ai attribuée (moi, ou à défaut l'auteur) propose une autre date.
 // Chaque branche passe par un index : (user_id, state), assigned_by, tasks(owner_id).
@@ -62,7 +66,16 @@ const MY_TURN = `t.id IN (
 /** Requêtes exposées aux tests de plan d'exécution (index utilisés, pas de balayage complet). */
 export const TASK_SQL = { SELECT, MINE, MY_TURN } as const;
 
-export type TaskRange = { from?: string; to?: string; team?: number; owner?: number; ouvertes?: boolean };
+export type TaskRange = { from?: string; to?: string; team?: number; owner?: number; ouvertes?: boolean; page?: number };
+/** Sans période : tâches servies par pages de TASK_PAGE (en-tête x-vaeom-suite quand il en reste). */
+export const TASK_PAGE = 500;
+/** Période d'une liste : 400 jours au plus (une année d'agenda et ses bords). */
+export const MAX_PERIOD_DAYS = 400;
+/** Plafonds de volume (S-06) : tâches dont une personne est l'auteur, tâches d'une équipe (archives comprises). */
+export const MAX_TASKS_OWNER = 20_000;
+export const MAX_TASKS_TEAM = 50_000;
+/** Description servie dans les listes : un extrait ; le texte complet est lu par GET /api/tasks/:id. */
+export const DESCRIPTION_EXCERPT = 500;
 
 /**
  * GET /api/tasks : tâches non archivées visibles (SELECT), d'un calendrier ou par défaut de MES calendriers (le mien et
@@ -103,9 +116,20 @@ export function taskListSql(q: TaskRange, uid: number) {
   if (q.ouvertes) {
     sql += " AND t.status <> 'fait' AND t.cancelled_at IS NULL";
     sql += " ORDER BY t.due_date IS NOT NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id LIMIT 500";
-  } else sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id LIMIT 2000";
+  } else {
+    sql += " ORDER BY t.due_date IS NULL, t.due_date, t.start_at IS NOT NULL, t.start_at, t.updated_at DESC, t.id";
+    // Sur une période : 2000 au plus. Sans période : par pages (une de plus est lue pour savoir s'il en reste).
+    sql += period ? " LIMIT 2000" : ` LIMIT ${TASK_PAGE + 1} OFFSET ${(q.page ?? 0) * TASK_PAGE}`;
+  }
   return { sql, args };
 }
+
+/** Description d'une tâche : complète, ou extrait (coupé entre deux caractères, jamais au milieu d'une paire UTF-16). */
+const descriptionOf = (d: string, full: boolean) => {
+  const chars = full || d.length <= DESCRIPTION_EXCERPT ? null : Array.from(d);
+  if (!chars || chars.length <= DESCRIPTION_EXCERPT) return { description: d, descriptionComplete: true };
+  return { description: chars.slice(0, DESCRIPTION_EXCERPT).join(""), descriptionComplete: false };
+};
 
 const nameOf = (u: string | null, f: string | null, l: string | null) => (u ? displayName({ username: u, first_name: f ?? "", last_name: l ?? "" }) : "un compte supprimé");
 
@@ -225,10 +249,22 @@ const NoBody = z.object({}).strict();
 const CHECK_DENIED = "Droit insuffisant : cocher la liste demande le droit « Modifier » ou d'être attribué à la tâche";
 
 const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional(),
-  ouvertes: z.enum(["1"]).optional().transform((v) => v === "1") });
+  ouvertes: z.enum(["1"]).optional().transform((v) => v === "1"), page: z.coerce.number().int().min(0).max(199).optional() });
+
+/**
+ * Lectures coûteuses (listes de tâches, archives) : limite de débit propre, plus stricte que la limite générale (300 par
+ * minute), comptée par compte (clé héritée de security.ts). Chaque requête reste bornée (pages, extraits).
+ */
+export const LIST_RATE = { max: 200, timeWindow: "1 minute" } as const;
 
 export async function taskRoutes(app: FastifyInstance, db: Db) {
   const load = (id: number, userId: number) => db.prepare(`${SELECT} AND t.id = ?`).get(userId, id) as Row | undefined;
+  /** Peut replanifier la tâche maintenant : l'auteur (membre avec « voir » pour une tâche d'équipe), ou le droit « Replanifier ». */
+  const canReschedule = (r: Row, userId: number) => {
+    if (userId === r.owner_id && !r.team_id) return true;
+    const perms = r.team_id ? (memberOf(db, r.team_id, userId)?.perms ?? 0) : r.owner_id === userId ? ALL_PERMS : 0;
+    return userId === r.owner_id ? hasPerm(perms, "voir") : hasPerm(perms, "replanifier");
+  };
   const need = (r: Row, userId: number, perm: TeamPermId) => {
     if (!hasPerm(permsOf(r, userId), perm)) throw new HttpError(403, "Droit insuffisant sur ce calendrier");
   };
@@ -251,6 +287,20 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       ? db.prepare(`SELECT count(*) n FROM labels WHERE team_id=? AND id IN (${marks})`).get(teamId, ...ids)
       : db.prepare(`SELECT count(*) n FROM labels WHERE owner_id=? AND team_id IS NULL AND id IN (${marks})`).get(ownerId, ...ids)) as { n: number };
     if (n.n !== new Set(ids).size) throw new HttpError(400, teamId ? "Étiquette inconnue : une tâche d'équipe ne porte que les étiquettes de son équipe" : "Étiquette inconnue : une tâche personnelle ne porte que les étiquettes de son propriétaire");
+  };
+
+  /**
+   * Plafonds de volume (S-06) : tâches dont la personne est l'auteur, tâches d'une équipe (archives comprises : elles
+   * occupent le disque aussi). `ownerId` null : seule l'équipe est vérifiée (tâche déplacée vers une équipe).
+   */
+  // Plafonds S-06 sur les tâches actives seulement : les archives ne bloquent jamais une équipe ancienne.
+  const guardVolume = (ownerId: number | null, teamId: number | null) => {
+    if (teamId && (db.prepare("SELECT count(*) n FROM tasks WHERE team_id=? AND archived_at IS NULL").get(teamId) as { n: number }).n >= MAX_TASKS_TEAM) {
+      throw new HttpError(409, `Cette équipe a atteint ${MAX_TASKS_TEAM} tâches actives (hors archives) : terminez-en ou supprimez-en avant d'en ajouter`);
+    }
+    if (ownerId && (db.prepare("SELECT count(*) n FROM tasks WHERE owner_id=? AND archived_at IS NULL").get(ownerId) as { n: number }).n >= MAX_TASKS_OWNER) {
+      throw new HttpError(409, `Vous avez atteint ${MAX_TASKS_OWNER} tâches actives (hors archives) : terminez-en ou supprimez-en avant d'en ajouter`);
+    }
   };
 
   /** Attribuable : tâche d'équipe, au plus MAX_ASSIGNEES personnes, toutes actives et membres de l'équipe avec « voir » (une requête). */
@@ -360,7 +410,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     db.prepare("DELETE FROM task_reviews WHERE task_id=?").run(taskId);
   };
 
-  function present(rows: Row[], uid: number, tz: string): Task[] {
+  /** `full` : description complète (détail d'une tâche) ; sinon un extrait de DESCRIPTION_EXCERPT caractères (listes). */
+  function present(rows: Row[], uid: number, tz: string, full = false): Task[] {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
     const marks = ids.map(() => "?").join(",");
@@ -389,7 +440,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       const start = r.start_at ? toLocal(r.start_at, tz) : null;
       const dl = r.deadline_at ? toLocal(r.deadline_at, tz) : null;
       return {
-        id: r.id, title: r.title, description: r.description, status: r.status, important: !!r.important,
+        id: r.id, title: r.title, ...descriptionOf(r.description, full), status: r.status, important: !!r.important,
         date: start?.date ?? r.due_date, startTime: start?.time ?? null, endTime: r.end_at ? toLocal(r.end_at, tz).time : null,
         deadlineDate: dl?.date ?? r.deadline_date, deadlineTime: dl?.time ?? null, estimateMinutes: r.estimate_minutes,
         teamId: r.team_id, ownerId: r.owner_id, ownerName: displayName(r),
@@ -413,10 +464,31 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     });
   }
 
-  app.get("/api/tasks", async (req) => {
+  const presentOne = (id: number, uid: number) => present([load(id, uid)!], uid, timezone(db), true)[0]!;
+
+  /**
+   * Liste : sur une période (from et to, MAX_PERIOD_DAYS jours au plus), ou par pages de TASK_PAGE (?page=0, 1…) ; l'en-tête
+   * x-vaeom-suite: 1 dit qu'une page suivante existe. Descriptions réduites à un extrait (descriptionComplete).
+   */
+  app.get("/api/tasks", { config: { rateLimit: LIST_RATE } }, async (req, reply) => {
     const uid = req.user!.id;
-    const { sql, args } = taskListSql(parse(Range, req.query), uid);
-    return present(db.prepare(sql).all(...args) as Row[], uid, timezone(db));
+    const q = parse(Range, req.query);
+    if (q.from && q.to && (Date.parse(q.to) - Date.parse(q.from)) / 864e5 > MAX_PERIOD_DAYS) throw new HttpError(400, `Période de ${MAX_PERIOD_DAYS} jours au plus`);
+    const { sql, args } = taskListSql(q, uid);
+    let rows = db.prepare(sql).all(...args) as Row[];
+    if (!(q.from && q.to) && !q.ouvertes && rows.length > TASK_PAGE) {
+      rows = rows.slice(0, TASK_PAGE);
+      reply.header("x-vaeom-suite", "1");
+    }
+    return present(rows, uid, timezone(db));
+  });
+
+  // Détail d'une tâche visible (description complète) ; 404 sinon, sans dire si elle existe.
+  app.get("/api/tasks/:id", async (req) => {
+    const id = IdParam(req.params);
+    const uid = req.user!.id;
+    if (!load(id, uid)) throw new HttpError(404, "Introuvable");
+    return presentOne(id, uid);
   });
 
   app.post("/api/tasks", async (req, reply) => {
@@ -436,6 +508,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const reminders = normalize(b.reminders, tz);
     checkReminders(c, reminders);
     planChecklist([], b.checklist); // nouvelle tâche : aucun identifiant d'élément n'est valable
+    guardVolume(uid, b.teamId);
     const ts = now();
     const id = tx(db, () => {
       const id = Number(
@@ -453,18 +526,19 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       return id;
     });
     if (b.checklist.length) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${b.checklist.length} élément(s)`);
-    return reply.code(201).send(present([load(id, uid)!], uid, tz)[0]);
+    return reply.code(201).send(presentOne(id, uid));
   });
 
   app.patch("/api/tasks/:id", async (req) => {
     const id = IdParam(req.params);
     const uid = req.user!.id;
     const p = parse(TaskPatch, req.body);
+    if (!Object.keys(p).length) throw new HttpError(400, "Aucune modification demandée");
     const r = load(id, uid);
     if (!r) throw new HttpError(404, "Introuvable");
     notArchived(r);
     const tz = timezone(db);
-    const cur = present([r], uid, tz)[0]!;
+    const cur = present([r], uid, tz, true)[0]!;
     const before = cur.assignees.map((a) => a.assigneeId);
     const isAssignee = before.includes(uid);
     // Ancienne forme (onglet ouvert avant la mise à jour) : une seule personne. Sur une tâche qui en a plusieurs, elle
@@ -494,7 +568,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       // Sortir une tâche de son équipe la retire du calendrier de l'équipe : même droit que la supprimer (sinon, sortie
       // puis suppression dans le calendrier personnel contourneraient « Supprimer »).
       if (r.team_id !== null && !canDeleteOf(r, uid)) throw new HttpError(403, "Droit insuffisant : sortir votre tâche de l'équipe demande le droit « Ajouter » dans cette équipe");
-      if (p.teamId) requireTeamPerm(p.teamId, uid, "ajouter");
+      if (p.teamId) {
+        requireTeamPerm(p.teamId, uid, "ajouter");
+        guardVolume(null, p.teamId);
+      }
     }
     const pick = <K extends keyof Timing>(k: K): Timing[K] => (p[k] !== undefined ? (p[k] as Timing[K]) : cur[k]);
     // Changer de jour ou de début sans donner la fin : la fin est recalculée (durée conservée).
@@ -525,25 +602,47 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (reminders) checkReminders(c, reminders);
     const status = p.status ?? r.status;
     const ts = now();
+    // Valeurs à enregistrer (horodatages décidés par le serveur, jamais fournis par le client).
+    const row = {
+      title: p.title ?? r.title, description: p.description ?? r.description, status, important: (p.important ?? !!r.important) ? 1 : 0,
+      team_id: nextTeam, ...c, estimate_minutes: next.estimateMinutes,
+      done_at: status === "fait" ? (r.done_at ?? ts) : null,
+      cancelled_at: p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
+    };
+    // N'écrire que ce qui change réellement (S-28) : un PATCH vide de sens (valeurs identiques, rappels seuls) ne date pas
+    // la tâche (updated_at), ne signale rien à l'équipe et ne casse ni le retour arrière d'un autre ni le suivi des séries.
+    const rowChanged = (Object.keys(row) as (keyof typeof row)[]).some((k) => row[k] !== r[k]);
+    const datesChanged = (["due_date", "start_at", "end_at", "deadline_date", "deadline_at"] as const).some((k) => row[k] !== r[k]);
+    const currentLabels = (db.prepare("SELECT label_id FROM task_labels WHERE task_id=?").all(id) as { label_id: number }[]).map((x) => x.label_id);
+    const labelsChanged = !!labelIds && (new Set(labelIds).size !== currentLabels.length || labelIds.some((l) => !currentLabels.includes(l)));
+    const checklistChanged = !!p.checklist && !!(checklist?.content || checklist?.done);
+    const acceptsByDone = status === "fait" && isAssignee && cur.assignees.some((a) => a.assigneeId === uid && a.state !== "acceptee");
+    const taskChanged = rowChanged || labelsChanged || assigneesChanged || checklistChanged || acceptsByDone;
+    if (!taskChanged && !reminders) return cur;
+    // Archivage immédiat (règle « immédiatement » de l'auteur) au passage à « fait » ou « annulée » : il n'est attribué à
+    // la personne qui agit (archived_by, droit de restaurer) que si elle est l'auteur ou a le droit « Archiver » (S-61).
+    const mayArchive = r.owner_id === uid || canArchiveOf(r, uid);
     // Déplacement seul (jour, heures) : le serveur garde de quoi l'annuler exactement (move-undo.ts).
     const pureMove = moved && Object.keys(p).every((k) => k === "date" || k === "startTime" || k === "endTime");
     // Lu juste avant la transaction : rien ne s'intercale (traitement synchrone, une seule connexion).
-    const undoCopy = pureMove ? captureBefore(db, id) : null;
+    const undoCopy = pureMove && taskChanged ? captureBefore(db, id) : null;
     tx(db, () => {
+      if (!taskChanged) {
+        // Rappels seuls (les miens) : la tâche ne change pas ; seuls mes onglets relisent.
+        setReminders(id, uid, reminders!, c, tz);
+        publish(db, [uid], { type: "tasks" });
+        return;
+      }
       db.prepare(
         `UPDATE tasks SET title=?, description=?, status=?, important=?, team_id=?, due_date=?, start_at=?, end_at=?, deadline_date=?, deadline_at=?,
          estimate_minutes=?, done_at=?, cancelled_at=?, updated_at=? WHERE id=?`,
       ).run(
-        p.title ?? r.title, p.description ?? r.description, status, (p.important ?? !!r.important) ? 1 : 0,
-        p.teamId !== undefined ? p.teamId : r.team_id, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, next.estimateMinutes,
-        // Horodatage décidé par le serveur, jamais fourni par le client.
-        status === "fait" ? (r.done_at ?? ts) : null,
-        p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
-        ts, id,
+        row.title, row.description, row.status, row.important, row.team_id, row.due_date, row.start_at, row.end_at, row.deadline_date, row.deadline_at,
+        row.estimate_minutes, row.done_at, row.cancelled_at, ts, id,
       );
       // Terminée (faite ou annulée) : le délai d'archivage commence ; rouverte : elle sort des archives.
-      archiveTransition(db, { taskId: id, ownerId: r.owner_id, by: uid }, r.status === "fait" || !!r.cancelled_at, status === "fait" || (p.cancelled === undefined ? !!r.cancelled_at : p.cancelled), ts);
-      if (labelIds) setLabels(id, labelIds);
+      archiveTransition(db, { taskId: id, ownerId: r.owner_id, by: uid, mayArchive }, r.status === "fait" || !!r.cancelled_at, status === "fait" || !!row.cancelled_at, ts);
+      if (labelsChanged) setLabels(id, labelIds!);
       if (nextTeam !== r.team_id) {
         dropForeignLabels(id, nextTeam, r.owner_id);
         // Occurrence changée de calendrier : elle sort de sa série (sa date n'est pas recréée) ; la série ne la touche plus.
@@ -560,14 +659,17 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       if (status === "fait" && isAssignee) {
         db.prepare("UPDATE task_assignees SET state='acceptee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE task_id=? AND user_id=? AND state <> 'acceptee'").run(id, uid);
       }
-      if (timingChanged) recompute(id, c, tz);
+      if (datesChanged) recompute(id, c, tz);
       if (reminders) setReminders(id, uid, reminders, c, tz);
-      if (p.checklist && (checklist?.content || checklist?.done)) writeChecklist(id, p.checklist, uid, ts);
+      if (checklistChanged) writeChecklist(id, p.checklist!, uid, ts);
       if ("status" in p || moved) markRead(db, uid, { taskId: id });
+      // Changement de calendrier : les rappels des personnes qui ne voient plus la tâche disparaissent (S-12).
+      if (nextTeam !== r.team_id) purgeReminders(db, { taskIds: [id] });
     });
     if (undoCopy) rememberMove(db, id, uid, undoCopy);
-    if (p.checklist && (checklist?.content || checklist?.done)) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${p.checklist.length} élément(s)`);
-    return present([load(id, uid)!], uid, tz)[0];
+    if (checklistChanged) audit(db, req, "tache.liste_modifiee", `tâche #${id} : ${p.checklist!.length} élément(s)`);
+    if (nextTeam !== r.team_id) audit(db, req, "tache.calendrier_change", `tâche #${id} : ${r.team_id ? `équipe #${r.team_id}` : "personnel"} → ${nextTeam ? `équipe #${nextTeam}` : "personnel"}`);
+    return presentOne(id, uid);
   });
 
   // « Annuler l'action » d'un déplacement : remet le créneau et chaque attribution exactement comme avant (état, réponse),
@@ -588,7 +690,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     // Après validation de la transaction : cloche des personnes concernées (les listes : signals.ts, après la réponse).
     if (told.length) publish(db, told, { type: "notifications" });
     audit(db, req, "tache.deplacement_annule", `tâche #${id}`);
-    return present([load(id, uid)!], uid, timezone(db))[0];
+    return presentOne(id, uid);
   });
 
   // Répondre à une attribution : accepter (la tâche, ou la date proposée par l'autre partie), mettre en attente,
@@ -609,6 +711,12 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!e) throw new HttpError(404, "Attribution introuvable");
     const a = assignmentOf(e, r, uid);
     if (!a.actions.includes(b.action)) throw new HttpError(403, b.action === "accepter" ? "Ce n'est pas à vous de répondre" : "Action réservée aux personnes concernées");
+    // Accepter une contre-proposition change la date de la tâche : il faut que l'une des deux parties puisse replanifier
+    // (droit « Replanifier » dans l'équipe, ou être l'auteur), droits lus maintenant (S-30). Sinon deux personnes sans ce
+    // droit déplaceraient la tâche par proposition puis acceptation.
+    if (b.action === "accepter" && e.prop_date && !canReschedule(r, uid) && !(e.prop_by !== null && canReschedule(r, e.prop_by))) {
+      throw new HttpError(403, "Droit insuffisant : accepter cette date demande le droit « Replanifier » (à vous ou à la personne qui l'a proposée)");
+    }
     const tz = timezone(db);
     const other = uid === e.user_id ? (e.assigned_by ?? r.owner_id) : e.user_id;
     const one = "WHERE task_id=? AND user_id=?";
@@ -643,7 +751,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       if (b.action === "accepter" && r.series_id) acceptFollowing(db, id, e.user_id); // une réponse vaut pour les occurrences suivantes
       db.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(now(), id);
     });
-    return present([load(id, uid)!], uid, tz)[0];
+    return presentOne(id, uid);
   });
 
   // Ce qui attend ma réponse (attributions, dates proposées).
@@ -698,7 +806,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
 
   // Archives : tâches terminées archivées, mêmes règles de visibilité que les tâches (jointure SELECT). Sans « team » :
   // mon calendrier personnel ; avec : celui de l'équipe (vide si je n'y ai pas « voir »). La plus récemment archivée d'abord.
-  app.get("/api/tasks/archives", async (req): Promise<ArchivePage> => {
+  app.get("/api/tasks/archives", { config: { rateLimit: LIST_RATE } }, async (req): Promise<ArchivePage> => {
     const q = parse(ArchiveQuery, req.query);
     const uid = req.user!.id;
     let sql = `${SELECT} AND t.archived_at IS NOT NULL`;
@@ -732,7 +840,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!canRestoreOf(r, uid)) throw new HttpError(403, r.team_id ? ARCHIVE_DENIED : "Droit insuffisant sur ce calendrier");
     if (!restoreArchived(db, id, r.owner_id)) throw new HttpError(409, "Cette tâche n'est pas dans les archives");
     audit(db, req, "tache.restauree", `tâche #${id}`); // sans le titre ; temps réel : signals.ts
-    return present([load(id, uid)!], uid, timezone(db))[0];
+    return presentOne(id, uid);
   });
 
   // Cocher / décocher un élément de la liste : qui peut modifier la tâche, ou une personne attribuée. Horodaté par le serveur.
@@ -756,7 +864,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       });
       audit(db, req, b.done ? "tache.liste_cochee" : "tache.liste_decochee", `tâche #${id}, élément #${itemId}`);
     }
-    return present([load(id, uid)!], uid, timezone(db))[0];
+    return presentOne(id, uid);
   });
 
   // Archiver maintenant (heure du serveur), terminée ou non : droit « archiver » (task-rights.ts). L'auteur de l'action est
@@ -782,7 +890,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       }
     });
     audit(db, req, "tache.archivee", `tâche #${id}`); // sans le titre ; temps réel : signals.ts
-    return present([load(id, uid)!], uid, timezone(db))[0];
+    return presentOne(id, uid);
   });
 
   app.delete("/api/tasks/:id", async (req, reply) => {
@@ -794,6 +902,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     if (!canDeleteOf(r, uid)) throw new HttpError(403, r.team_id ? STRONG_DENIED : "Droit insuffisant sur ce calendrier");
     rememberSkip(db, id); // occurrence d'une série : la date n'est pas recréée
     db.prepare("DELETE FROM tasks WHERE id=?").run(id);
+    // Trace de la suppression (S-63) : identifiants seulement, jamais le titre (les gestionnaires lisent l'audit).
+    audit(db, req, "tache.supprimee", `tâche #${id}${r.team_id ? `, équipe #${r.team_id}` : ""}, auteur #${r.owner_id}`);
     return noContent(reply);
   });
 }

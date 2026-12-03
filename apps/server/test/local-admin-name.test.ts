@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ensureAdmin, initFirstAccessFlag, takeFirstAccess } from "../src/bootstrap.js";
 import { openDb } from "../src/db.js";
 import { migrate } from "../src/migrations.js";
+import { setSetting } from "../src/settings.js";
 import { rememberLocalAdmin } from "../src/users.js";
 import { ORIGIN, auth, cookieOf, createUser, makeApp } from "./helpers.js";
 
@@ -22,6 +23,7 @@ describe("admin local : nom lisible calculé par le serveur", () => {
   it("« Administrateur » partout où un nom est rendu, jamais son identifiant technique", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vaeom-nom-"));
     const { app, db } = await makeApp();
+    setSetting(db, "inscription_ouverte", "1");
     await ensureAdmin(db, dir);
     rememberLocalAdmin(db);
     const txt = takeFirstAccess(dir)!;
@@ -63,6 +65,7 @@ describe("page de connexion : phrase « premier accès » tant que l'admin local
   it("route publique : { open, firstAccess } et rien d'autre ; passe à false après la 1re connexion de l'admin local", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vaeom-pa-"));
     const { app, db } = await makeApp();
+    setSetting(db, "inscription_ouverte", "1");
     // Sans admin local (base de test) : rien à afficher.
     expect((await app.inject({ url: "/api/auth/registration" })).json()).toEqual({ open: true, firstAccess: false });
     await ensureAdmin(db, dir);

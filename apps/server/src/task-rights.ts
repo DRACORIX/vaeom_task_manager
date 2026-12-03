@@ -1,5 +1,39 @@
 import { ALL_PERMS, hasPerm } from "@vaeom/shared";
+import type { Db } from "./db.js";
 import { HttpError } from "./http.js";
+
+/**
+ * Visibilité d'une tâche (ADR-004), en SQL, pour une personne donnée par une colonne ou un paramètre (`u`) : ses tâches
+ * personnelles ; une tâche d'équipe seulement si elle est membre avec « voir » (l'auteur sorti de l'équipe ne la voit
+ * plus) ; une tâche personnelle d'une autre personne qui lui a partagé son calendrier (partage accepté, « voir »).
+ * Même règle que la requête des tâches (tasks.ts, SELECT) ; sert aux rappels et aux notifications.
+ */
+export const visibleToSql = (t: string, u: string) => `(
+  (${t}.team_id IS NULL AND ${t}.owner_id = ${u})
+  OR (${t}.team_id IS NOT NULL AND EXISTS (SELECT 1 FROM team_members vm WHERE vm.team_id = ${t}.team_id AND vm.user_id = ${u} AND (vm.perms & 1) = 1))
+  OR (${t}.team_id IS NULL AND EXISTS (SELECT 1 FROM calendar_shares vs WHERE vs.owner_id = ${t}.owner_id AND vs.grantee_id = ${u} AND vs.accepted_at IS NOT NULL AND (vs.perms & 1) = 1)))`;
+
+/**
+ * Perte d'accès (retrait d'une équipe, perte de « voir », équipe supprimée, partage retiré, tâche changée de calendrier) :
+ * les rappels que ces personnes avaient posés sur des tâches qu'elles ne voient plus sont supprimés (ils montraient le
+ * titre et la date à jour). Portée : des personnes (index reminders_user_fire) ou des tâches. Dans la transaction de
+ * l'appelant. Rend le nombre de rappels supprimés.
+ */
+export function purgeReminders(db: Db, scope: { userIds?: number[]; taskIds?: number[] }): number {
+  const cond: string[] = [];
+  const args: string[] = [];
+  if (scope.userIds?.length) {
+    cond.push("r.user_id IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(scope.userIds));
+  }
+  if (scope.taskIds?.length) {
+    cond.push("r.task_id IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(scope.taskIds));
+  }
+  if (!cond.length) return 0;
+  return Number(db.prepare(`DELETE FROM reminders WHERE id IN (SELECT r.id FROM reminders r JOIN tasks t ON t.id = r.task_id
+    WHERE ${cond.join(" AND ")} AND NOT ${visibleToSql("t", "r.user_id")})`).run(...args).changes);
+}
 
 /**
  * Droits sur une tâche (ADR-004), calculés par le serveur seul. `perms` = droits de la personne dans l'équipe de la tâche

@@ -28,6 +28,8 @@ export type Analyse = {
   cle: string | null;
   changementEmetteur: boolean;
   bascule: boolean;
+  /** Même nom d'émetteur, mais feuille non signée par la chaîne en service (actuel.chaine, fournie par root) : S-20. */
+  autoriteInconnue: boolean;
 };
 export type AnalyseAd = Analyse & {
   correspond: boolean;
@@ -55,7 +57,7 @@ export declare function analyser(p: {
   domaine: string;
   aliases?: string[];
   maintenant?: Date;
-  actuel?: { mode: string; emetteur: string | null } | null;
+  actuel?: { mode: string; emetteur: string | null; chaine?: X509Certificate[] } | null;
   confirmations?: { emetteur?: boolean; bascule?: boolean };
   racines?: string[];
 }): Analyse;
@@ -67,7 +69,7 @@ export declare function analyserAd(p: {
   domaine: string;
   aliases?: string[];
   maintenant?: Date;
-  actuel?: { mode: string; emetteur: string | null } | null;
+  actuel?: { mode: string; emetteur: string | null; chaine?: X509Certificate[] } | null;
   confirmations?: { emetteur?: boolean; bascule?: boolean };
 }): AnalyseAd;
 export declare function decrireCle(k: KeyObject): string;
@@ -99,3 +101,25 @@ export declare function planReprise(
   etat: { etat?: unknown; id?: unknown } | null,
   manifeste: Buffer | string | null,
 ): { id: string | null; restaurer: { avaitFichiers: boolean; envChange: boolean } | null; raison: string } | null;
+export declare function variablesCaddy(texte: string): { VAEOM_DOMAIN: string; VAEOM_ALIASES: string; VAEOM_TLS: string; VAEOM_TLS_KEY: string };
+export declare const CONFIRMATION_HEURES: number;
+export declare const SAUVEGARDES_MAX: number;
+export declare function exigeConfirmation(type: string, a?: { changementEmetteur?: boolean; bascule?: boolean; autoriteInconnue?: boolean } | null): boolean;
+export declare function referenceEnPlace(actuel: { mode?: string; certificat?: { empreinte?: string } | null } | null): string;
+export declare function sansControle(s: unknown, max?: number): string;
+export type CoteOperation = { mode: string; sujet: string | null; emetteur: string | null; empreinte: string | null; debut: string | null; fin: string | null; san: string[] };
+export type Operation = { version: 1; id: string; type: "installer" | "installer_ad" | "interne"; creee: string; expire: string; reference: string; avant: CoteOperation; apres: CoteOperation };
+export declare function operationConfirmation(
+  demande: { id: string; type: string },
+  actuel: { mode: string; certificat: ResumeCert | null } | null,
+  vise: { mode: string; certificat: ResumeCert | null },
+  maintenant?: Date,
+): Operation;
+export declare function lireOperation(brut: Buffer | string | null): Operation | null;
+export declare function resumeOperation(o: Operation | null): Omit<Operation, "version" | "reference"> | null;
+export declare function lireOrdre(brut: Buffer | string | null): { id: string; resume: string | null } | null;
+export declare function empreinteTexte(texte: string): string;
+export declare function texteConfirmation(o: Operation): string;
+export declare const NOM_SAUVEGARDE_RE: RegExp;
+export declare function nomSauvegarde(d?: Date): string;
+export declare function sauvegardesAEffacer(noms: unknown[], garder?: number): string[];

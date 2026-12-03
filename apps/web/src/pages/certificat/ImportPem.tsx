@@ -177,13 +177,13 @@ export function ImportPem({ etat, occupe, onDepose }: { etat: CertificatEtat; oc
           {valide && a.changementEmetteur && (
             <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm">
               <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confEmetteur} onChange={(e) => cocher(setConfEmetteur)(e.target.checked)} />
-              <span><strong>Autre émetteur</strong> que le certificat actuel ({etat.etat?.actuel?.certificat?.emetteur ?? "inconnu"}). Je confirme ce changement. Les postes doivent reconnaître la nouvelle autorité.</span>
+              <span><strong>Autre émetteur</strong> que le certificat actuel ({etat.etat?.actuel?.certificat?.emetteur ?? "inconnu"}). Je confirme ce changement. Les postes doivent reconnaître la nouvelle autorité. Le serveur demandera ensuite une confirmation sur place (sudo vaeom certificat-confirmer).</span>
             </label>
           )}
           {valide && a.bascule && (
             <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm">
               <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confBascule} onChange={(e) => cocher(setConfBascule)(e.target.checked)} />
-              <span><strong>Changement de mode</strong> : aujourd'hui, « {MODE[etat.etat?.actuel?.mode ?? "inconnu"]} ». Je confirme. Ce certificat ne sera plus renouvelé seul : il faudra le remplacer avant sa date de fin.</span>
+              <span><strong>Changement de mode</strong> : aujourd'hui, « {MODE[etat.etat?.actuel?.mode ?? "inconnu"]} ». Je confirme. Ce certificat ne sera plus renouvelé seul : il faudra le remplacer avant sa date de fin. Le serveur demandera ensuite une confirmation sur place (sudo vaeom certificat-confirmer).</span>
             </label>
           )}
           {valide && (

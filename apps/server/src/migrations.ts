@@ -618,6 +618,27 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
       -- Suppression d'un compte (ON DELETE SET NULL) : retrouve ses archivages sans balayer la table.
       CREATE INDEX tasks_archived_by ON tasks(archived_by) WHERE archived_by IS NOT NULL;`,
   },
+  {
+    // Double authentification facultative (TOTP, totp.ts) : secret actif, secret en cours d'activation (confirmé par un
+    // premier code), dernier pas accepté (anti-rejeu) ; codes de secours à usage unique, stockés hachés.
+    // Sessions : index pour la purge périodique des sessions expirées et le plafond par compte.
+    // users.failed_logins / users.locked_until restent (migrations additives) mais ne servent plus : le verrouillage
+    // global est remplacé par un ralentissement par couple (compte, source), en mémoire (login-throttle.ts).
+    id: 24,
+    name: "double-authentification-sessions",
+    sql: `
+      ALTER TABLE users ADD COLUMN totp_secret TEXT;
+      ALTER TABLE users ADD COLUMN totp_pending TEXT;
+      ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
+      CREATE TABLE totp_recovery(
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        used_at TEXT,
+        PRIMARY KEY(user_id, code_hash)
+      ) WITHOUT ROWID;
+      CREATE INDEX sessions_expires ON sessions(expires_at);`,
+  },
 ];
 
 export type Migration = (typeof migrations)[number];

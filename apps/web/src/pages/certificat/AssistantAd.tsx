@@ -427,13 +427,13 @@ function Installer({ etat, occupe, fichier, onEtat, retour }: { etat: Certificat
       {a.changementEmetteur && (
         <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm">
           <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confEmetteur} disabled={enCours} onChange={(e) => setConfEmetteur(e.target.checked)} />
-          <span><strong>Autre émetteur</strong> que le certificat actuel ({etat.etat?.actuel?.certificat?.emetteur ?? "inconnu"}). Je confirme ce changement.</span>
+          <span><strong>Autre émetteur</strong> que le certificat actuel ({etat.etat?.actuel?.certificat?.emetteur ?? "inconnu"}). Je confirme ce changement. Le serveur demandera ensuite une confirmation sur place (sudo vaeom certificat-confirmer).</span>
         </label>
       )}
       {a.bascule && (
         <label className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm">
           <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={confBascule} disabled={enCours} onChange={(e) => setConfBascule(e.target.checked)} />
-          <span><strong>Changement de mode</strong> : aujourd'hui, « {MODE[etat.etat?.actuel?.mode ?? "inconnu"]} ». Je confirme le passage au certificat de l'AD. Il ne sera plus renouvelé seul : il faudra le remplacer avant le {jourDate(r.fin)}.</span>
+          <span><strong>Changement de mode</strong> : aujourd'hui, « {MODE[etat.etat?.actuel?.mode ?? "inconnu"]} ». Je confirme le passage au certificat de l'AD. Il ne sera plus renouvelé seul : il faudra le remplacer avant le {jourDate(r.fin)}. Le serveur demandera ensuite une confirmation sur place (sudo vaeom certificat-confirmer).</span>
         </label>
       )}
       {enCours ? (

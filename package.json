@@ -1,6 +1,6 @@
 {
   "name": "vaeom-task-manager",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -26,12 +26,15 @@
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.6",
     "esbuild": "0.28.2",
-    "eslint": "10.14.0",
+    "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-security": "4.2.1",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.73.0",
     "vitest": "5.1.0"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }

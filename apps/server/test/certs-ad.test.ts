@@ -440,14 +440,21 @@ describe("routes Administration → Certificat (ADR-010)", () => {
     expect((await sans.app.inject({ url: "/api/admin/certificat/demande-ad.csr", headers: auth(sans.admin) })).statusCode).toBe(404);
   });
 
-  it("création et annulation limitées à 5 par heure", async () => {
-    const { app, admin, dir } = await preparer();
+  it("création et annulation limitées (5 par heure, et 3 dépôts en 10 minutes pour tout le serveur, S-48)", async () => {
+    const { app, admin, dir, db } = await preparer();
     const codes: number[] = [];
     for (let k = 0; k < 6; k++) {
       rmSync(join(dir, "attente", "demande.json"), { force: true });
       codes.push((await app.inject({ method: "POST", url: "/api/admin/certificat/demande-ad", headers: auth(admin), payload: { cn: "vaeom.test", san: ["vaeom.test"], algo: "rsa2048" } })).statusCode);
     }
-    expect(codes).toEqual([200, 200, 200, 200, 200, 429]);
+    // Plafond global (protège vaeom-certs.service de StartLimitBurst=5 en 10 minutes) atteint avant celui de la route.
+    expect(codes).toEqual([200, 200, 200, 429, 429, 429]);
+    expect(audits(db, "certificat.plafond").length).toBeGreaterThanOrEqual(1);
+    // Le plafond vaut pour tous les types de demande (ici, le passage au certificat local).
+    rmSync(join(dir, "attente", "demande.json"), { force: true });
+    const r = await app.inject({ method: "POST", url: "/api/admin/certificat/interne", headers: auth(admin), payload: { confirmeBascule: true } });
+    expect(r.statusCode).toBe(429);
+    expect(r.json().error).toContain("10 minutes");
   });
 
   it("aperçu du fichier rendu : clé et PFX refusés, jamais renvoyés ni journalisés (seulement le fait) ; demande reconnue ; rien n'est écrit", async () => {

@@ -3,7 +3,7 @@ import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readS
 import { join } from "node:path";
 import { getCACertificates } from "node:tls";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { CertificatAnalyse, CertificatAnalyseAd, CertificatEtat, CertNoms } from "@vaeom/shared";
+import type { CertEtatDemande, CertificatAnalyse, CertificatAnalyseAd, CertificatEtat, CertNoms } from "@vaeom/shared";
 import { z } from "zod";
 import {
   AUTORITES_MAX, ErreurCert, NOMS_MAX, analyser, analyserAd, blocsPem, lireAutorites, perime, validerNoms, verifierAutorite,
@@ -28,7 +28,14 @@ const F_CERT = "fullchain.pem";
 const F_CLE = "key.pem";
 const F_DEMANDE = "demande.json";
 const ETAT_MAX = 64 * 1024;
-const FINAUX = new Set(["installe", "refuse", "retour_arriere", "echec_critique", "demande_creee", "demande_annulee", "autorite_ajoutee", "autorite_retiree"]);
+const FINAUX = new Set(["installe", "refuse", "retour_arriere", "echec_critique", "demande_creee", "demande_annulee", "autorite_ajoutee", "autorite_retiree", "attente_confirmation"]);
+/**
+ * Plafond global des dépôts dans la zone d'attente (S-48) : vaeom-certs.service accepte 5 lancements en 10 minutes
+ * (démarrage, relevé quotidien et confirmation sur le serveur compris) ; au-delà, systemd le met en échec et la
+ * fonction s'arrête jusqu'à « sudo vaeom certificat-relancer ». L'application n'en déclenche donc jamais plus de 3.
+ */
+export const DEPOTS_MAX = 3;
+export const DEPOTS_FENETRE_MS = 10 * 60 * 1000;
 const TYPES = ["installer", "installer_ad", "creer_demande_ad", "annuler_demande_ad", "interne", "autorite"] as const;
 /** Composant root de l'ADR-008 (v0.18) : ne publie pas sa version. */
 const VERSION_ADR008 = 2;
@@ -44,8 +51,34 @@ const Resume = z.object({
   serie: z.string().max(100),
 });
 const Empreinte = z.string().regex(/^[0-9A-F:]{95}$/).refine((v) => v.split(":").every((o) => o.length === 2));
+const Cote = z.object({
+  mode: z.enum(["fichiers", "internal", "letsencrypt", "inconnu"]),
+  sujet: z.string().max(600).nullable(),
+  emetteur: z.string().max(600).nullable(),
+  empreinte: z.string().max(120).nullable(),
+  debut: z.string().max(40).nullable(),
+  fin: z.string().max(40).nullable(),
+  san: z.array(z.string().max(300)).max(60),
+});
+/** Changement d'émetteur validé par root, en attente de « sudo vaeom certificat-confirmer » (S-20). */
+const Confirmation = z.object({
+  id: z.string().max(64),
+  type: z.enum(["installer", "installer_ad", "interne"]),
+  creee: z.string().max(40),
+  expire: z.string().max(40),
+  avant: Cote,
+  apres: Cote,
+});
+export type CertConfirmation = z.infer<typeof Confirmation>;
+/** États écrits par le composant root : ceux du type partagé, plus l'attente de confirmation sur le serveur (S-20). */
+export type CertEtatServeur = CertEtatDemande | "attente_confirmation";
+/** État public : CertificatEtat, avec l'attente de confirmation (composant root 4 et plus). */
+export type CertificatEtatPublic = Omit<CertificatEtat, "etat"> & {
+  etat: (Omit<NonNullable<CertificatEtat["etat"]>, "etat"> & { etat: CertEtatServeur }) | null;
+  confirmation: CertConfirmation | null;
+};
 const EtatFichier = z.object({
-  etat: z.enum(["aucune", "en_cours", "installe", "refuse", "retour_arriere", "echec_critique", "demande_creee", "demande_annulee", "autorite_ajoutee", "autorite_retiree"]),
+  etat: z.enum(["aucune", "en_cours", "installe", "refuse", "retour_arriere", "echec_critique", "demande_creee", "demande_annulee", "autorite_ajoutee", "autorite_retiree", "attente_confirmation"]),
   type: z.enum(TYPES).default("installer"),
   composantVersion: z.number().int().min(1).max(1000).optional(),
   id: z.string().max(64).nullable(),
@@ -73,6 +106,7 @@ const EtatFichier = z.object({
   }).nullable().default(null),
   demandeAdExpiree: z.object({ empreinteSpki: Empreinte, cn: z.string().max(253), expiree: z.string().max(40) }).nullable().default(null),
   autorites: z.array(Resume).max(AUTORITES_MAX).default([]),
+  confirmation: Confirmation.nullable().default(null),
 });
 type EtatFichier = z.infer<typeof EtatFichier>;
 
@@ -257,7 +291,7 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
 
   const nomsProposes = (etat: EtatFichier | null) => ({ cn: domaine, san: [domaine, ...(etat?.actuel?.aliases ?? []).filter((a) => a !== domaine)].slice(0, NOMS_MAX) });
 
-  const etatPublic = (): CertificatEtat => {
+  const etatPublic = (): CertificatEtatPublic => {
     const composant = attenteDisponible(attente);
     const etat = composant ? lireEtatCertificat(dir) : null;
     synchroniser(etat);
@@ -281,6 +315,7 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       demandeAd: d ? { creee: d.creee, expire: d.expire, cn: d.cn, san: d.san, algo: d.algo, empreinteSpki: d.empreinteSpki, pem: lireCsr(dir) } : null,
       autorites: etat?.autorites ?? [],
       nomsProposes: nomsProposes(etat),
+      confirmation: etat?.confirmation ?? null,
     };
   };
 
@@ -313,8 +348,19 @@ export async function certRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return { etat, actuel: etat.actuel, pub };
   };
 
+  // Instants des derniers dépôts (tous administrateurs confondus) : plafond global, vérifié côté serveur (S-48).
+  const depots: number[] = [];
+
   /** Dépôt : fichiers éventuels d'abord, la demande EN DERNIER (son apparition déclenche vaeom-certs.path). */
-  const deposerDemande = (req: FastifyRequest, pub: CertificatEtat, corps: Record<string, unknown>, fichiers: { cert?: string; cle?: string } = {}) => {
+  const deposerDemande = (req: FastifyRequest, pub: CertificatEtatPublic, corps: Record<string, unknown>, fichiers: { cert?: string; cle?: string } = {}) => {
+    const maintenant = Date.now();
+    while (depots.length && maintenant - depots[0]! >= DEPOTS_FENETRE_MS) depots.shift();
+    if (depots.length >= DEPOTS_MAX) {
+      req.log.warn("certificat : plafond de demandes atteint (protection du composant root)");
+      audit(db, req, "certificat.plafond", `${DEPOTS_MAX} demandes en 10 minutes au plus : demande refusée (protection du composant d'installation)`);
+      throw new HttpError(429, `Trop de demandes de certificat en peu de temps (${DEPOTS_MAX} en 10 minutes au plus) : réessayez dans quelques minutes`);
+    }
+    depots.push(maintenant);
     const id = randomBytes(24).toString("base64url");
     if (pub.attenteDepuis !== null) viderRestes(attente); // demande abandonnée (plus de 10 minutes) : remplacée
     if (fichiers.cert) deposer(attente, F_CERT, fichiers.cert);

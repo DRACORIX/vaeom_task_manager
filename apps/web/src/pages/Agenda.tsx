@@ -130,8 +130,9 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
   const toast = useToast();
   // Ouverture directe d'une tâche (depuis un rappel, une notification ou le tableau de bord) : /agenda?tache=ID
   const wanted = Number(params.get("tache"));
-  const all = useQuery({ queryKey: ["tasks", "all"], queryFn: () => api.tasks(), enabled: !!wanted });
-  const linked = wanted ? all.data?.find((x) => x.id === wanted) : undefined;
+  // La tâche visée seule (description complète), jamais toute la liste ; introuvable ou invisible : rien ne s'ouvre.
+  const one = useQuery({ queryKey: ["tasks", "tache", wanted], queryFn: () => api.task(wanted), enabled: Number.isSafeInteger(wanted) && wanted > 0, retry: false });
+  const linked = wanted ? one.data : undefined;
   const day = cursor ?? linked?.date ?? linked?.deadlineDate ?? today;
   const current = dialog ?? (linked ? { task: linked } : null);
   const isOpen = current !== null || absence !== null || menu !== null || picking !== null || moving !== null;

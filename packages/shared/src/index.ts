@@ -3,6 +3,67 @@ import { Recurrence } from "./recurrence.js";
 
 export * from "./recurrence.js";
 
+// ── Textes saisis (noms, titres, libellés) ───────────────────────────
+// Normalisation NFC (une même lettre accentuée a une seule écriture), puis refus des caractères de contrôle (NUL, CR, LF
+// dans une ligne…), de mise en forme invisibles (bidi U+202A-202E et U+2066-2069, marques de direction, espaces de
+// largeur nulle non anodins), des séparateurs de ligne Unicode, de l'usage privé et des « lettres » vides connues : ils
+// servent à usurper un nom (« Administrateur » + caractère invisible) ou à maquiller un texte affiché ailleurs.
+// Exceptions : le liant U+200D à l'intérieur d'un emoji composé (famille, métiers) et les étiquettes U+E0020-E007F d'un
+// drapeau de région (Écosse, Pays de Galles), indispensables à leur affichage.
+// Retirés sans refus (un texte copié depuis un courriel, un traitement de texte ou une page web en contient souvent, sans
+// que la personne puisse les voir) : trait d'union conditionnel U+00AD, espace de largeur nulle U+200B, gluon U+2060,
+// U+FEFF. Retirés AVANT les contrôles : « Admin » + U+200B + « istrateur » redevient « Administrateur », refusé comme nom.
+const EMOJI_ZWJ = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D(?=\p{Extended_Pictographic})/gu;
+/** Retire les étiquettes U+E0020-E007E d'un drapeau de région (U+1F3F4, étiquettes, puis U+E007F) ; une étiquette isolée reste. */
+const BLACK_FLAG = String.fromCodePoint(0x1f3f4);
+function dropFlagTags(s: string): string {
+  if (!s.includes(BLACK_FLAG)) return s;
+  const cps = [...s];
+  const out: string[] = [];
+  for (let i = 0; i < cps.length; i++) {
+    out.push(cps[i]!);
+    if (cps[i]!.codePointAt(0) !== 0x1f3f4) continue;
+    let j = i + 1;
+    while (j < cps.length && j - i <= 8 && cps[j]!.codePointAt(0)! >= 0xe0020 && cps[j]!.codePointAt(0)! <= 0xe007e) j++;
+    if (j > i + 1 && cps[j]?.codePointAt(0) === 0xe007f) i = j;
+  }
+  return out.join("");
+}
+const SILENT = /[\u00AD\u200B\u2060\uFEFF]/g;
+const FORBIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\u034F\u115F\u1160\u3164\uFFA0\u2800]/u;
+/** Vrai si le texte contient un caractère refusé ; `multiline` : retours à la ligne et tabulations permis. */
+export function hasForbiddenChars(s: string, multiline = false): boolean {
+  const t = dropFlagTags(s.replace(EMOJI_ZWJ, ""));
+  return FORBIDDEN_CHARS.test(multiline ? t.replace(/[\n\t]/g, "") : t);
+}
+export const FORBIDDEN_CHARS_MESSAGE = "Caractère invisible ou de contrôle refusé";
+/** Texte d'une ligne (nom, titre, libellé) : invisibles anodins retirés, tabulation changée en espace, NFC, espaces de bord retirés, sans caractère refusé. */
+export const SafeLine = (max: number, min = 1) =>
+  z.string().overwrite((s) => s.replace(SILENT, "").replace(/\t/g, " ")).normalize("NFC").trim().min(min).max(max).refine((s) => !hasForbiddenChars(s), FORBIDDEN_CHARS_MESSAGE);
+/**
+ * Texte de plusieurs lignes (description, message) : invisibles anodins retirés, fins de ligne unifiées (\n, y compris
+ * saut de page, tabulation verticale et séparateurs de ligne Unicode, fréquents dans un texte collé), NFC, sans caractère refusé.
+ */
+export const SafeText = (max: number) =>
+  z.string().overwrite((s) => s.replace(SILENT, "").replace(/\r\n?|[\v\f\u0085\u2028\u2029]/g, "\n")).normalize("NFC").max(max).refine((s) => !hasForbiddenChars(s, true), FORBIDDEN_CHARS_MESSAGE);
+
+/**
+ * Noms réservés à l'administration (« Administrateur », « Admin », « Sous-administrateur », « Support »…), refusés pour
+ * un compte qui n'est pas administrateur, quelle que soit l'écriture : casse, accents, espaces ou tirets, chiffres ou
+ * lettres cyrilliques et grecques qui imitent l'alphabet latin (« Аdm1n »). Vérifié sur le prénom, le nom et les deux réunis.
+ */
+const LOOKALIKE: Record<string, string> = {
+  "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "|": "l", "!": "i",
+  а: "a", в: "b", е: "e", к: "k", м: "m", н: "h", о: "o", р: "p", с: "c", т: "t", у: "y", х: "x", і: "i", ј: "j", ѕ: "s", ԁ: "d", ӏ: "l",
+  α: "a", β: "b", ε: "e", η: "n", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t", υ: "u", χ: "x",
+};
+const RESERVED = /^(sous)?(admin|administrateur|administratrice|administrator|administration|adm|support|systeme|system|vaeom)s?$/;
+const reservedKey = (s: string) =>
+  [...s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()].map((c) => LOOKALIKE[c] ?? c).join("").replace(/[^a-z]/g, "");
+export const isReservedName = (firstName: string, lastName = "") =>
+  [firstName, lastName, `${firstName}${lastName}`].some((s) => { const k = reservedKey(s); return k !== "" && RESERVED.test(k); });
+export const RESERVED_NAME_MESSAGE = "Ce nom est réservé à l'administration : choisissez votre vrai prénom et votre nom";
+
 // Politique de mot de passe (décision produit 2026-11-19, écart ASVS documenté dans docs/securite/EXCEPTIONS.md) :
 // 12 à 128 caractères, au moins une minuscule, une majuscule, un chiffre et un symbole.
 // Une seule source : le formulaire (indicateur en direct) et le serveur appliquent les mêmes règles.
@@ -23,14 +84,18 @@ export const Password = z
 // Connexion par identifiant ou par adresse e-mail.
 export const LoginBody = z.object({ username: z.string().trim().min(1).max(254), password: z.string().min(1).max(128) }).strict();
 
-const Name = z.string().trim().min(1).max(60);
+const Name = SafeLine(60);
 const Email = z
   .union([z.literal(""), z.email().max(254)])
   .optional()
   .transform((e) => (e ? e.toLowerCase() : null));
-export const RegisterBody = z.object({ firstName: Name, lastName: Name, email: Email, password: Password }).strict();
+/** Compte créé par inscription ou par la gestion : jamais administrateur, donc jamais un nom réservé. */
+const notReserved = (b: { firstName: string; lastName: string }, ctx: z.RefinementCtx) => {
+  if (isReservedName(b.firstName, b.lastName)) ctx.addIssue({ code: "custom", message: RESERVED_NAME_MESSAGE, path: ["firstName"] });
+};
+export const RegisterBody = z.object({ firstName: Name, lastName: Name, email: Email, password: Password }).strict().superRefine(notReserved);
 export type RegisterBody = z.input<typeof RegisterBody>;
-export const CreateUserBody = z.object({ firstName: Name, lastName: Name, email: Email }).strict();
+export const CreateUserBody = z.object({ firstName: Name, lastName: Name, email: Email }).strict().superRefine(notReserved);
 export type CreateUserBody = z.input<typeof CreateUserBody>;
 
 export const AdminUser = z.object({
@@ -71,7 +136,16 @@ export type Me = z.infer<typeof Me>;
 
 export const TaskStatus = z.enum(["a_faire", "en_cours", "fait"]);
 // ADR-005 : date civile (YYYY-MM-DD) et heures murales (HH:MM) dans le fuseau de l'instance ; le serveur stocke les instants en UTC.
-export const CivilDate = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "date AAAA-MM-JJ");
+// Date réelle (ni 31 février ni année 0000), années 1900 à 2200 : aucune erreur de calcul plus loin (jamais de 500).
+export const CIVIL_MIN_YEAR = 1900;
+export const CIVIL_MAX_YEAR = 2200;
+const CIVIL_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+export const isCivilDate = (d: string) => {
+  if (!CIVIL_RE.test(d)) return false;
+  const y = Number(d.slice(0, 4));
+  return y >= CIVIL_MIN_YEAR && y <= CIVIL_MAX_YEAR && new Date(Date.UTC(y, Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)))).toISOString().slice(0, 10) === d;
+};
+export const CivilDate = z.string().refine(isCivilDate, `date AAAA-MM-JJ réelle, entre ${CIVIL_MIN_YEAR} et ${CIVIL_MAX_YEAR}`);
 export const WallTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "heure HH:MM");
 
 // ── Étiquettes ──────────────────────────────────────────────────────
@@ -105,7 +179,7 @@ export const isSingleEmoji = (s: string) =>
   s.length <= 16 && [...segmenter.segment(s)].length === 1 && /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Component}|\u200d|\ufe0f)+$/u.test(s) && /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(s);
 export const LabelInput = z
   .object({
-    name: z.string().trim().min(1).max(40),
+    name: SafeLine(40),
     icon: z.enum(LABEL_ICONS),
     emoji: z.string().refine(isSingleEmoji, "un seul emoji").nullable().default(null),
     fill: HexColor.nullable(), // fond plein (null = transparent)
@@ -221,7 +295,7 @@ export const AbsenceInput = z
     startDate: CivilDate,
     endDate: CivilDate,
     period: z.enum(["journee", "matin", "apres_midi"]),
-    note: z.string().trim().max(200).default(""),
+    note: SafeLine(200, 0).default(""),
     // Motif montré à ces équipes / personnes seulement (la note reste toujours privée). Vérifié par le serveur.
     reasonTeams: z.array(z.number().int().positive()).max(50).default([]),
     reasonUsers: z.array(z.number().int().positive()).max(100).default([]),
@@ -243,7 +317,7 @@ export type Absence = {
 // ── Rappels ─────────────────────────────────────────────────────────
 export const Urgency = z.enum(["info", "normal", "urgent"]);
 /** Date et heure murale (fuseau de l'instance) : « 2026-11-24T09:30 ». */
-export const LocalDateTime = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d$/, "date et heure AAAA-MM-JJTHH:MM");
+export const LocalDateTime = z.string().refine((v) => /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(v) && isCivilDate(v.slice(0, 10)), "date et heure AAAA-MM-JJTHH:MM réelles");
 export const REPEATS = [
   { id: "jour", label: "Chaque jour" },
   { id: "semaine", label: "Chaque semaine" },
@@ -321,14 +395,14 @@ export const MAX_CHECKLIST_TEXT = 200;
  * done facultatif : absent sur un élément existant = coche inchangée en base (une coche posée entre-temps par une autre
  * personne n'est pas annulée par une liste périmée) ; absent sur un nouvel élément = non coché.
  */
-export const ChecklistItemInput = z.object({ id: z.number().int().positive().optional(), text: z.string().trim().min(1).max(MAX_CHECKLIST_TEXT), done: z.boolean().optional() }).strict();
+export const ChecklistItemInput = z.object({ id: z.number().int().positive().optional(), text: SafeLine(MAX_CHECKLIST_TEXT), done: z.boolean().optional() }).strict();
 export type ChecklistItemInput = z.input<typeof ChecklistItemInput>;
 export type ChecklistItem = { id: number; text: string; done: boolean };
 /** Cocher / décocher un élément (PATCH /api/tasks/:id/checklist/:itemId). */
 export const ChecklistToggle = z.object({ done: z.boolean() }).strict();
 const taskFields = {
-  title: z.string().trim().min(1).max(200),
-  description: z.string().max(10000),
+  title: SafeLine(200),
+  description: SafeText(10000),
   status: TaskStatus,
   important: z.boolean(),
   date: CivilDate.nullable(), // jour prévu
@@ -464,7 +538,9 @@ export type WeekSummary = {
 export type Task = {
   id: number;
   title: string;
+  /** Dans une liste : un extrait (descriptionComplete = false s'il est coupé) ; le texte complet : GET /api/tasks/:id. */
   description: string;
+  descriptionComplete: boolean;
   status: z.infer<typeof TaskStatus>;
   important: boolean;
   date: string | null;
@@ -528,11 +604,13 @@ export const formatDuration = (m: number) => (m < 60 ? `${m} min` : m % 60 ? `${
 // ── Profil ──────────────────────────────────────────────────────────
 export const ProfileInput = z
   .object({
-    firstName: z.string().trim().min(1).max(60),
-    lastName: z.string().trim().min(1).max(60),
+    firstName: SafeLine(60),
+    lastName: SafeLine(60),
     email: z.union([z.literal(""), z.email().max(254)]).transform((e) => (e ? e.toLowerCase() : null)),
   })
   .strict();
+/** Profil d'un compte qui n'est pas administrateur : pas de nom réservé (« Administrateur »…). */
+export const UserProfileInput = ProfileInput.superRefine(notReserved);
 export type Profile = { firstName: string; lastName: string; email: string | null; username: string };
 
 // ── Support ─────────────────────────────────────────────────────────
@@ -542,12 +620,14 @@ export const TICKET_CATEGORIES = [
   { id: "idee", label: "Idée d'amélioration" },
   { id: "compte", label: "Mon compte" },
 ] as const;
+/** Message d'un ticket (ouverture ou réponse) : plusieurs lignes, sans caractère invisible ni de contrôle. */
+export const TicketBody = SafeText(5000).trim().min(1);
 export const TicketStatus = z.enum(["ouvert", "en_cours", "resolu"]);
 export const TicketInput = z
   .object({
-    subject: z.string().trim().min(3).max(120),
+    subject: SafeLine(120, 3),
     category: z.enum(["question", "probleme", "idee", "compte"]),
-    body: z.string().trim().min(1).max(5000),
+    body: TicketBody,
   })
   .strict();
 export type TicketSummary = { id: number; subject: string; category: string; status: z.infer<typeof TicketStatus>; author: string; createdAt: string; updatedAt: string; messages: number };
@@ -587,8 +667,8 @@ export const ShareInput = z.object({ userId: z.number().int().positive(), perms:
 export const SharePatch = z.object({ perms: z.number().int().min(0).max(63) }).strict();
 export type CalendarShare = { id: number; ownerId: number; ownerName: string; userId: number; userName: string; perms: number; accepted: boolean; createdAt: string };
 export type Shares = { given: CalendarShare[]; received: CalendarShare[] };
-export const TeamInput = z.object({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(500).default("") }).strict();
-export const TeamPatch = z.object({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(500) }).partial().strict();
+export const TeamInput = z.object({ name: SafeLine(80), description: SafeText(500).trim().default("") }).strict();
+export const TeamPatch = z.object({ name: SafeLine(80), description: SafeText(500).trim() }).partial().strict();
 export const MemberInput = z.object({ role: TeamRole, perms: z.number().int().min(0).max(ALL_PERMS) }).strict();
 export type TeamSummary = { id: number; name: string; description: string; members: number; managers: string[] };
 export type TeamMember = { userId: number; username: string; displayName: string; role: "responsable" | "membre"; perms: number };
@@ -608,7 +688,7 @@ export const HolidayConfig = z
     country: z.enum(["FR", "aucun"]),
     alsaceMoselle: z.boolean(),
     disabled: z.array(z.string().max(40)).max(20),
-    custom: z.array(z.object({ date: CivilDate, label: z.string().trim().min(1).max(80) }).strict()).max(200),
+    custom: z.array(z.object({ date: CivilDate, label: SafeLine(80) }).strict()).max(200),
   })
   .strict();
 export type HolidayConfig = z.infer<typeof HolidayConfig>;

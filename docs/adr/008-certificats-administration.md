@@ -5,6 +5,12 @@
 Prolongée par l'[ADR-010](010-demande-de-certificat-ad-cs.md) (2026-11-30) : demande à l'AD CS, mode local, autorités de
 l'entreprise, champ `type` dans la demande (sans `type` : la demande décrite ici, inchangée).
 
+**Révisée le 2026-12-03 (v0.21.0, constats S-17, S-20, S-48 de l'audit de sécurité interne)** :
+- **Changement d'émetteur confirmé sur le serveur**, plus seulement dans l'interface : un autre émetteur (autre autorité, y compris sous le même nom : « même émetteur » est prouvé par la signature, le nouveau certificat doit être signé par une autorité de la chaîne en service), un changement de mode ou le passage au certificat local sont vérifiés par root puis **mis en attente** jusqu'à `sudo vaeom certificat-confirmer` (affiche avant / après : mode, émetteur, empreinte SHA-256, dates ; la confirmation est liée au texte affiché ; abandon après 24 h ou par `sudo vaeom certificat-annuler`). Interface : « En attente de confirmation sur le serveur ». Le renouvellement par la même autorité reste direct. La décision 3 ci-dessous (`confirmeEmetteur`) reste exigée, en plus.
+- **Ancienne clé sauvegardée** à chaque remplacement ou retrait : `/var/lib/vaeom-certs/sauvegardes/<instant>/` (root 0600, 5 gardées) : un administrateur web ne peut plus effacer la clé de l'entreprise.
+- **`caddy.env` déplacé** de `/etc/vaeom/caddy.env` vers `/etc/vaeom/caddy/caddy.env` (migration automatique par `install.sh`) : le composant n'écrit plus que dans `/etc/vaeom/caddy` au sein de `/etc/vaeom`. Il n'a plus accès à D-Bus ni au gestionnaire systemd : Caddy est rechargé par `caddy reload` (socket d'administration) au lieu de `systemctl reload caddy`.
+- **Déni de service** : 3 dépôts en 10 minutes au plus côté application (429) ; `sudo vaeom certificat-relancer` remet l'unité en service après une rafale (S-48). Analyse X.509 toujours faite en root (S-17 partiel, [EXCEPTIONS](../securite/EXCEPTIONS.md)). Tests : `certs-confirmation.test.ts`.
+
 Implémentation : `deploy/certs/verif.mjs` (validations 2 à 9, module sans dépendance partagé par root et l'application),
 `deploy/certs/vaeom-certs.mjs` (composant root), `deploy/systemd/vaeom-certs.{service,path}`, `deploy/install.sh`,
 `apps/server/src/certs.ts` (routes), `apps/web/src/pages/Certificate.tsx` (Administration → Certificat). Livrée en
@@ -101,14 +107,14 @@ Options **4 + 6**, avec un seul composant root partagé.
 5. **Correspondance** : clé publique du certificat feuille = clé publique dérivée de la clé privée.
 6. **Chaîne** : feuille en premier, chaque certificat signé par le suivant. Confiance du magasin système (`openssl verify`) : **avertissement** seulement (les autorités d'entreprise sont courantes).
 7. **Dates** : `notBefore` ≤ maintenant + 5 min ; `notAfter` > maintenant + 7 jours (refus d'un certificat quasi expiré) ; avertissement sous 30 jours.
-8. **Noms** : le SAN couvre `VAEOM_DOMAIN`, lu par root dans `/etc/vaeom/caddy.env` (**jamais** dans la demande) ; avertissement pour chaque `VAEOM_ALIASES` non couvert (comme `install.sh`).
+8. **Noms** : le SAN couvre `VAEOM_DOMAIN`, lu par root dans `/etc/vaeom/caddy/caddy.env` (**jamais** dans la demande) ; avertissement pour chaque `VAEOM_ALIASES` non couvert (comme `install.sh`).
 9. **Usage** : si `extendedKeyUsage` est présent, il contient `serverAuth` ; certificat feuille non-CA.
 - Outils : `node:crypto` (aucun programme externe pour l'analyse), sur les fichiers de la zone privée.
 
 ### Installation et retour arrière automatique
 1. Copie de la configuration en place dans `/etc/caddy/certs/precedent/` (`root:root` 0700).
 2. Écriture de `fullchain.pem.nouveau` et `key.pem.nouveau` (`root:caddy` 0640), `fsync`, puis renommage atomique sur `fullchain.pem` et `key.pem`.
-3. Si l'instance n'était pas en `VAEOM_TLS=fichiers`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy.env` prend la valeur **fixe** `/etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem` (aucune valeur venue de la demande ; ancienne ligne gardée pour le retour arrière).
+3. Si l'instance n'était pas en `VAEOM_TLS=fichiers`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy/caddy.env` prend la valeur **fixe** `/etc/caddy/certs/fullchain.pem /etc/caddy/certs/key.pem` (aucune valeur venue de la demande ; ancienne ligne gardée pour le retour arrière).
 4. `caddy validate` sur la configuration, puis `systemctl reload caddy`.
 5. Contrôles (30 s au plus) : `caddy.service` actif, et poignée de main TLS sur `127.0.0.1:443` avec SNI `VAEOM_DOMAIN` qui présente **l'empreinte du nouveau certificat**, puis `GET /healthz` en 200.
 6. Échec à n'importe quelle étape : remise des fichiers de `precedent/` (et des anciennes lignes `VAEOM_TLS` / `VAEOM_TLS_KEY`), rechargement, nouveau contrôle ; état `retour_arriere` avec la raison. Si même l'ancienne configuration ne repart pas : état `echec_critique`, journal en erreur, intervention console (`sudo vaeom certificat` ou `install.sh`).
@@ -122,7 +128,7 @@ Options **4 + 6**, avec un seul composant root partagé.
 - Suivre un lien symbolique, ou ouvrir un fichier de la zone d'attente autrement que par un nom fixe relatif au dossier ouvert.
 - Lire hors de la zone d'attente ce que la demande désignerait : la demande ne contient **aucun** chemin, nom de domaine, commande ni option.
 - Exécuter, interpréter ou passer à un shell un contenu déposé (pas d'`eval`, pas de `source`, pas de nom de fichier venu de l'extérieur dans une commande).
-- Écrire ailleurs que dans `/etc/caddy/certs`, `/var/lib/vaeom-certs`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy.env`, et effacer les fichiers fixes de la zone d'attente.
+- Écrire ailleurs que dans `/etc/caddy/certs`, `/var/lib/vaeom-certs`, les lignes `VAEOM_TLS` et `VAEOM_TLS_KEY` de `/etc/vaeom/caddy/caddy.env`, et effacer les fichiers fixes de la zone d'attente.
 - Exécuter du code de `/opt/vaeom` (écrit par l'updater).
 - Écrire la clé privée dans un journal, ou la laisser dans la zone d'attente après traitement.
 - Redémarrer autre chose que recharger `caddy.service`.

@@ -1,13 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Builder } from "../src/build.js";
 import type { Config } from "../src/config.js";
-import type { Git } from "../src/git.js";
+import { type Git, SignersError } from "../src/git.js";
 import type { Health } from "../src/health.js";
 import { PENDING_FILE, readPending, validPending, writePending } from "../src/pending.js";
 import type { Links } from "../src/release.js";
+import { copyTreeStrict } from "../src/release.js";
 import { latestAbove } from "../src/semver.js";
 import type { Systemd } from "../src/systemd.js";
 import { createUpdater } from "../src/updater.js";
@@ -25,6 +26,10 @@ describe("semver : saut de versions", () => {
 });
 
 const sha = (v: string) => v.replace(/\./g, "").padEnd(40, "a");
+const obj = (v: string) => v.replace(/\./g, "").padEnd(40, "b");
+/** Horloge des tests : traces « en-cours » datées de 5 min avant, tags publiés 100 h avant (au-delà des 72 h). */
+const NOW = Date.parse("2026-11-24T10:05:00.000Z");
+const OLD_TAG = NOW / 1000 - 100 * 3600;
 const rel = (v: string) => `${v}-${sha(v).slice(0, 7)}`;
 
 function writeRelease(dir: string, v: string) {
@@ -44,6 +49,16 @@ type Opts = {
   keep?: number;
   releases?: string[];
   slowExport?: Promise<void>;
+  /** Date de publication (secondes) du tag signé, par version (défaut : 100 h avant). */
+  tagDate?: Record<string, number>;
+  /** Versions dont la vérification (signature, nom, branche) échoue. */
+  badSig?: string[];
+  /** Objet du tag (S-42) renvoyé par la vérification, par version (défaut : stable). */
+  tagObject?: Record<string, string>;
+  /** Fichier des signataires absent : toute vérification échoue (SignersError). */
+  noSigners?: boolean;
+  /** Fichier d'état partagé (redémarrage simulé de l'updater). */
+  stateFile?: string;
   /** Version pointée par le lien au départ (défaut : current). */
   linkTo?: string;
   /** Contenu brut de en-cours.json déposé avant le démarrage de l'updater. */
@@ -57,10 +72,11 @@ type Opts = {
 function setup(o: Opts = {}) {
   const root = mkdtempSync(join(tmpdir(), "upd-"));
   const cfg = {
-    releasesDir: join(root, "releases"), currentLink: join(root, "releases", "courante"), buildDir: join(root, "build"),
-    stateFile: join(root, "etat.json"), appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthTimeoutSec: 1, keepReleases: o.keep ?? 3, autoUpdate: true,
-    installedDeployVersionFile: join(root, "deploy-version"),
+    releasesDir: join(root, "releases"), currentLink: join(root, "releases", "courante"), compileDir: join(root, "compil"),
+    stateFile: o.stateFile ?? join(root, "etat.json"), appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthTimeoutSec: 1, keepReleases: o.keep ?? 3, autoUpdate: true,
+    installedDeployVersionFile: join(root, "deploy-version"), autoDelayHours: 72,
   } as Config;
+  const tree = join(cfg.compileDir, "travail", "arbre");
   if (o.installedDeploy !== undefined) writeFileSync(cfg.installedDeployVersionFile, o.installedDeploy);
   // Données de l'application : l'updater ne doit jamais y toucher (aucun chemin vers elles dans sa configuration).
   const dataDir = join(root, "data");
@@ -85,34 +101,43 @@ function setup(o: Opts = {}) {
       link = t;
     },
   };
+  const verified: string[] = [];
   const git: Git = {
     fetch: async () => void calls.push("fetch"),
     versions: async () => o.tags ?? ["1.2.0", "1.3.0", "1.4.0"],
-    commitOf: async (v) => sha(v),
-    exportTo: async (s, dir) => {
+    verify: async (v) => {
+      verified.push(v);
+      if (o.noSigners) throw new SignersError("aucune clé de signature autorisée utilisable (absent) : relancez « sudo bash install.sh »");
+      if (o.badSig?.includes(v)) throw new Error(`signature du tag v${v} absente, invalide ou d'une clé non autorisée : refusé`);
+      return { version: v, tagObject: o.tagObject?.[v] ?? obj(v), commit: sha(v), date: o.tagDate?.[v] ?? OLD_TAG };
+    },
+    fileAt: async (_s, path) => {
+      if (path === "package.json") return JSON.stringify({ version: o.pkgVersion ?? "1.4.0" });
+      if (path === "deploy/DEPLOY_VERSION" && o.deployVersion !== undefined) return o.deployVersion;
+      throw new Error("git show : code 128 (absent)");
+    },
+    archiveTo: async (s, tar) => {
       calls.push(`export ${s.slice(0, 7)}`);
       await o.slowExport;
-      writeFileSync(join(dir, "package.json"), JSON.stringify({ version: o.pkgVersion ?? "1.4.0" }));
-      if (o.deployVersion !== undefined) {
-        mkdirSync(join(dir, "deploy"), { recursive: true });
-        writeFileSync(join(dir, "deploy", "DEPLOY_VERSION"), o.deployVersion);
-      }
+      writeFileSync(tar, "archive");
     },
   };
   const builder: Builder = {
     install: async () => void calls.push("npm ci"),
-    build: async (dir) => {
+    build: async () => {
       calls.push("npm run build");
       if (o.failBuild) throw new Error("npm run build : code 1 (erreur de compilation)");
-      for (const d of ["apps/server/dist", "apps/updater/dist", "apps/web/dist"]) mkdirSync(join(dir, d), { recursive: true });
+      for (const d of ["apps/server/dist", "apps/updater/dist", "apps/web/dist"]) mkdirSync(join(tree, d), { recursive: true });
       for (const f of ["apps/server/dist/server.mjs", "apps/server/dist/server.mjs.LEGAL.txt", "apps/server/dist/healthcheck.mjs", "apps/updater/dist/updater.mjs", "apps/web/dist/index.html"]) {
-        writeFileSync(join(dir, f), f);
+        writeFileSync(join(tree, f), f);
       }
     },
   };
   const systemd: Systemd = {
-    restart: async (u) => void calls.push(`restart ${u}`),
-    stop: async (u) => void calls.push(`stop ${u}`),
+    restart: async (u) => {
+      calls.push(`restart ${u}`);
+      if (o.failStart && request()) throw new Error("systemctl restart : code 1");
+    },
     start: async (u) => {
       calls.push(`start ${u}`);
       if (o.failStart) throw new Error("systemctl start : code 1");
@@ -127,8 +152,13 @@ function setup(o: Opts = {}) {
       if (!lenient && o.healthy === false) throw new Error("contrôle de santé en échec : réponse 503");
     },
   };
-  const up = createUpdater(cfg, { git, builder, systemd, health, links });
-  return { up, cfg, calls, root, dataDir, requestFile, request, pending, pendingFile, pendingAtSwitch, link: () => link && basename(link) };
+  let clock = NOW;
+  const up = createUpdater(cfg, { git, builder, systemd, health, links, now: () => clock });
+  const tar = join(cfg.compileDir, "source", "source.tar");
+  return {
+    up, cfg, calls, root, dataDir, requestFile, request, pending, pendingFile, pendingAtSwitch, tree, tar, verified, link: () => link && basename(link),
+    setClock: (t: number) => void (clock = t),
+  };
 }
 
 /** Instantané récursif (chemins + contenus) d'un dossier. */
@@ -141,7 +171,7 @@ function snapshot(dir: string): Record<string, string> {
   return out;
 }
 
-const touched = (calls: string[]) => calls.filter((c) => /^(lien|restart|stop|start)/.test(c));
+const touched = (calls: string[]) => calls.filter((c) => /^(lien|restart|start)/.test(c));
 
 describe("updater natif", () => {
   it("met à jour 1.2.0 -> 1.4.0 : compilation, bascule, redémarrage, santé, relance de l'updater", async () => {
@@ -156,7 +186,7 @@ describe("updater natif", () => {
     expect(readFileSync(join(dir, "REVISION"), "utf8").trim()).toBe(sha("1.4.0"));
     expect(readFileSync(join(dir, "updater.mjs"), "utf8")).toBe("apps/updater/dist/updater.mjs");
     expect(existsSync(join(dir, "server.mjs.LEGAL.txt"))).toBe(true);
-    expect(readdirSync(cfg.buildDir)).toEqual([]);
+    expect(existsSync(join(cfg.compileDir, "source", "source.tar"))).toBe(false);
     expect(s.history.at(-1)).toMatchObject({ from: "1.2.0", to: "1.4.0", result: "ok" });
   });
 
@@ -169,7 +199,7 @@ describe("updater natif", () => {
     expect(touched(calls)).toEqual([]);
     expect(link()).toBe(rel("1.2.0"));
     expect(readdirSync(cfg.releasesDir)).toEqual([rel("1.2.0")]);
-    expect(readdirSync(cfg.buildDir)).toEqual([]);
+    expect(existsSync(join(cfg.compileDir, "source", "source.tar"))).toBe(false);
     expect(s.failed).toContain("1.4.0");
   });
 
@@ -182,14 +212,15 @@ describe("updater natif", () => {
     expect(touched(calls)).toEqual([]);
   });
 
-  it("santé en échec : arrêt, demande de restauration, lien remis, relance, santé, demande retirée, rolled_back", async () => {
+  it("santé en échec : demande de restauration, lien remis, relance (sans arrêt, refusé par polkit), santé, demande retirée, rolled_back", async () => {
     const { up, calls, link, request, dataDir } = setup({ healthy: false });
     const before = snapshot(dataDir);
     const s = await up.apply();
     expect(s.phase).toBe("rolled_back");
     expect(s.message).toContain("retour à 1.2.0");
     expect(link()).toBe(rel("1.2.0"));
-    expect(calls.slice(-4)).toEqual(["stop vaeom.service", `lien ${rel("1.2.0")} (demande {"version":"1.4.0"})`, "start vaeom.service", "santé 1.2.0 souple"]);
+    expect(calls.slice(-3)).toEqual([`lien ${rel("1.2.0")} (demande {"version":"1.4.0"})`, "restart vaeom.service", "santé 1.2.0 souple"]);
+    expect(calls.some((c) => c.startsWith("stop"))).toBe(false);
     expect(request()).toBeNull();
     expect(calls).not.toContain("restart --no-block vaeom-maj.service");
     expect(s.current).toBe("1.2.0");
@@ -286,9 +317,12 @@ describe("updater natif", () => {
   it("aucun lien current : refus avant toute bascule", async () => {
     const { cfg, calls } = setup();
     const u2 = createUpdater(cfg, {
-      git: { fetch: async () => {}, versions: async () => ["1.4.0"], commitOf: async (v) => sha(v), exportTo: async () => {} },
+      git: {
+        fetch: async () => {}, versions: async () => ["1.4.0"], verify: async (v) => ({ version: v, tagObject: obj(v), commit: sha(v), date: OLD_TAG }),
+        fileAt: async () => JSON.stringify({ version: "1.4.0" }), archiveTo: async () => {},
+      },
       builder: { install: async () => {}, build: async () => {} },
-      systemd: { restart: async () => void calls.push("restart"), stop: async () => {}, start: async () => {}, restartLater: async () => {}, isFailed: async () => false, crashLooping: async () => false },
+      systemd: { restart: async () => void calls.push("restart"), start: async () => {}, restartLater: async () => {}, isFailed: async () => false, crashLooping: async () => false },
       health: { wait: async () => {} },
       links: { read: () => null, point: () => void calls.push("lien") },
     });
@@ -400,7 +434,7 @@ describe("trace en-cours.json (mise à jour interrompue)", () => {
     expect(s.phase).toBe("rolled_back");
     expect(s.message).toContain("Reprise");
     expect(calls).toEqual([
-      "start vaeom.service", "santé 1.4.0", "stop vaeom.service", `lien ${rel("1.2.0")} (demande {"version":"1.4.0"})`, "start vaeom.service", "santé 1.2.0 souple",
+      "start vaeom.service", "santé 1.4.0", `lien ${rel("1.2.0")} (demande {"version":"1.4.0"})`, "restart vaeom.service", "santé 1.2.0 souple",
     ]);
     expect(link()).toBe(rel("1.2.0"));
     expect(request()).toBeNull();
@@ -457,19 +491,173 @@ describe("trace en-cours.json (mise à jour interrompue)", () => {
   });
 });
 
-describe("BUILD_DIR vidé avant chaque compilation", () => {
-  it("restes d'une compilation interrompue supprimés, liens retirés sans être suivis", async () => {
-    const { up, cfg, root } = setup();
-    mkdirSync(join(cfg.buildDir, "1.3.0-reste", "apps"), { recursive: true });
-    writeFileSync(join(cfg.buildDir, "1.3.0-reste", "apps", "f"), "x");
-    writeFileSync(join(cfg.buildDir, "fichier"), "x");
-    const outside = join(root, "hors");
-    mkdirSync(outside);
-    writeFileSync(join(outside, "precieux"), "garder");
-    symlinkSync(outside, join(cfg.buildDir, "lien"), process.platform === "win32" ? "junction" : "dir");
+describe("chaîne de confiance des versions (S-01, S-42)", () => {
+  it("tag non vérifié (signature, nom, branche) : jamais compilé ; la plus haute version vérifiée est proposée", async () => {
+    const { up, calls, verified } = setup({ tags: ["1.2.0", "1.3.0", "1.4.0", "9.9.9"], badSig: ["9.9.9"], pkgVersion: "1.4.0" });
+    const c = await up.check();
+    expect(c.latest).toBe("1.4.0");
+    expect(c.message).toContain("v9.9.9");
+    expect(c.message).toContain("refusé");
+    expect(verified.slice(0, 2)).toEqual(["9.9.9", "1.4.0"]);
     const s = await up.apply();
     expect(s.phase).toBe("done");
-    expect(readdirSync(cfg.buildDir)).toEqual([]);
-    expect(readFileSync(join(outside, "precieux"), "utf8")).toBe("garder");
+    expect(calls).not.toContain(`export ${sha("9.9.9").slice(0, 7)}`);
+  });
+
+  it("bouton sur un tag qui ne se vérifie plus : refusé avant toute extraction", async () => {
+    const o: Opts = {};
+    const { up, calls } = setup(o);
+    await up.check();
+    o.badSig = ["1.4.0"];
+    const s = await up.apply();
+    expect(s.phase).toBe("error");
+    expect(s.message).toContain("signature");
+    expect(calls.some((c) => c.startsWith("export") || c.startsWith("npm"))).toBe(false);
+    expect(touched(calls)).toEqual([]);
+  });
+
+  it("fichier des signataires absent : vérification en erreur, message qui dit quoi faire, rien n'est proposé", async () => {
+    const { up, calls } = setup({ noSigners: true });
+    const c = await up.check();
+    expect(c.phase).toBe("error");
+    expect(c.message).toContain("install.sh");
+    expect(c.available).toBe(false);
+    expect((await up.apply()).phase).toBe("error");
+    expect(calls.some((x) => x.startsWith("export"))).toBe(false);
+  });
+
+  it("tag recréé ou déplacé (autre objet sous le même nom) : refusé, même après redémarrage de l'updater (mémoire sur disque)", async () => {
+    const o: Opts = {};
+    const first = setup(o);
+    await first.up.check();
+    const etat = JSON.parse(readFileSync(first.cfg.stateFile, "utf8")) as { tags: Record<string, string> };
+    expect(etat.tags["1.4.0"]).toBe(obj("1.4.0"));
+    // Redémarrage : nouvel updater sur le même fichier d'état ; le tag 1.4.0 désigne désormais un autre objet.
+    const second = setup({ stateFile: first.cfg.stateFile, tagObject: { "1.4.0": "c".repeat(40) } });
+    const c = await second.up.check();
+    expect(c.latest).toBe("1.3.0");
+    expect(c.message).toContain("recréé ou déplacé");
+    expect(second.verified).toContain("1.4.0");
+  });
+
+  it("état écrit de façon atomique (S-66) : aucun fichier temporaire, contenu relu et validé", async () => {
+    const { up, cfg } = setup();
+    await up.check();
+    expect(readdirSync(dirname(cfg.stateFile)).filter((n) => n.includes(".tmp"))).toEqual([]);
+    writeFileSync(cfg.stateFile, JSON.stringify({ history: [{ at: 1 }], failed: ["../x", "1.4.0"], tags: { "1.4.0": "pas-un-sha", "x": obj("1.0.0") } }));
+    const again = setup({ stateFile: cfg.stateFile });
+    expect(again.up.state.history).toEqual([]);
+    expect(again.up.state.failed).toEqual(["1.4.0"]);
+  });
+});
+
+describe("délai avant application automatique (S-21)", () => {
+  const H = 3600;
+  it("version publiée depuis moins de 72 h : proposée au bouton, jamais appliquée automatiquement", async () => {
+    const { up, calls, link } = setup({ tagDate: { "1.4.0": NOW / 1000 - 10 * H, "1.3.0": NOW / 1000 - 10 * H } });
+    const c = await up.check();
+    expect(c.latest).toBe("1.4.0");
+    expect(up.shouldAutoApply()).toBe(false);
+    expect(c.message).toContain("72 h");
+    const a = await up.apply({ auto: true });
+    expect(a.phase).toBe("available");
+    expect(touched(calls)).toEqual([]);
+    expect(link()).toBe(rel("1.2.0"));
+    // Bouton : immédiat.
+    expect((await up.apply()).phase).toBe("done");
+    expect(link()).toBe(rel("1.4.0"));
+  });
+
+  it("automatique : la plus haute version publiée depuis 72 h (1.3.0), pas la plus récente (1.4.0, 10 h)", async () => {
+    const { up, link } = setup({ pkgVersion: "1.3.0", tagDate: { "1.4.0": NOW / 1000 - 10 * H, "1.3.0": NOW / 1000 - 80 * H } });
+    await up.check();
+    expect(up.state.latest).toBe("1.4.0");
+    expect(up.shouldAutoApply()).toBe(true);
+    const s = await up.apply({ auto: true });
+    expect(s.phase).toBe("done");
+    expect(link()).toBe(rel("1.3.0"));
+  });
+
+  it("le délai se compte sur la date du tag signé : 72 h pile appliquée, date dans le futur jamais", async () => {
+    const a = setup({ tagDate: { "1.4.0": NOW / 1000 - 72 * H, "1.3.0": NOW / 1000 + 100 * H } });
+    await a.up.check();
+    expect(a.up.shouldAutoApply()).toBe(true);
+    const b = setup({ tags: ["1.2.0", "1.4.0"], tagDate: { "1.4.0": NOW / 1000 + 100 * H } });
+    await b.up.check();
+    expect(b.up.shouldAutoApply()).toBe(false);
+    expect((await b.up.apply({ auto: true })).phase).toBe("available");
+  });
+
+  it("la date est revérifiée au moment d'appliquer (pas seulement à la vérification)", async () => {
+    const o: Opts = {};
+    const { up, link } = setup(o);
+    await up.check();
+    expect(up.shouldAutoApply()).toBe(true);
+    o.tagDate = { "1.4.0": NOW / 1000 - H };
+    const s = await up.apply({ auto: true });
+    expect(s.phase).toBe("available");
+    expect(link()).toBe(rel("1.2.0"));
+  });
+});
+
+describe("reprise d'une trace ancienne (S-44)", () => {
+  it("trace de plus de 15 min, cible en échec : aucun retour arrière ni demande de restauration, intervention manuelle", async () => {
+    const { up, calls, request, link, pending } = setup({
+      releases: ["1.4.0"], linkTo: "1.4.0", healthy: false, pending: trace({ at: new Date(NOW - 16 * 60_000).toISOString() }),
+    });
+    const s = await up.resume();
+    expect(s.phase).toBe("error");
+    expect(s.message).toContain("plus de 15 min");
+    expect(calls).toEqual(["start vaeom.service", "santé 1.4.0"]);
+    expect(request()).toBeNull();
+    expect(link()).toBe(rel("1.4.0"));
+    expect(pending()).toBeNull();
+  });
+
+  it("trace datée dans le futur (horloge reculée) : traitée comme ancienne", async () => {
+    const { up, request } = setup({ releases: ["1.4.0"], linkTo: "1.4.0", healthy: false, pending: trace({ at: new Date(NOW + 10 * 60_000).toISOString() }) });
+    expect((await up.resume()).message).toContain("plus de 15 min");
+    expect(request()).toBeNull();
+  });
+
+  it("trace ancienne mais cible en bonne santé : validée normalement", async () => {
+    const { up } = setup({ releases: ["1.4.0"], linkTo: "1.4.0", pending: trace({ at: new Date(NOW - 3 * 86400_000).toISOString() }) });
+    expect((await up.resume()).phase).toBe("done");
+  });
+});
+
+describe("compilation isolée : sortie du compte de compilation (S-04)", () => {
+  it.skipIf(process.platform === "win32")("lien symbolique dans la sortie compilée : refusé, rien n'est basculé, rien n'est copié hors de l'arbre", async () => {
+    const { up, calls, cfg, root, tree, link } = setup();
+    const secret = join(root, "secret");
+    writeFileSync(secret, "NE PAS COPIER");
+    mkdirSync(join(tree, "apps", "web", "dist"), { recursive: true });
+    symlinkSync(secret, join(tree, "apps", "web", "dist", "fuite.txt"));
+    const s = await up.apply();
+    expect(s.phase).toBe("error");
+    expect(s.message).toContain("élément refusé");
+    expect(touched(calls)).toEqual([]);
+    expect(link()).toBe(rel("1.2.0"));
+    expect(readdirSync(cfg.releasesDir)).toEqual([rel("1.2.0")]);
+  });
+
+  it.skipIf(process.platform === "win32")("dossier de sortie remplacé par un lien : refusé", () => {
+    const base = mkdtempSync(join(tmpdir(), "arbre-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "ailleurs-"));
+    writeFileSync(join(elsewhere, "etat.json"), "{}");
+    mkdirSync(join(base, "apps", "server"), { recursive: true });
+    symlinkSync(elsewhere, join(base, "apps", "server", "dist"));
+    expect(() => copyTreeStrict(base, "apps/server/dist", join(base, "sortie"))).toThrow("lien refusé");
+  });
+
+  it.skipIf(process.platform === "win32")("arbre compilé (travail/arbre) remplacé par un lien : refusé, rien n'est lu au travers", () => {
+    const d = mkdtempSync(join(tmpdir(), "travail-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "ailleurs-"));
+    mkdirSync(join(elsewhere, "apps", "server", "dist"), { recursive: true });
+    writeFileSync(join(elsewhere, "apps", "server", "dist", "etat.json"), "{}");
+    symlinkSync(elsewhere, join(d, "arbre"));
+    const out = join(d, "sortie");
+    expect(() => copyTreeStrict(join(d, "arbre"), "apps/server/dist", out)).toThrow("lien refusé");
+    expect(existsSync(out)).toBe(false);
   });
 });

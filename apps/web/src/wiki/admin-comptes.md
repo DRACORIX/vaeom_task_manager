@@ -8,34 +8,38 @@
 2. **Créer** : l'identifiant (`prenom.nom`) et un **mot de passe temporaire** s'affichent **une seule fois**. Le bouton **Copier** les place dans le presse-papiers.
 3. Transmettez-les **en main propre ou par téléphone**, jamais par e-mail.
 
+Pendant **7 jours**, et tant que la personne n'a pas changé son mot de passe temporaire, vous ne pouvez ni l'ajouter ni l'inviter dans une équipe, ni lui donner des droits : vous connaissez son mot de passe. Un responsable de l'équipe l'invite. Même règle après une réinitialisation. Voir [Équipes](admin-equipes.md).
+
 ## Inscription libre
-L'encadré **Inscription libre** permet aux personnes de créer leur compte elles-mêmes depuis la page de connexion.
+L'encadré **Inscription libre** permet aux personnes de créer leur compte elles-mêmes depuis la page de connexion. Elle est **fermée par défaut** : ne l'ouvrez que si seules les personnes concernées peuvent joindre le serveur.
 - **Ouverte** : adapté si l'outil n'est accessible que depuis le réseau de l'entreprise.
 - **Fermée** : recommandé si l'outil est joignable depuis Internet.
 
 Protections actives dans tous les cas :
 - 5 inscriptions par heure et par adresse ;
 - un compte inscrit n'est jamais administrateur ;
+- les noms réservés (« Administrateur », « Support »…) sont refusés ;
+- la réponse est la même que l'adresse e-mail soit déjà utilisée ou non (le compte est alors créé sans adresse) ;
 - chaque inscription est journalisée.
 
 ## Rechercher
 La recherche porte sur le nom, le prénom, l'identifiant et l'e-mail, avec 25 comptes par page.
 
-## Désactiver, réactiver, déverrouiller
+## Désactiver, réactiver, lever un ralentissement
 Dans la liste, à droite de chaque compte :
-- **Désactiver** (cercle barré), après confirmation : la personne est déconnectée de partout, ne peut plus se connecter (« Compte désactivé : contactez un administrateur ») et ses invitations en attente sont retirées. Ses tâches restent intactes. Vous ne pouvez pas désactiver votre propre compte ni le dernier administrateur actif.
+- **Désactiver** (cercle barré), après confirmation : la personne est déconnectée de partout, ne peut plus se connecter (elle voit « Identifiants invalides », comme pour une erreur de saisie) et ses invitations en attente sont retirées. Ses tâches restent intactes. Vous ne pouvez désactiver ni votre propre compte, ni le dernier administrateur actif, ni l'**administrateur local** (compte de secours).
 - **Réactiver** : le compte refonctionne, avec le même mot de passe.
-- **Déverrouiller** (cadenas ouvert) : après 10 échecs de connexion, un compte est **verrouillé** 15 minutes ; le bouton lève ce verrou tout de suite.
+- **Déverrouiller** (cadenas ouvert) : les comptes ne sont plus verrouillés. Après **5 échecs en 15 minutes** depuis une même adresse, les essais suivants **depuis cette adresse** sont **ralentis** (30 s, 1 min… jusqu'à 15 min) ; la personne qui se connecte depuis un autre poste ou réseau n'est pas gênée. La mention **ralenti** apparaît à côté du nom ; le bouton lève tout de suite ce ralentissement. Sinon, il cesse seul en 15 minutes au plus.
 
 Toutes ces actions sont inscrites au **Journal**.
 
 ## Mot de passe oublié : réinitialiser
-Bouton **clé** sur la ligne du compte, puis **Réinitialiser** : un **mot de passe temporaire** s'affiche une seule fois (bouton **Copier**). Les sessions de la personne sont fermées et le compte est déverrouillé. À sa connexion, elle doit **choisir un nouveau mot de passe** avant tout le reste. La mention **temporaire** reste à côté de son nom jusque-là.
+Bouton **clé** sur la ligne du compte, puis **Réinitialiser** : un **mot de passe temporaire** s'affiche une seule fois (bouton **Copier**). Les sessions de la personne sont fermées et sa **double authentification** est retirée (elle pourra la réactiver). À sa connexion, elle doit **choisir un nouveau mot de passe** avant tout le reste. La mention **temporaire** reste à côté de son nom jusque-là.
 
 Impossible sur votre propre compte (passez par **Compte**) et sur l'**administrateur local** (clé de récupération, commande `reset-admin` : voir [Serveur : secours et sauvegardes](admin-serveur.md)).
 
 ## Exporter les données d'un compte
-Bouton **flèche vers le bas** : fichier JSON avec le profil, les préférences, les étiquettes, les tâches dont la personne est l'auteur (avec rappels), ses absences et ses demandes de support. Jamais de mot de passe ni de donnée d'une autre personne. L'export est inscrit au **Journal**.
+Bouton **flèche vers le bas** : fichier JSON avec le profil, les préférences, les étiquettes, les tâches **personnelles** dont la personne est l'auteur (avec rappels), ses absences et ses demandes de support. Ses tâches d'**équipe** et ses attributions n'y figurent que par leurs numéros : l'administration ne lit pas le contenu des équipes (la personne, elle, exporte tout depuis **Mon compte**). Jamais de mot de passe ni de donnée d'une autre personne. L'export est inscrit au **Journal**.
 
 ## Supprimer un compte
 Bouton **corbeille**. La fenêtre indique ce que la suppression emporte :

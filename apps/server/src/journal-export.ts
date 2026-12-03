@@ -124,7 +124,8 @@ export async function journalExportRoutes(app: FastifyInstance, db: Db, journal:
   let running = false; // un seul export à la fois sur l'instance
 
   // Pas de HEAD automatique (Fastify en crée un pour chaque GET) : il ferait tout le travail, l'audit et prendrait le verrou.
-  app.get("/api/admin/journal/export", { config: { role: "admin" }, exposeHeadRoute: false }, async (req, reply) => {
+  // Lecture coûteuse (tout un intervalle du journal) : débit propre, plus strict que la limite générale (S-06).
+  app.get("/api/admin/journal/export", { config: { role: "admin", rateLimit: { max: 60, timeWindow: "1 minute" } }, exposeHeadRoute: false }, async (req, reply) => {
     const f = parse(ExportFilters, req.query);
     // Bornes de dates : pas avant 2000, pas au-delà de demain ; sans fin donnée, l'instant de la demande (instantané stable).
     const nowIso = new Date().toISOString();

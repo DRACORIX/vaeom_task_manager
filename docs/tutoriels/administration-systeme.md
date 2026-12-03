@@ -6,14 +6,15 @@ Ce guide s'adresse à la personne qui gère le serveur Ubuntu. Toutes les comman
 |---|---|
 | Installer l'outil | 1. Installation |
 | Récupérer les identifiants administrateur | 2. Premier accès |
-| Mot de passe admin perdu, admin verrouillé | 3.1 `reset-admin` |
-| Mot de passe d'un utilisateur perdu, utilisateur verrouillé | 3.2 `reset-mdp` |
+| Mot de passe admin perdu, admin désactivé, double authentification perdue | 3.1 `reset-admin` |
+| Mot de passe d'un utilisateur perdu, double authentification perdue | 3.2 `reset-mdp` |
+| Confirmer un changement de certificat | 1. « Changer le certificat depuis l'interface » |
 | Sauvegarder, restaurer | 5. Sauvegarde |
 | Mettre à jour | 6. Mises à jour ; pas à pas : [mise-a-jour.md](mise-a-jour.md) |
 | Renouveler ou changer le certificat HTTPS | 1. « Changer le certificat depuis l'interface » |
 | Panne | 8. Dépannage |
 
-La commande d'administration `vaeom` est installée dans `/usr/local/bin/vaeom` (`vaeom aide` liste les commandes). Elle se relance elle-même avec `sudo` si besoin, et exécute l'application sous le compte `vaeom`, avec la même configuration que le service (dans un nouveau pseudo-terminal : le terminal de root n'est jamais transmis au compte `vaeom`).
+La commande d'administration `vaeom` est installée dans `/usr/local/bin/vaeom` (`vaeom aide` liste les commandes). Elle se relance elle-même avec `sudo` si besoin, et exécute l'application sous le compte `vaeom` par `systemd-run`, avec le même bac à sable et la même configuration que le service (depuis la v0.21.0 ; le terminal de root n'est jamais transmis au compte `vaeom`, et ce qu'il affiche est débarrassé des caractères de contrôle).
 
 ---
 
@@ -24,20 +25,22 @@ La commande d'administration `vaeom` est installée dans `/usr/local/bin/vaeom` 
 En résumé :
 - Ubuntu Server 24.04 ou 26.04 (amd64 ou arm64), 2 Go de RAM au minimum (4 Go conseillés), 10 Go de disque.
 - **443/TCP** joignable par les postes (seul port exposé), SSH pour l'administration.
-- `install.sh` installe Node.js 26 et Caddy, crée les comptes `vaeom` et `vaeom-maj`, vérifie l'accès au dépôt public (HTTPS vers `github.com`, sans identifiant), compile la version, démarre les services et affiche les identifiants.
+- **Vérifiez `install.sh` avant de le lancer** (signature `install.sh.sig`, empreinte de la clé reçue hors GitHub) : [MISE-A-JOUR.md](../MISE-A-JOUR.md), « Vérifier install.sh ».
+- `install.sh` installe Node.js 26 et Caddy (clés APT vérifiées par empreinte, mises à jour automatiques), crée les comptes `vaeom`, `vaeom-maj` et `vaeom-compil`, vérifie l'accès au dépôt public (HTTPS vers `github.com`, sans identifiant), vérifie la **signature** du tag, compile la version dans les unités isolées, démarre les services et affiche les identifiants.
 
 ### Services
 | Service | Compte | Rôle | Écoute | Écrit dans |
 |---|---|---|---|---|
 | `vaeom.service` | `vaeom` | Application | `127.0.0.1:8080` | `/var/lib/vaeom`, et la seule zone d'attente du certificat `/var/lib/vaeom-certs/attente` (`/etc/caddy/certs`, `/var/lib/vaeom-certs/travail` et `/var/lib/vaeom-certs/demande-ad` lui sont inaccessibles) |
-| `vaeom-maj.service` | `vaeom-maj` | Mises à jour | `127.0.0.1:8081` | `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj` (jamais les données) |
+| `vaeom-maj.service` | `vaeom-maj` | Mises à jour (vérification de la signature, bascule, retour arrière) | socket `/run/vaeom-maj/updater.sock` et `127.0.0.1:8081` | `/opt/vaeom/releases`, `/opt/vaeom/repo`, `/var/lib/vaeom-maj`, `/var/lib/vaeom-compil/source` (jamais les données) |
+| `vaeom-dependances.service`, `vaeom-compilation.service` | `vaeom-compil` | Compilation isolée d'une version (dépendances, puis compilation **sans réseau**), lancée par l'updater ou `install.sh` | aucune | `/var/lib/vaeom-compil` (vidé à chaque compilation) |
 | `caddy.service` | `caddy` | HTTPS | `443/TCP` | son stockage (`/var/lib/caddy`) |
-| `vaeom-certs.service` (+ `.path`, `.timer`) | root (durci) | Installe un certificat déposé depuis l'interface, crée et garde la clé d'une demande à l'AD, passe au certificat local, gère les autorités de l'entreprise, à la demande ; au démarrage de la machine, reprend un traitement interrompu (configuration d'avant restaurée) ; chaque jour, relevé et expiration d'une demande à l'AD (30 jours) | aucun (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy.env` |
+| `vaeom-certs.service` (+ `.path`, `.timer`) | root (durci) | Installe un certificat déposé depuis l'interface, crée et garde la clé d'une demande à l'AD, passe au certificat local, gère les autorités de l'entreprise, à la demande ; au démarrage de la machine, reprend un traitement interrompu (configuration d'avant restaurée) ; chaque jour, relevé et expiration d'une demande à l'AD (30 jours) | aucun (contrôle sur `127.0.0.1:443`) | `/etc/caddy/certs`, `/var/lib/vaeom-certs`, lignes `VAEOM_TLS*` de `/etc/vaeom/caddy/caddy.env` |
 
-Les deux comptes n'ont aucun groupe commun : `vaeom-maj` n'accède pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
+Les comptes n'ont aucun groupe commun : `vaeom-maj` et `vaeom-compil` n'accèdent pas à `/var/lib/vaeom`. Arborescence complète et droits : [INSTALLATION.md, section 9](../INSTALLATION.md).
 
 ### Relancer le script
-Relancer `sudo bash install.sh` sur une installation existante **conserve** la configuration, le jeton et les données. C'est la procédure pour : changer d'adresse (`VAEOM_DOMAIN=…`), de certificat (`VAEOM_TLS=…`, `VAEOM_CERT=…`), d'autres adresses (`VAEOM_ALIASES=…`), et appliquer une évolution des fichiers d'installation (unités, Caddyfile, polkit, commande `vaeom`, composant root du certificat) indiquée dans les notes de version. **v0.18.0** l'exige une fois : installation du composant `vaeom-certs` et nouvelle version de `vaeom.service`.
+Relancer `sudo bash install.sh` sur une installation existante **conserve** la configuration, le jeton et les données. C'est la procédure pour : changer d'adresse (`VAEOM_DOMAIN=…`), de certificat (`VAEOM_TLS=…`, `VAEOM_CERT=…`), d'autres adresses (`VAEOM_ALIASES=…`), et appliquer une évolution des fichiers d'installation (unités, Caddyfile, polkit, commande `vaeom`, composant root du certificat) indiquée dans les notes de version. **v0.18.0** l'exige une fois : installation du composant `vaeom-certs` et nouvelle version de `vaeom.service`. **v0.21.0** aussi : clés de signature, compilation isolée, `caddy.env` déplacé dans `/etc/vaeom/caddy/` (fait par le script).
 
 ### Certificat `internal`
 Les navigateurs afficheront un avertissement tant que l'autorité racine de Caddy n'est pas installée sur les postes. Pour l'exporter :
@@ -58,7 +61,13 @@ Un **administrateur** (pas un sous-administrateur) change le certificat sans SSH
 1. **Déposer** les fichiers PEM (glisser-déposer ou *Choisir des fichiers…*) : certificat, clé privée **non chiffrée**, chaîne intermédiaire (ou une chaîne complète dans un seul fichier). Le rôle de chaque fichier est reconnu à son contenu. PFX / PKCS#12 : refusé, convertir d'abord en PEM (`openssl pkcs12 -in f.pfx -nokeys -out certificat.pem` puis `openssl pkcs12 -in f.pfx -nocerts -nodes -out cle.pem`).
 2. **Aperçu** : sujet, noms couverts (SAN), émetteur, dates, empreinte SHA-256, chaîne, avertissements. Refus immédiat si la clé ne correspond pas, si le SAN ne couvre pas l'adresse officielle, s'il reste moins de 7 jours de validité, si l'algorithme est faible (RSA < 2048, SHA-1, MD5), si le certificat est une autorité ou n'est pas prévu pour un serveur (`serverAuth`). Avertissement sous 30 jours de validité, pour une autre adresse non couverte, ou une autorité inconnue du serveur (normal pour une autorité d'entreprise).
 3. **Confirmer** si l'**émetteur change** (autre autorité que le certificat actuel) ou si l'installation passe du mode `internal` / Let's Encrypt au certificat fourni (il ne sera alors plus renouvelé automatiquement). Le bouton *Installer* s'active après un compte à rebours de 5 s.
-4. **Suivi** : la page suit l'état en direct. Le composant root (déclenché par `vaeom-certs.path`) **revérifie tout**, installe les fichiers (`root:caddy` 0640), recharge Caddy, puis contrôle que `127.0.0.1:443` présente bien la nouvelle empreinte et que `/healthz` répond. Résultats possibles : *installé*, *refusé* (raison affichée, rien n'a changé), *retour arrière* (ancien certificat et ancienne configuration remis automatiquement), *échec critique* (même l'ancienne configuration ne repart pas : intervenir en console).
+4. **Changement d'émetteur : confirmation sur le serveur** (depuis la v0.21.0). Un certificat d'une autre autorité, un changement de mode ou le passage au certificat local sont vérifiés, puis attendent une confirmation en SSH ; la page affiche « En attente de confirmation sur le serveur » :
+   ```bash
+   sudo vaeom certificat-confirmer   # affiche avant / après (émetteur, empreinte SHA-256, dates), puis demande « oui »
+   sudo vaeom certificat-annuler     # abandonne le changement (rien ne change)
+   ```
+   Sans confirmation sous 24 heures, le changement est abandonné. Le renouvellement par la même autorité ne demande rien. L'ancienne clé est gardée dans `/var/lib/vaeom-certs/sauvegardes/` (root, 5 gardées). Après trop de dépôts rapprochés (3 en 10 minutes côté application), `sudo vaeom certificat-relancer` remet le composant en route. Détails : [INSTALLATION.md](../INSTALLATION.md), section 6 quater.
+5. **Suivi** : la page suit l'état en direct. Le composant root (déclenché par `vaeom-certs.path`) **revérifie tout**, installe les fichiers (`root:caddy` 0640), recharge Caddy, puis contrôle que `127.0.0.1:443` présente bien la nouvelle empreinte et que `/healthz` répond. Résultats possibles : *installé*, *refusé* (raison affichée, rien n'a changé), *retour arrière* (ancien certificat et ancienne configuration remis automatiquement), *échec critique* (même l'ancienne configuration ne repart pas : intervenir en console).
 
 **Affichage selon le mode** : en mode local et Let's Encrypt, la page indique « Renouvelé automatiquement » et « Aucune action nécessaire », sans compte à rebours (le certificat local ne vit que 12 heures, c'est normal) ; elle donne la validité de l'**autorité racine de Caddy** (celle à installer sur les postes). Une alerte n'apparaît que si le certificat présenté est réellement expiré. En mode « certificat fourni », le compte à rebours passe en rouge sous 30 jours, toujours avec une icône et « Expire bientôt ».
 
@@ -89,30 +98,33 @@ Détails : [`premier-acces.md`](premier-acces.md).
 
 ---
 
-## 3. Mots de passe et comptes verrouillés
+## 3. Mots de passe, connexions ralenties, double authentification
 
-### Verrouillage automatique
-Au bout de **10 échecs de connexion**, le compte est verrouillé pendant **15 minutes** : attendre suffit. Chaque échec et chaque verrouillage est journalisé.
+### Ralentissement automatique (depuis la v0.21.0)
+Il n'y a plus de verrouillage de compte (un tiers pouvait s'en servir pour bloquer quelqu'un). Après **5 échecs en 15 minutes** depuis une même adresse (IPv4, ou bloc /48 en IPv6), chaque nouvel essai **depuis cette adresse** attend : 30 s, 1 min, et ainsi de suite jusqu'à 15 min. La personne qui se connecte depuis un autre appareil ou réseau n'est pas gênée. Au-delà de 50 échecs sur un même compte (attaque répartie), une adresse qui a déjà échoué n'a plus qu'un essai. Attendre suffit ; **Déverrouiller** (Administration → Utilisateurs, mention « ralenti ») lève le ralentissement. Chaque échec est journalisé, et les rafales aussi (`auth.rafale`). Les compteurs sont en mémoire : un redémarrage de l'application les remet à zéro.
+
+### Double authentification
+Facultative, chaque personne l'active dans *Mon compte* (application d'authentification et 10 codes de secours). Téléphone et codes de secours perdus : réinitialiser le mot de passe (interface, `reset-mdp`, ou `reset-admin` pour l'admin local) retire aussi la double authentification ; la personne la réactive ensuite.
 
 ### 3.1 Admin local : `reset-admin`
-À utiliser si le mot de passe administrateur est perdu, ou si le compte est verrouillé et qu'on ne peut pas attendre.
+À utiliser si le mot de passe administrateur est perdu, si sa double authentification est perdue, ou si le compte a été désactivé (avant la v0.21.0, un autre administrateur pouvait le désactiver ; ce n'est plus possible).
 ```bash
 sudo vaeom reset-admin
 ```
 1. Collez la clé de récupération (rien ne s'affiche), puis appuyez sur Entrée. La casse, les tirets et les espaces sont ignorés.
    - La clé est lue au clavier, jamais en argument : elle n'apparaît donc ni dans l'historique du shell ni dans la liste des processus.
 2. La commande affiche un **nouveau mot de passe** et une **nouvelle clé de récupération**. **L'ancienne clé ne fonctionne plus.**
-3. Les sessions de l'admin sont fermées et le compte est déverrouillé.
+3. Les sessions de l'admin sont fermées ; le compte est **réactivé** et sa **double authentification retirée**. Un ralentissement en cours (compteurs en mémoire de l'application) n'est pas levé par la console : il cesse seul en 15 minutes au plus.
 4. Remplacez l'ancienne clé dans le gestionnaire de mots de passe.
 
 Une clé fausse affiche « Clé invalide. Tentative journalisée. » et ne change rien.
 
 ### 3.2 Autres comptes : `reset-mdp`
-À utiliser pour un utilisateur ou un sous-admin qui a oublié son mot de passe ou dont le compte est verrouillé.
+À utiliser pour un utilisateur ou un sous-admin qui a oublié son mot de passe ou perdu sa double authentification.
 ```bash
 sudo vaeom reset-mdp <identifiant>
 ```
-- Résultat : un **mot de passe temporaire** s'affiche, le compte est déverrouillé et ses sessions sont fermées.
+- Résultat : un **mot de passe temporaire** s'affiche, ses sessions sont fermées et sa **double authentification retirée**.
 - Transmettez le mot de passe par un canal sûr : en main propre ou par téléphone, **jamais par e-mail ou messagerie**. La personne doit le remplacer à sa prochaine connexion (écran imposé, depuis la v0.7.0).
 - Refusé pour l'admin local, qui passe par `reset-admin` et sa clé.
 - Un administrateur peut aussi créer un compte depuis l'interface (Administration → Utilisateurs), voir [`comptes-utilisateurs.md`](comptes-utilisateurs.md). Depuis la v0.7.0, un administrateur réinitialise aussi un mot de passe depuis l'interface (bouton clé) ; cette commande reste le recours si plus aucun administrateur ne peut se connecter.
@@ -133,12 +145,12 @@ Il n'y a aucune porte dérobée, par conception. Deux solutions :
 ---
 
 ## 4. Journal d'audit
-- **Dans l'interface** : Admin → Audit (connexions, échecs, verrouillages, réinitialisations, mises à jour).
+- **Dans l'interface** : Admin → Audit (connexions, échecs, rafales d'échecs, réinitialisations, mises à jour).
 - Les actions faites en console (`reset-admin`, `reset-mdp`) y apparaissent avec l'adresse `local` et le détail « console serveur ».
 - Conservation : 365 jours (purge au démarrage du serveur).
-- **Journal des requêtes** (Admin → Journal → onglet Requêtes) : chaque requête HTTP (route paramétrée, statut, durée, compte, IP, taille), plus les connexions, échecs, verrouillages et déconnexions. Base séparée `/var/lib/vaeom/journal.db` (WAL, 0640), écrite par lots d'au plus 500 lignes chaque seconde hors du traitement des requêtes. Rétention : `JOURNAL_RETENTION_DAYS` (90 jours par défaut, 1 à 365) **et** `JOURNAL_MAX_ROWS` lignes par table (2 000 000 par défaut, environ 250 Mo), purge complète par plages toutes les 10 minutes. Taille plafonnée : `JOURNAL_MAX_MB` (512 Mio par défaut, 16 à 65 536) ; une fois plein, les plus anciennes lignes sont purgées : le journal ne remplit jamais le disque. Si c'est le disque qui est plein (journal loin de son plafond), rien n'est supprimé : les entrées sont perdues et comptées (`journal.pertes`). Les réponses 429 (limite de débit) répétées d'une même adresse sont regroupées : la première est journalisée, les suivantes sont comptées (événement `journal.429_regroupees`, une ligne par adresse et par minute). Échec de connexion : l'identifiant tenté n'est conservé que s'il désigne un compte existant, sinon « (inconnu) » (un identifiant inconnu peut être un mot de passe saisi dans le mauvais champ). Réglages facultatifs dans `/etc/vaeom/vaeom.env`, puis `sudo systemctl restart vaeom`. Un `journal.db` illisible ou d'une version plus récente est renommé `journal.db.<horodatage>.ecarte` et un journal neuf est créé : l'application démarre toujours.
+- **Journal des requêtes** (Admin → Journal → onglet Requêtes) : chaque requête HTTP (route paramétrée, statut, durée, compte, IP, taille), plus les connexions, échecs, rafales et déconnexions. Base séparée `/var/lib/vaeom/journal.db` (WAL, 0640), écrite par lots d'au plus 500 lignes chaque seconde hors du traitement des requêtes. Rétention : `JOURNAL_RETENTION_DAYS` (90 jours par défaut, 1 à 365) **et** `JOURNAL_MAX_ROWS` lignes par table (2 000 000 par défaut, environ 250 Mo), purge complète par plages toutes les 10 minutes. Taille plafonnée : `JOURNAL_MAX_MB` (512 Mio par défaut, 16 à 65 536) ; une fois plein, les plus anciennes lignes sont purgées : le journal ne remplit jamais le disque. Si c'est le disque qui est plein (journal loin de son plafond), rien n'est supprimé : les entrées sont perdues et comptées (`journal.pertes`). Les réponses 429 (limite de débit) répétées d'une même adresse sont regroupées : la première est journalisée, les suivantes sont comptées (événement `journal.429_regroupees`, une ligne par adresse et par minute). Depuis la v0.21.0, les rejets anonymes (401, 404 sans session) sont regroupés de la même façon : une inondation ne chasse plus les traces anciennes. Échec de connexion : l'identifiant tenté n'est conservé que s'il désigne un compte existant, sinon « (inconnu) » (un identifiant inconnu peut être un mot de passe saisi dans le mauvais champ). Réglages facultatifs dans `/etc/vaeom/vaeom.env`, puis `sudo systemctl restart vaeom`. Un `journal.db` illisible ou d'une version plus récente est renommé `journal.db.<horodatage>.ecarte` et un journal neuf est créé : l'application démarre toujours.
 - **Export du journal en CSV ou en JSON** (Admin → Journal, **administrateur** seulement ; le sous-administrateur consulte sans exporter) : choix du format à côté du bouton **Exporter** ; onglet Requêtes, l'export reprend les filtres affichés ; onglet Événements, **Exporter les événements (CSV ou JSON)** a ses propres filtres (période, compte, IP, type d'événement). Route `GET /api/admin/journal/export?source=requetes|evenements&format=csv|json&du=&au=&utilisateur=&ip=&methode=&statut=&route=&action=` (`format` : `csv` par défaut) (paramètres stricts : `methode`, `statut`, `route` réservés aux requêtes, `action` aux événements ; dates ISO avec fuseau, de l'an 2000 à demain ; `route` = texte simple commençant par `/`, comparé tel quel). Fichier `vaeom-journal-<source>-<AAAAMMJJ-HHMMSS>.csv` : UTF-8 avec BOM, séparateur `;`, fins de ligne CRLF, dates en UTC ; texte toujours entre guillemets ; cellules commençant par `=`, `+`, `-`, `@`, tabulation ou retour chariot, ou dont un segment après « , » ou « ; » commence par `=`, `+`, `-`, `@`, préfixées d'une apostrophe (pas de formule exécutée par le tableur, même s'il découpe sur la virgule). Pas de route `HEAD` (`exposeHeadRoute: false` : 404). Limites : **100 000 lignes** (413 avant tout envoi : resserrer les filtres), **120 s** (le fichier se termine alors par une ligne « Export interrompu »), **un export à la fois** par instance (429). Lecture en flux par pages de 1 000 lignes servies par les index, jamais tout le résultat en mémoire ; un client qui ne lit plus est coupé (le verrou de l'export est alors rendu). **JSON** (depuis la v0.18.0) : fichier `vaeom-journal-<source>-<AAAAMMJJ-HHMMSS>.json`, `application/json`, sans BOM ; tableau d'objets écrit en flux (mêmes pages, mêmes limites), chaque objet passé par `JSON.stringify` (fichier valide quelles que soient les valeurs) ; dates ISO 8601 en UTC ; pas de neutralisation de formules (aucun tableur en jeu). Champs des requêtes : `date`, `methode`, `route`, `statut`, `dureeMs`, `identifiant`, `nom`, `ip`, `taille` ; des événements : `date`, `evenement`, `identifiant`, `nom`, `identifiantSaisi`, `ip`, `detail` (`identifiant` et `nom` à `null` sans compte). Export interrompu à 120 s : dernier objet `{"interrompu": true, "message": "Export interrompu : …"}`, puis le tableau est refermé. Chaque export est journalisé (`journal.export` : source, nombre de lignes, format, filtres). `journal.db` est au **schéma 3** depuis la v0.17.0 (index `events(action, at)`, créé seul au premier démarrage).
-- **Temps réel** (`GET /api/events`) : un seul flux par navigateur (les onglets se le partagent) ; au plus `EVENTS_MAX_PER_USER` connexions par personne (5 par défaut, refus 429 au-delà pour une autre session ; pour la même session, la plus ancienne connexion est remplacée) et `EVENTS_MAX_TOTAL` pour l'instance (2000 par défaut, 6000 au plus : chaque flux occupe un descripteur de fichier, sous `LimitNOFILE=8192` dans `vaeom.service` ; relever les deux ensemble). Le flux ne prolonge pas la session ; il est fermé à la déconnexion, à l'expiration, à une nouvelle connexion depuis le navigateur, à la désactivation ou la suppression du compte, pas par un verrouillage (échecs de connexion d'un tiers). `systemctl reload caddy` ferme les flux au bout de 10 s (`grace_period`) ; les navigateurs se reconnectent seuls.
+- **Temps réel** (`GET /api/events`) : un seul flux par navigateur (les onglets se le partagent) ; au plus `EVENTS_MAX_PER_USER` connexions par personne (5 par défaut, refus 429 au-delà pour une autre session ; pour la même session, la plus ancienne connexion est remplacée) et `EVENTS_MAX_TOTAL` pour l'instance (2000 par défaut, 6000 au plus : chaque flux occupe un descripteur de fichier, sous `LimitNOFILE=8192` dans `vaeom.service` ; relever les deux ensemble). Le flux ne prolonge pas la session ; il est fermé à la déconnexion, à l'expiration, à une nouvelle connexion depuis le navigateur, à la désactivation ou la suppression du compte, pas par un ralentissement (échecs de connexion d'un tiers). Un changement de mot de passe ferme toutes les sessions de la personne (une nouvelle est ouverte pour l'appareil qui l'a changé). `systemctl reload caddy` ferme les flux au bout de 10 s (`grace_period`) ; les navigateurs se reconnectent seuls.
 - **Temps réel, côté navigateur** (v0.19.1) : un onglet en arrière-plan note ce qu'il faudra relire et le relit à son retour (seulement ce qui est affiché) ; la cloche ne s'interroge plus qu'en filet, toutes les 5 minutes ; les rappels restent relus chaque minute. Le flux commence par la version du serveur : après une mise à jour, les pages ouvertes affichent « Nouvelle version installée ». Flux refusé (429, 503) ou trois échecs de suite : mention « Temps réel indisponible » sous le numéro de version, jusqu'à la reconnexion. Liste de ce qui se met à jour en direct : aide en ligne, page « Journal et export » (`apps/web/src/wiki/admin-journal.md`).
 - **Limite de débit** (v0.19.1) : 300 requêtes par minute **par compte** quand la requête porte une session valide, sinon par adresse IP (IPv6 regroupée par /64). Des collègues derrière la même adresse (NAT, mandataire) ne se partagent donc plus le quota. Gardent une limite par adresse IP : connexion et changement de mot de passe, inscription, invitation de partage de calendrier, ouverture de ticket de support. Dépassement : réponse 429, regroupée dans le journal (`journal.429_regroupees`).
 - Journaux techniques des services : `sudo vaeom journaux app`, `maj`, `caddy` ou `certs` (journald).
@@ -191,13 +203,14 @@ Depuis la v0.19.1 : toutes les migrations d'une mise à jour passent ou échouen
 
 ## 6. Mises à jour
 - **Manuelles** : dans l'interface, Mises à jour → Vérifier → Mettre à jour. En console : `sudo vaeom maj-verifier` (vérifier), `sudo vaeom maj-etat` (suivre).
-- **Automatiques** si `AUTO_UPDATE=true` : au démarrage de l'updater, puis toutes les 6 heures. L'outil passe directement à la dernière version publiée (tag `vX.Y.Z`), sans étape intermédiaire.
-- **Fonctionnement** : récupération du tag sur le dépôt public (HTTPS, sans identifiant), compilation sur le serveur (3 à 10 minutes, application en service pendant ce temps), bascule atomique, contrôle de santé.
+- **Automatiques** si `AUTO_UPDATE=true` : au démarrage de l'updater, puis toutes les 6 heures. L'outil passe directement à la dernière version publiée (tag `vX.Y.Z`), sans étape intermédiaire, **72 heures au moins après la date signée du tag** (depuis la v0.21.0 ; le bouton, lui, est immédiat).
+- **Signature** (depuis la v0.21.0) : seul un tag signé par une clé autorisée (`/etc/vaeom/signataires-autorises`, posé par `install.sh`) est installé ; les versions antérieures, non signées, ne sont plus applicables.
+- **Fonctionnement** : récupération du tag sur le dépôt public (HTTPS, sans identifiant), vérification de sa signature, compilation sur le serveur par le compte `vaeom-compil` (3 à 10 minutes, application en service pendant ce temps), bascule atomique, contrôle de santé.
 - **Retour automatique** : si la nouvelle version ne répond pas sainement (ou redémarre en boucle), l'ancienne revient, et l'application remet elle-même la base d'avant la migration. Une migration en échec n'est jamais appliquée à moitié : la base reste telle qu'avant.
 - **Après validation, pas de retour arrière** : revenir à la base d'avant une mise à jour se fait à la main depuis `/var/lib/vaeom/backups/pre-*.db` (procédure : [MISE-A-JOUR.md](../MISE-A-JOUR.md), « Restauration manuelle »).
-- **Priorité basse** : la compilation (`vaeom-maj.service` : `Nice=10`, `CPUWeight=20`, `IOWeight=20`) laisse la main à l'application.
+- **Priorité basse** : la compilation (`vaeom-dependances.service`, `vaeom-compilation.service` : `Nice=10`) laisse la main à l'application.
 - **Activer ou désactiver l'automatique** : modifier `AUTO_UPDATE=` dans `/etc/vaeom/maj.env`, puis `sudo systemctl restart vaeom-maj` (ou relancer `install.sh` avec `AUTO_UPDATE=true`).
-- **L'updater se met à jour lui-même** (il fait partie de chaque version). Node.js et Caddy suivent les mises à jour du système (`sudo apt update && sudo apt upgrade`).
+- **L'updater se met à jour lui-même** (il fait partie de chaque version). Node.js et Caddy se mettent à jour automatiquement avec le système (`unattended-upgrades`, depuis la v0.21.0 ; l'application ou Caddy redémarre seul après) : [INSTALLATION.md](../INSTALLATION.md), section 10 bis.
 - **Version imposée** (`VAEOM_REF=vX.Y.Z`) : relancer `sudo bash install.sh` ; `VAEOM_REF=publiee` revient au suivi des versions publiées.
 - **Ce que l'updater ne fait pas** : unités systemd, Caddyfile, polkit, commande `vaeom` et composant root du certificat ne changent qu'en relançant `sudo bash install.sh` (les notes de version le disent en gras). C'est le cas de la **v0.18.0**, de la **v0.19.1** (priorité basse de la compilation, conservation des réglages) et de la **v0.19.2** (extraction des versions rétablie dans le service de mise à jour). Depuis la v0.19.1, la page *Mises à jour* l'indique d'elle-même (« Cette version demande aussi de relancer install.sh », mécanisme `deploy/DEPLOY_VERSION`) et la mise à jour automatique attend cette relance.
 
@@ -218,12 +231,15 @@ Procédure pas à pas (sauvegarde, relance d'`install.sh`, vérifications, recet
 | Recharger HTTPS (certificat, alias) sans coupure | `sudo systemctl reload caddy` |
 | Version en service, vue d'un poste | `curl -s https://<domaine>/api/version` (`-k` en mode `internal`) |
 | Santé | `curl -s https://<domaine>/healthz` |
-| Ports en écoute | `sudo ss -ltnup` : `:22`, `:443` (TCP), `127.0.0.1:8080`, `127.0.0.1:8081` |
+| Ports en écoute | `sudo ss -ltnup` : `:22`, `:443` (TCP), `127.0.0.1:8080`, `127.0.0.1:8081` (plus le socket `/run/vaeom-maj/updater.sock`) |
+| Changement de certificat en attente | `sudo vaeom certificat-confirmer` ou `sudo vaeom certificat-annuler` |
 | Changer le domaine | `sudo VAEOM_DOMAIN=vaeom.entreprise.fr bash install.sh` |
 | Désinstaller (garder les données) | `sudo bash install.sh --desinstaller` |
 | Désinstaller **et effacer les données** | `sudo VAEOM_PURGE=oui bash install.sh --desinstaller` |
 
 ### Fichiers de configuration (`/etc/vaeom`)
+`caddy.env` est dans `/etc/vaeom/caddy/caddy.env` depuis la v0.21.0 (avant : `/etc/vaeom/caddy.env`, déplacé par `install.sh`).
+
 | Fichier | Variable | Rôle | Défaut |
 |---|---|---|---|
 | `caddy.env` | `VAEOM_DOMAIN` | Domaine ou IP servi en HTTPS ; seule origine acceptée par l'application | aucune (obligatoire) |
@@ -239,6 +255,7 @@ Procédure pas à pas (sauvegarde, relance d'`install.sh`, vérifications, recet
 | `maj.env` | `KEEP_RELEASES` | Versions compilées gardées (1 à 50 ; respecté aussi par `install.sh`) | `3` |
 | `maj.env` | `HEALTH_TIMEOUT_SEC` | Délai du contrôle de santé après bascule (10 à 3600 s) | `120` |
 | `vaeom.env` | `SESSION_*`, `JOURNAL_*`, `EVENTS_*` | Réglages facultatifs (sessions, journal des requêtes, temps réel : voir plus haut), absents par défaut | aucun |
+| `signataires-autorises` | aucun | Clés autorisées à signer les versions (posé par `install.sh`, root 0644, ne pas modifier) | aucun |
 | `deploy-version` | aucun | Version des fichiers d'installation posés (écrit par `install.sh`, ne pas modifier) | aucun |
 | `updater-token` | aucun | Secret partagé entre l'application et l'updater (généré, transmis par systemd) | aucun |
 
@@ -258,7 +275,9 @@ Tableau complet : [INSTALLATION.md](../INSTALLATION.md), § 12 ; historique et d
 | Avertissement de certificat | Mode `internal` | Installer l'autorité racine sur les postes (section 1), ou certificat fourni |
 | *Certificat* : « Local » et « Demander à l'AD » grisés | Composant root d'avant `DEPLOY_VERSION` 3 | `sudo bash install.sh`, puis recharger la page |
 | *Certificat* : « Composant d'installation absent » | `install.sh` pas relancé depuis la mise à jour, ou développement | `sudo bash install.sh` ; vérifier `systemctl status vaeom-certs.path` |
-| *Certificat* : demande « en attente de prise en charge » qui ne bouge pas, ou « Traitement interrompu » (plus de 10 minutes sans nouvelle : un nouveau dépôt est alors possible) | `vaeom-certs.path` arrêté, ou limite de démarrages atteinte (5 en 10 min) | `sudo vaeom journaux certs` ; `sudo systemctl reset-failed vaeom-certs.service vaeom-certs.path && sudo systemctl restart vaeom-certs.path` |
+| *Certificat* : demande « en attente de prise en charge » qui ne bouge pas, ou « Traitement interrompu » (plus de 10 minutes sans nouvelle : un nouveau dépôt est alors possible) | `vaeom-certs.path` arrêté, ou limite de démarrages atteinte (5 en 10 min) | `sudo vaeom journaux certs` ; `sudo vaeom certificat-relancer` |
+| *Certificat* : « En attente de confirmation sur le serveur » | Changement d'émetteur ou de mode (v0.21.0) | `sudo vaeom certificat-confirmer` (ou `certificat-annuler`) |
+| *Mises à jour* : « relancez sudo bash install.sh » ou signature refusée | Liste des clés autorisées absente (installation antérieure à la v0.21.0), ou tag non signé | Retélécharger et vérifier `install.sh`, puis `sudo bash install.sh` |
 | Let's Encrypt échoue | Nom non public, DNS incorrect, ou 443/TCP fermé depuis Internet | `sudo vaeom journaux caddy` ; vérifier le DNS et le pare-feu |
 | `install.sh` : « l'application ne démarre pas » | Voir les journaux | `sudo vaeom journaux app` |
 | L'application s'arrête avec le code 3 | Base plus récente que l'application, ou base endommagée (journal « Base endommagée (PRAGMA quick_check : …) », depuis la v0.19.1) | Base plus récente : restaurer la bonne sauvegarde, ou installer la bonne version. Base endommagée : [MISE-A-JOUR.md](../MISE-A-JOUR.md), « Restauration manuelle » |
@@ -269,7 +288,7 @@ Tableau complet : [INSTALLATION.md](../INSTALLATION.md), § 12 ; historique et d
 | `vaeom.service` arrêté après plusieurs échecs | 30 démarrages en 5 minutes (limite de systemd) | Corriger la cause (journaux), puis `sudo systemctl reset-failed vaeom && sudo systemctl start vaeom` |
 | Journal « restauration de la base non effectuée » après un retour arrière | Une vérification a échoué (sauvegarde absente, autre version, lien, propriétaire…) : la base n'est pas touchée | Lire la raison (`sudo vaeom journaux app`) ; si l'application s'arrête avec le code 3, restaurer à la main (section 5.3) ou la sauvegarde `backups/pre-*.db` voulue |
 | « Identifiants initiaux déjà récupérés » | Affichage unique déjà consommé | `sudo vaeom reset-admin` avec la clé |
-| Compte verrouillé | 10 échecs | Attendre 15 minutes, ou `sudo vaeom reset-mdp <identifiant>` (`reset-admin` pour l'admin local) |
+| Connexion ralentie (« ralenti » dans *Utilisateurs*) | 5 échecs en 15 min depuis une adresse | Attendre (15 min au plus), se connecter depuis un autre poste, ou **Déverrouiller** dans l'interface. Mot de passe oublié : `sudo vaeom reset-mdp <identifiant>` (`reset-admin` pour l'admin local) |
 | La mise à jour ne se fait pas | Accès au dépôt (`github.com` en 443/TCP bloqué ou inspecté), compilation en échec, ou version en échec mise de côté | `sudo vaeom maj-etat`, `sudo vaeom journaux maj` ; relancer depuis l'interface |
 | Disque plein | Versions, sauvegardes de migration, cache npm, journaux | `sudo du -sh /opt/vaeom/releases /var/lib/vaeom/backups /var/lib/vaeom-maj/npm-cache` ; supprimer les vieux `backups/pre-*.db` ; `sudo journalctl --vacuum-size=200M` |
 
@@ -281,8 +300,10 @@ Plus de cas (accès au dépôt, DNS, heure, mémoire) : [INSTALLATION.md, sectio
 | Commande | Effet | Journalisé |
 |---|---|---|
 | `vaeom premier-acces` | Affiche les identifiants initiaux, une seule fois | oui (création) |
-| `vaeom reset-admin` | Admin local : nouveau mot de passe et nouvelle clé, avec la clé de récupération | oui (réussite et refus) |
-| `vaeom reset-mdp <identifiant>` | Autre compte : mot de passe temporaire, déverrouillage, sessions fermées | oui |
+| `vaeom reset-admin` | Admin local : nouveau mot de passe et nouvelle clé, avec la clé de récupération ; compte réactivé, double authentification retirée | oui (réussite et refus) |
+| `vaeom reset-mdp <identifiant>` | Autre compte : mot de passe temporaire, sessions fermées, double authentification retirée | oui |
+| `vaeom certificat-confirmer` / `certificat-annuler` | Applique ou abandonne un changement de certificat en attente (autre émetteur, autre mode) | oui (journal du composant) |
+| `vaeom certificat-relancer` | Remet en route le composant du certificat après trop de demandes | aucun |
 | `vaeom statut` | Version, état des 3 services et de la surveillance `vaeom-certs.path`, santé de l'application et de l'updater | aucun |
 | `vaeom journaux [app\|maj\|caddy\|certs] [-f] [-n N] [--since QUAND]` | Journal (tous les services par défaut), 200 dernières lignes ou `N` ; `-f` pour suivre ; `--since` : date (`"2026-11-24 08:00"`), durée (`-1h`) ou `today`. Aucune autre option n'est acceptée (liste blanche) | aucun |
 | `vaeom version` | Version installée, commit, dossier | aucun |

@@ -23,4 +23,4 @@ Les horaires sont conservés en temps universel : changer le fuseau décale l'af
 Il se change dans **Administration → Certificat** (administrateur seulement) : dépôt des fichiers PEM, aperçu, confirmation, installation avec retour arrière automatique. Voir [Serveur : secours et sauvegardes](admin-serveur.md), « Certificat HTTPS ».
 
 ## Inscription libre
-Elle se règle dans **Utilisateurs** : voir [Gérer les comptes](admin-comptes.md).
+Elle se règle dans **Utilisateurs** : voir [Gérer les comptes](admin-comptes.md). Elle est **fermée par défaut**, y compris après la mise à jour d'un serveur existant (sauf si un administrateur l'avait ouverte).

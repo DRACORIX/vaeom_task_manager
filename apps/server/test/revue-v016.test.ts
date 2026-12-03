@@ -91,7 +91,8 @@ describe("P1 : GET /api/tasks sur une période, sans balayage de tasks", () => {
       }
     }
     expect(compared).toBe(6 * 9 * variants.length);
-    expect(nonEmpty).toBeGreaterThan(compared / 3); // le jeu de données n'est pas trivial
+    // Le jeu de données n'est pas trivial (depuis S-29, l'auteur d'une tâche d'équipe hors de l'équipe ne la voit plus).
+    expect(nonEmpty).toBeGreaterThan(compared / 4);
   });
 
   it("plan d'exécution : chaque branche passe par un index, jamais de SCAN de tasks", async () => {
@@ -317,14 +318,14 @@ describe("B10 : retrait d'un membre d'équipe", () => {
     await call(app, admin, "PUT", `/api/teams/${t.id}/members/${rs}`, { role: "responsable", perms: 63 });
     await call(app, admin, "PUT", `/api/teams/${t.id}/members/${je}`, { role: "membre", perms: 3 });
     const task = (await call(app, resp, "POST", "/api/tasks", { title: "Bilan", teamId: t.id, assigneeIds: [je] })).json() as { id: number };
-    // Sa propre tâche dans l'équipe : il la voit toujours après son retrait, la notification qui la concerne reste.
+    // Sa propre tâche dans l'équipe : depuis S-29, il ne la voit plus après son retrait ; la notification part aussi.
     const own = (await call(app, julie, "POST", "/api/tasks", { title: "La mienne", teamId: t.id })).json() as { id: number };
     db.prepare("INSERT INTO notifications(user_id,kind,actor_id,task_id,created_at) VALUES(?,'acceptee',?,?,?)").run(je, rs, own.id, new Date().toISOString());
     const unread = () => db.prepare("SELECT task_id FROM notifications WHERE user_id=? AND read_at IS NULL ORDER BY task_id").all(je);
     expect(unread()).toEqual([{ task_id: task.id }, { task_id: own.id }]);
     const spy = vi.spyOn(app.events, "publish");
     expect((await call(app, admin, "DELETE", `/api/teams/${t.id}/members/${je}`)).statusCode).toBe(200);
-    expect(unread()).toEqual([{ task_id: own.id }]);
+    expect(unread()).toEqual([]);
     expect(db.prepare("SELECT count(*) n FROM task_assignees WHERE user_id=?").get(je)).toEqual({ n: 0 });
     const signals = spy.mock.calls.filter(([users]) => [...users].includes(je)).map(([, e]) => e.type);
     expect(signals).toEqual(expect.arrayContaining(["tasks", "notifications"]));

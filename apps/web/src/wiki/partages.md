@@ -9,7 +9,7 @@ Menu **Partages** : vous donnez accès à votre **calendrier personnel** à une 
    - **Modifier** : titre, description, statut, étiquettes ;
    - **Replanifier** : changer le jour ou l'heure ;
    - **Supprimer**.
-2. Cherchez la personne (2 lettres au moins), puis **Inviter**.
+2. Cherchez la personne par son prénom ou son nom (3 lettres au moins), puis **Inviter**.
 3. Elle reçoit l'invitation en haut de son **tableau de bord** et choisit **Accepter** ou **Refuser**. Tant qu'elle n'a pas accepté, elle ne voit rien.
 
 Ce qui est partagé : vos tâches **personnelles** (sans équipe) et vos **absences**. Pas vos tâches d'équipe, pas vos rappels, pas vos notes. Personne ne peut **ajouter** de tâche dans votre calendrier.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ORIGIN, auth, createUser, makeApp, setupAdmin } from "./helpers.js";
 
-const PUBLIC = ["GET /healthz", "POST /api/auth/login", "GET /api/auth/registration", "POST /api/auth/register"];
+const PUBLIC = ["GET /healthz", "POST /api/auth/login", "POST /api/auth/login/code", "GET /api/auth/registration", "POST /api/auth/register"];
 
 // OWASP A01:2025 Contrôle d'accès défaillant
 describe("contrôle d'accès", () => {

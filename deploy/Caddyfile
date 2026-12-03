@@ -1,5 +1,5 @@
 # Vaeom Task Manager : Caddy natif (paquet officiel), copié dans /etc/caddy/Caddyfile par deploy/install.sh.
-# Variables lues dans /etc/vaeom/caddy.env (drop-in systemd caddy.service.d/vaeom.conf) :
+# Variables lues dans /etc/vaeom/caddy/caddy.env (drop-in systemd caddy.service.d/vaeom.conf) :
 #   VAEOM_DOMAIN  adresse officielle ; VAEOM_ALIASES  autres adresses (facultatif) ;
 #   VAEOM_TLS     internal | /etc/caddy/certs/fullchain.pem | e-mail Let's Encrypt ;
 #   VAEOM_TLS_KEY /etc/caddy/certs/key.pem en mode fichiers, vide sinon (Caddy lit chaque {$VAR} comme un seul argument).
@@ -29,8 +29,20 @@
 		disable_http_challenge
 	}
 	# HTTP/1.1 et HTTP/2 seulement : pas de HTTP/3, donc aucune écoute UDP.
+	# Délais de réception (S-35) : une connexion lente (en-têtes ou corps envoyés goutte à goutte) ne garde plus un
+	# descripteur indéfiniment. read_header : en-têtes reçus en 10 s ; read_body_idle : un envoi de corps bloqué 30 s est
+	# coupé (le délai repart à chaque lecture) ; idle : connexion keep-alive inactive fermée après 2 minutes.
+	# Volontairement ni « read_body » (plafond sur toute la requête : en HTTP/1.1, Go annule la requête en cours à
+	# l'échéance, ce qui couperait le flux temps réel), ni « write » : le flux SSE (GET /api/events) reste ouvert sans
+	# limite, entretenu par le battement de l'application (25 s). Le corps reste plafonné à 1 Mo (request_body).
+	# read_body_idle demande Caddy 2.11.8 ou plus récent (install.sh met Caddy à jour avant de valider ce fichier).
 	servers {
 		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body_idle 30s
+			idle 2m
+		}
 	}
 	# Rechargement ou arrêt : l'ancienne configuration finit les requêtes en cours pendant 10 s au plus, puis ferme ce
 	# qui reste ouvert. Sans cette borne, chaque flux temps réel (jamais terminé) garderait l'ancienne configuration

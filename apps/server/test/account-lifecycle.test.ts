@@ -25,9 +25,13 @@ describe("mot de passe temporaire", () => {
     }
     // Même mot de passe : refusé ; nouveau : accepté, puis tout est ouvert.
     expect((await call(app, s, "POST", "/api/auth/password", { current: password, next: password })).statusCode).toBe(400);
-    expect((await call(app, s, "POST", "/api/auth/password", { current: password, next: "Nouveau-Motdepasse-9" })).statusCode).toBe(204);
-    expect((await call(app, s, "GET", "/api/auth/me")).json().mustChangePassword).toBe(false);
-    expect((await call(app, s, "GET", "/api/tasks")).statusCode).toBe(200);
+    // Changement : nouvelle session émise (S-23), l'ancienne ne sert plus.
+    const ch = await call(app, s, "POST", "/api/auth/password", { current: password, next: "Nouveau-Motdepasse-9" });
+    expect(ch.statusCode).toBe(200);
+    expect((await call(app, s, "GET", "/api/auth/me")).statusCode).toBe(401);
+    const s2 = sess(ch);
+    expect((await call(app, s2, "GET", "/api/auth/me")).json().mustChangePassword).toBe(false);
+    expect((await call(app, s2, "GET", "/api/tasks")).statusCode).toBe(200);
   });
 
   it("réinitialisation par l'admin : sessions fermées, déverrouillé, temporaire ; pas pour soi ni l'admin local ; utilisateur : 403", async () => {

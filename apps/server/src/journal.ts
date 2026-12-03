@@ -16,7 +16,8 @@ import { displayName } from "./users.js";
  * Jamais de mot de passe, jeton, cookie, corps de requête ni query string : seulement la route paramétrée.
  * Le journal ne remplit jamais le disque : taille plafonnée par SQLite (PRAGMA max_page_count, JOURNAL_MAX_MB), purge
  * complète par plages d'identifiants (rétention, plafond de lignes, et les plus anciennes au-delà de 90 % de la taille),
- * et les réponses 429 répétées d'une même adresse sont regroupées (une ligne, puis un décompte par minute).
+ * et les réponses 429 répétées d'une même adresse sont regroupées (une ligne, puis un décompte par minute), comme les
+ * rejets anonymes 401, 403 et 404 (en plus, nombre d'adresses plafonné par minute).
  */
 
 const QUEUE_MAX = 10_000;
@@ -29,6 +30,11 @@ const FULL_DROP = 0.2; // … à raison de 20 % de chaque table
 const WAL_LIMIT = 64 * 1024 * 1024; // fichier -wal ramené à 64 Mio après chaque point de contrôle
 const RATE_WINDOW_MS = 60_000; // 429 : une ligne par adresse et par minute, les suivantes comptées
 const RATE_MAX_IPS = 1000; // adresses suivies par fenêtre ; au-delà, un seul compteur global
+// Rejets ANONYMES (401, 403, 404 sans session) : une ligne par adresse et par statut dans la fenêtre, et ANON_MAX_IPS
+// adresses au plus ; le reste est compté puis résumé. Une inondation (balayage d'URL, robots) ne remplit plus le journal
+// et ne chasse plus les traces anciennes par la purge (plafond de lignes) : au plus ~2 × ANON_MAX_IPS lignes par minute.
+const ANON_GROUPED = new Set([401, 403, 404]);
+const ANON_MAX_IPS = 30;
 
 // Schéma versionné à part (PRAGMA user_version), append-only comme celui de la base métier.
 const SCHEMA: string[] = [
@@ -111,6 +117,9 @@ export class Journal {
   private limited = new Map<string, number>();
   private limitedOther = 0;
   private limitedSince = Date.now();
+  // Rejets anonymes regroupés : « statut|adresse » → réponses non journalisées ; au-delà d'ANON_MAX_IPS, par statut.
+  private rejected = new Map<string, number>();
+  private rejectedOther = new Map<number, number>();
 
   constructor(private db: DatabaseSync | null, private opts: JournalOptions) {
     if (!db) return;
@@ -148,6 +157,13 @@ export class Journal {
    * bornée : RATE_MAX_IPS adresses suivies, les autres dans un compteur unique.
    */
   request(r: Omit<ReqEntry, "k" | "at">) {
+    if (r.userId === null && ANON_GROUPED.has(r.status) && this.db) {
+      const key = `${r.status}|${r.ip ?? ""}`;
+      const n = this.rejected.get(key);
+      if (n !== undefined) return void this.rejected.set(key, n + 1);
+      if (this.rejected.size >= ANON_MAX_IPS) return void this.rejectedOther.set(r.status, (this.rejectedOther.get(r.status) ?? 0) + 1);
+      this.rejected.set(key, 0);
+    }
     if (r.status === 429 && this.db) {
       const key = r.ip ?? "";
       const n = this.limited.get(key);
@@ -169,8 +185,16 @@ export class Journal {
     const line = (ip: string | null, detail: string) => this.queue.push({ k: "e", at, action: "journal.429_regroupees", userId: null, actor: null, ip, detail });
     for (const [ip, n] of this.limited) if (n > 0) line(ip || null, `${n} autre(s) réponse(s) 429 de cette adresse non journalisée(s) une à une`);
     if (this.limitedOther > 0) line(null, `${this.limitedOther} réponse(s) 429 d'autres adresses non journalisée(s) une à une`);
+    const reject = (ip: string | null, detail: string) => this.queue.push({ k: "e", at, action: "journal.rejets_regroupes", userId: null, actor: null, ip, detail });
+    for (const [key, n] of this.rejected) {
+      const cut = key.indexOf("|");
+      if (n > 0) reject(key.slice(cut + 1) || null, `${n} autre(s) réponse(s) ${key.slice(0, cut)} anonyme(s) de cette adresse non journalisée(s) une à une`);
+    }
+    for (const [status, n] of this.rejectedOther) reject(null, `${n} réponse(s) ${status} anonyme(s) d'autres adresses non journalisée(s) une à une`);
     this.limited.clear();
     this.limitedOther = 0;
+    this.rejected.clear();
+    this.rejectedOther.clear();
     this.limitedSince = Date.now();
   }
 
@@ -494,7 +518,8 @@ export async function journalRoutes(app: FastifyInstance, db: Db, journal: Journ
   };
 
   // Même règle que la page Journal (audit) : administrateur ou sous-administrateur.
-  app.get("/api/admin/journal/requetes", { config: { role: "gestion" } }, async (req): Promise<JournalPage<JournalRequest>> => {
+  // Lectures filtrées du journal : débit propre, plus strict que la limite générale (S-06).
+  app.get("/api/admin/journal/requetes", { config: { role: "gestion", rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req): Promise<JournalPage<JournalRequest>> => {
     const f = parse(RequestFilters, req.query);
     if (f.du && f.au && f.du > f.au) throw new HttpError(400, "Période invalide : le début est après la fin");
     journal.flush(); // lecture à jour : la file en mémoire est vidée d'abord
@@ -507,7 +532,7 @@ export async function journalRoutes(app: FastifyInstance, db: Db, journal: Journ
     };
   });
 
-  app.get("/api/admin/journal/evenements", { config: { role: "gestion" } }, async (req): Promise<JournalPage<JournalEvent>> => {
+  app.get("/api/admin/journal/evenements", { config: { role: "gestion", rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req): Promise<JournalPage<JournalEvent>> => {
     const f = parse(EventFilters, req.query);
     if (f.du && f.au && f.du > f.au) throw new HttpError(400, "Période invalide : le début est après la fin");
     journal.flush();

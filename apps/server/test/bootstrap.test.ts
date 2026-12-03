@@ -75,6 +75,16 @@ describe("premier démarrage", () => {
     expect(await resetAdmin(db, field(out, "Clé de récupération"))).not.toBeNull();
   });
 
+  it("reset-admin : réactive le compte de secours désactivé et retire sa double authentification (S-09, S-14)", async () => {
+    const { db, txt } = await fresh();
+    db.prepare("UPDATE users SET disabled_at='2026-01-01T00:00:00.000Z', totp_secret='JBSWY3DPEHPK3PXP', totp_last_step=5").run();
+    db.prepare("INSERT INTO totp_recovery(user_id, code_hash, created_at) VALUES(1, 'h', 'x')").run();
+    expect(await resetAdmin(db, field(txt, "Clé de récupération"))).not.toBeNull();
+    const u = db.prepare("SELECT disabled_at d, totp_secret t, totp_last_step s FROM users").get() as { d: string | null; t: string | null; s: number | null };
+    expect(u).toEqual({ d: null, t: null, s: null });
+    expect((db.prepare("SELECT count(*) n FROM totp_recovery").get() as { n: number }).n).toBe(0);
+  });
+
   it("reset-mdp : compte utilisateur réinitialisé et journalisé ; admin local et compte inconnu refusés", async () => {
     const { db, txt } = await fresh();
     expect(await resetUserPassword(db, field(txt, "Identifiant"))).toMatchObject({ ok: false });
@@ -88,5 +98,9 @@ describe("premier démarrage", () => {
     expect([u.l, u.f]).toEqual([null, 0]);
     expect((db.prepare("SELECT count(*) n FROM sessions WHERE user_id=2").get() as { n: number }).n).toBe(0);
     expect((db.prepare("SELECT action FROM audit ORDER BY id DESC").get() as { action: string }).action).toBe("installation.mdp_reinitialise");
+    // Double authentification retirée : la personne qui a perdu son téléphone retrouve l'accès.
+    db.prepare("UPDATE users SET totp_secret='JBSWY3DPEHPK3PXP' WHERE username='jean'").run();
+    expect((await resetUserPassword(db, "jean")).ok).toBe(true);
+    expect((db.prepare("SELECT totp_secret t FROM users WHERE username='jean'").get() as { t: string | null }).t).toBeNull();
   });
 });

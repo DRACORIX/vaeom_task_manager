@@ -1,0 +1,59 @@
+# Vaeom Task Manager : compilation isolée, étape 2 (« npm run build »), installée par deploy/install.sh (S-04).
+# Lancée par l'updater (vaeom-maj, autorisé par polkit) ou par install.sh, après vaeom-dependances.service.
+# C'est la seule étape qui exécute du code des dépendances (esbuild, Vite, Tailwind) : compte vaeom-compil, SANS
+# RÉSEAU (PrivateNetwork), écriture limitée à son dossier de travail, aucun droit sur les versions en service, les
+# données, le jeton, la configuration ni systemd. Unité « oneshot » : à sa fin, systemd arrête tous ses processus
+# (aucun processus laissé en arrière-plan). L'updater copie ensuite la sortie en refusant tout lien symbolique.
+[Unit]
+Description=Vaeom Task Manager (compilation)
+Documentation=https://github.com/DRACORIX/vaeom_task_manager
+
+[Service]
+Type=oneshot
+User=vaeom-compil
+Group=vaeom-compil
+WorkingDirectory=/var/lib/vaeom-compil/travail/arbre
+# Cache npm propre à cette étape, dans travail/ (vidé par l'étape 1) : le cache des téléchargements (cache/) lui est
+# inaccessible, le code des dépendances ne peut pas y laisser d'objet pour la compilation suivante.
+Environment=HOME=/var/lib/vaeom-compil/travail LANG=C.UTF-8 TZ=UTC npm_config_cache=/var/lib/vaeom-compil/travail/.npm-compilation npm_config_update_notifier=false
+ExecStart=/usr/bin/npm run build --silent
+StandardOutput=truncate:/var/lib/vaeom-compil/journal/compilation.log
+StandardError=inherit
+TimeoutStartSec=20min
+UMask=0027
+
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vaeom-compil/travail /var/lib/vaeom-compil/journal
+InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs -/etc/vaeom -/opt/vaeom -/etc/caddy -/var/lib/vaeom-compil/source -/var/lib/vaeom-compil/cache
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+# Pas de RestrictSUIDSGID (même exception que les autres unités de compilation) ; pas de MemoryDenyWriteExecute (V8).
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallFilter=~bpf io_uring_setup io_uring_enter io_uring_register keyctl add_key request_key userfaultfd kexec_load kexec_file_load
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+SocketBindDeny=any
+IPAddressDeny=any
+# Compilation Vite : 1,5 Go au plus ; priorité basse, l'application reste fluide.
+MemoryMax=1536M
+Nice=10
+CPUWeight=20
+IOWeight=20
+TasksMax=400

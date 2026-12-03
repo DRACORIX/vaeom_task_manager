@@ -6,6 +6,7 @@ import { type Db, now, tx } from "./db.js";
 import { isStrongPassword } from "@vaeom/shared";
 import { hashPassword, verifyPassword } from "./passwords.js";
 import { getSetting as setting, setSetting } from "./settings.js";
+import { removeTotpInTx } from "./totp.js";
 
 // Alphabets sans caractères ambigus (i, l, o, 0, 1, I, O).
 export const ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz";
@@ -99,7 +100,11 @@ export function takeFirstAccess(dataDir: string): string | null {
   return txt;
 }
 
-/** Réinitialise l'admin local avec la clé de récupération. Nouveau mot de passe et nouvelle clé (l'ancienne est consommée). */
+/**
+ * Réinitialise l'admin local avec la clé de récupération. Nouveau mot de passe et nouvelle clé (l'ancienne est consommée).
+ * Le compte est aussi réactivé (S-09) et sa double authentification retirée : la procédure de secours doit toujours
+ * rendre l'accès, même si le compte a été désactivé ou si le téléphone est perdu.
+ */
 export async function resetAdmin(db: Db, key: string): Promise<string | null> {
   const hash = setting(db, "recovery_key_hash");
   const id = Number(setting(db, "admin_local_id"));
@@ -112,8 +117,9 @@ export async function resetAdmin(db: Db, key: string): Promise<string | null> {
   const s: Secrets = { username: u.username, password: generatePassword(), recoveryKey: generateRecoveryKey() };
   const [pwdHash, keyHash] = await Promise.all([hashPassword(s.password), hashPassword(normalizeKey(s.recoveryKey))]);
   tx(db, () => {
-    db.prepare("UPDATE users SET password_hash=?, role='admin', failed_logins=0, locked_until=NULL WHERE id=?").run(pwdHash, id);
+    db.prepare("UPDATE users SET password_hash=?, role='admin', failed_logins=0, locked_until=NULL, disabled_at=NULL WHERE id=?").run(pwdHash, id);
     db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
+    removeTotpInTx(db, id);
     setSetting(db, "recovery_key_hash", keyHash);
     auditCli(db, "installation.admin_reinitialise", u.username);
   });
@@ -122,7 +128,7 @@ export async function resetAdmin(db: Db, key: string): Promise<string | null> {
 
 type ResetUserResult = { ok: true; text: string } | { ok: false; error: string };
 
-/** Console serveur : nouveau mot de passe temporaire pour un compte (hors admin local, qui passe par reset-admin). */
+/** Console serveur : nouveau mot de passe temporaire pour un compte (hors admin local, qui passe par reset-admin). Retire la double authentification. */
 export async function resetUserPassword(db: Db, username: string): Promise<ResetUserResult> {
   const u = db.prepare("SELECT id, username FROM users WHERE username=?").get(username) as { id: number; username: string } | undefined;
   if (!u) return { ok: false, error: `Compte introuvable : ${username}` };
@@ -132,12 +138,13 @@ export async function resetUserPassword(db: Db, username: string): Promise<Reset
   tx(db, () => {
     db.prepare("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL, must_change_password=1 WHERE id=?").run(hash, u.id);
     db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);
+    removeTotpInTx(db, u.id);
     auditCli(db, "installation.mdp_reinitialise", u.username);
   });
   return {
     ok: true,
     text: [
-      `Mot de passe de ${u.username} réinitialisé. Sessions fermées, compte déverrouillé.`,
+      `Mot de passe de ${u.username} réinitialisé. Sessions fermées, double authentification retirée.`,
       "",
       `  Mot de passe temporaire : ${password}`,
       "",

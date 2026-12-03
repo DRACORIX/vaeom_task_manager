@@ -1,7 +1,7 @@
 import { assignmentTasksOf, sweepAssignments } from "./assignments.js";
 import { hubOf } from "./events.js";
 import type { FastifyInstance } from "fastify";
-import { type AdminUser, CreateUserBody, RoleInput, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody } from "@vaeom/shared";
+import { type AdminUser, CreateUserBody, RoleInput, PERM, type DeletionImpact, DeleteUserBody, type Profile, ProfileInput, RegisterBody, RESERVED_NAME_MESSAGE, isReservedName } from "@vaeom/shared";
 import { z } from "zod";
 import { audit } from "./audit.js";
 import { adminFirstAccessPending, generatePassword } from "./bootstrap.js";
@@ -11,9 +11,11 @@ import { seedLabels } from "./labels.js";
 import { endSeriesOf } from "./recurrence.js";
 import { HttpError, IdParam, ipKey, parse } from "./http.js";
 import { exportUser } from "./export.js";
-import { hashPassword } from "./passwords.js";
+import { throttleOf, userTarget } from "./login-throttle.js";
+import { assertAcceptablePassword, hashPassword } from "./passwords.js";
 import { createSession, dropBrowserSession, roleOf } from "./security.js";
 import { getSetting, timezone } from "./settings.js";
+import { confirmIdentity, removeTotpInTx } from "./totp.js";
 
 // Inscription : limitée par IP (anti-création de masse), en plus de la limite globale.
 const registerLimit = { max: 5, timeWindow: "1 hour", keyGenerator: ipKey("register") };
@@ -42,16 +44,19 @@ export function rememberLocalAdmin(db: Db) {
 export const displayName = (u: { first_name: string; last_name: string; username: string }) =>
   `${u.first_name} ${u.last_name}`.trim() || (u.username === localAdmin ? LOCAL_ADMIN_NAME : u.username);
 
-export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") !== "0";
+// Fermée par défaut, y compris sur une installation existante qui n'a jamais touché au réglage (S-07) : ouverte
+// seulement si un administrateur l'a explicitement ouverte (valeur « 1 »).
+export const registrationOpen = (db: Db) => getSetting(db, "inscription_ouverte") === "1";
 
 type Row = { id: number; username: string; first_name: string; last_name: string; email: string | null; role: "admin" | "user"; sub_admin: number; locked_until: string | null; disabled_at: string | null; must_change_password: number; created_at: string };
-const toAdminUser = (r: Row): AdminUser => ({
+// « locked » : au moins une adresse est actuellement ralentie sur ce compte après des échecs (login-throttle.ts).
+const toAdminUser = (db: Db, r: Row): AdminUser => ({
   id: r.id,
   username: r.username,
   displayName: displayName(r),
   email: r.email,
   role: roleOf(r),
-  locked: !!r.locked_until && Date.parse(r.locked_until) > Date.now(),
+  locked: throttleOf(db).slowed(userTarget(r.id)),
   disabled: !!r.disabled_at,
   tempPassword: r.must_change_password === 1,
   createdAt: r.created_at,
@@ -62,19 +67,39 @@ function assertCanManage(req: { user?: { role: string } }, u: Row) {
   if (req.user!.role !== "admin" && roleOf(u) !== "user") throw new HttpError(403, "Compte d'administration : seul un administrateur le gère");
 }
 
-async function insertUser(db: Db, b: { firstName: string; lastName: string; email: string | null }, password: string, temporary: boolean) {
-  if (b.email && db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE").get(b.email)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
+/** Rôle actuel de la personne qui agit, relu en base (après une attente, il a pu changer). */
+function assertStillManager(db: Db, req: { user?: { id: number; role: string } }) {
+  const me = db.prepare("SELECT role, sub_admin, disabled_at FROM users WHERE id=?").get(req.user!.id) as { role: string; sub_admin: number; disabled_at: string | null } | undefined;
+  if (!me || me.disabled_at || roleOf(me) === "user") throw new HttpError(403, "Accès refusé");
+  req.user!.role = roleOf(me);
+}
+
+const emailTaken = (db: Db, email: string) => !!db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE").get(email);
+
+/**
+ * Crée un compte. Adresse e-mail déjà prise : 409 pour la gestion (« refuser ») ; pour l'inscription publique
+ * (« ignorer »), le compte est créé SANS l'adresse, avec la même réponse, pour ne pas révéler qu'elle existe (S-25).
+ * L'adresse est revérifiée dans la transaction, après le hachage : deux créations simultanées donnent un 409 propre,
+ * jamais une erreur 500 de contrainte d'unicité (S-52).
+ */
+async function insertUser(db: Db, b: { firstName: string; lastName: string; email: string | null }, password: string, temporary: boolean, onTaken: "refuser" | "ignorer") {
+  if (b.email && onTaken === "refuser" && emailTaken(db, b.email)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
   const hash = await hashPassword(password);
-  const username = makeUsername(db, b.firstName, b.lastName);
-  const id = tx(db, () => {
+  const r = tx(db, () => {
+    let email = b.email;
+    if (email && emailTaken(db, email)) {
+      if (onTaken === "refuser") throw new HttpError(409, "Adresse e-mail déjà utilisée");
+      email = null;
+    }
+    const username = makeUsername(db, b.firstName, b.lastName);
     const id = Number(
       db.prepare("INSERT INTO users(username,password_hash,role,created_at,first_name,last_name,email,must_change_password) VALUES(?,?,'user',?,?,?,?,?)")
-        .run(username, hash, now(), b.firstName, b.lastName, b.email, temporary ? 1 : 0).lastInsertRowid,
+        .run(username, hash, now(), b.firstName, b.lastName, email, temporary ? 1 : 0).lastInsertRowid,
     );
     seedLabels(db, id); // étiquettes proposées dès le départ
-    return id;
+    return { id, emailDropped: !!b.email && !email };
   });
-  return db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row;
+  return { u: db.prepare("SELECT * FROM users WHERE id=?").get(r.id) as Row, emailDropped: r.emailDropped };
 }
 
 export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
@@ -85,11 +110,25 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     return { username: u.username, firstName: u.first_name, lastName: u.last_name, email: u.email };
   });
 
-  app.put("/api/auth/profile", async (req): Promise<Profile> => {
-    const b = parse(ProfileInput, req.body);
+  // Changer d'adresse e-mail (identifiant de connexion) exige le mot de passe actuel, et le code de double
+  // authentification si elle est active (S-24). Prénom et nom : sans.
+  const ProfileBody = z.object({ ...ProfileInput.shape, currentPassword: z.string().max(128).optional(), code: z.string().trim().max(40).optional() }).strict();
+  app.put("/api/auth/profile", { config: { rateLimit: { max: 20, timeWindow: "5 minutes" } } }, async (req): Promise<Profile> => {
+    const b = parse(ProfileBody, req.body);
+    // Noms réservés à l'administration (« Administrateur », « Support »…) : interdits à qui n'est pas administrateur.
+    if (req.user!.role !== "admin" && isReservedName(b.firstName, b.lastName)) throw new HttpError(400, RESERVED_NAME_MESSAGE);
+    const before = db.prepare("SELECT email FROM users WHERE id=?").get(req.user!.id) as { email: string | null };
+    const emailChanged = (before.email ?? "").toLowerCase() !== (b.email ?? "");
+    if (emailChanged) await confirmIdentity(db, req.user!.id, b.currentPassword, b.code);
     if (b.email && db.prepare("SELECT 1 FROM users WHERE email=? COLLATE NOCASE AND id<>?").get(b.email, req.user!.id)) throw new HttpError(409, "Adresse e-mail déjà utilisée");
-    db.prepare("UPDATE users SET first_name=?, last_name=?, email=? WHERE id=?").run(b.firstName, b.lastName, b.email, req.user!.id);
-    audit(db, req, "compte.profil");
+    try {
+      db.prepare("UPDATE users SET first_name=?, last_name=?, email=? WHERE id=?").run(b.firstName, b.lastName, b.email, req.user!.id);
+    } catch (e) {
+      // Même adresse prise entre la vérification et l'écriture (l'attente du mot de passe) : 409, pas 500.
+      if (/UNIQUE/i.test(String(e))) throw new HttpError(409, "Adresse e-mail déjà utilisée");
+      throw e;
+    }
+    audit(db, req, emailChanged ? "compte.email_change" : "compte.profil", emailChanged ? `ancienne adresse : ${before.email ?? "aucune"}` : "");
     return { username: req.user!.username, firstName: b.firstName, lastName: b.lastName, email: b.email };
   });
 
@@ -98,8 +137,9 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.post("/api/auth/register", { config: { public: true, rateLimit: registerLimit } }, async (req, reply) => {
     if (!registrationOpen(db)) throw new HttpError(403, "Inscription fermée : demandez un compte à un administrateur");
     const b = parse(RegisterBody, req.body);
-    const u = await insertUser(db, b, b.password, false);
-    audit(db, req, "compte.inscription", "", u.username);
+    assertAcceptablePassword(b.password, { firstName: b.firstName, lastName: b.lastName, email: b.email });
+    const { u, emailDropped } = await insertUser(db, b, b.password, false, "ignorer");
+    audit(db, req, "compte.inscription", emailDropped ? "adresse e-mail déjà utilisée par un autre compte : non enregistrée" : "", u.username);
     // Comme à la connexion : une session déjà présente dans ce navigateur (autre compte) est supprimée, jamais réutilisée.
     dropBrowserSession(db, req);
     const csrfToken = createSession(db, cfg, req, reply, u.id);
@@ -117,17 +157,24 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const rows = db
       .prepare(`SELECT * FROM users WHERE ${where} ORDER BY last_name, first_name, username LIMIT ? OFFSET ?`)
       .all(like, like, like, like, q.limit, q.offset) as Row[];
-    return { items: rows.map(toAdminUser), total };
+    return { items: rows.map((r) => toAdminUser(db, r)), total };
   });
 
   app.post("/api/admin/users", { config: { role: "gestion" } }, async (req, reply) => {
     const b = parse(CreateUserBody, req.body);
     const password = generatePassword();
-    const u = await insertUser(db, b, password, true);
+    const { u } = await insertUser(db, b, password, true, "refuser");
     audit(db, req, "admin.compte_cree", u.username);
     // Mot de passe temporaire renvoyé une seule fois ; seul son haché est conservé.
-    return reply.code(201).header("Cache-Control", "no-store").send({ user: toAdminUser(u), password });
+    return reply.code(201).header("Cache-Control", "no-store").send({ user: toAdminUser(db, u), password });
   });
+
+  const userOr404 = (id: number) => {
+    const u = db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row | undefined;
+    if (!u) throw new HttpError(404, "Introuvable");
+    return u;
+  };
+  const isLocalAdmin = (id: number) => getSetting(db, "admin_local_id") === String(id);
 
   // Désactiver / réactiver un compte. Désactiver ferme ses sessions et retire ses invitations en attente.
   app.post("/api/admin/users/:id/:action", { config: { role: "gestion" } }, async (req) => {
@@ -138,6 +185,8 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     assertCanManage(req, u);
     if (action === "desactiver") {
       if (id === req.user!.id) throw new HttpError(400, "Vous ne pouvez pas désactiver votre propre compte");
+      // Compte de secours (S-09) : comme pour la suppression et la réinitialisation, personne ne le neutralise.
+      if (isLocalAdmin(id)) throw new HttpError(400, "L'administrateur local (compte de secours) ne peut pas être désactivé");
       if (u.role === "admin" && (db.prepare("SELECT count(*) n FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>?").get(id) as { n: number }).n === 0) {
         throw new HttpError(400, "Il doit rester au moins un administrateur actif");
       }
@@ -153,17 +202,11 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
       db.prepare("UPDATE users SET disabled_at=NULL, failed_logins=0, locked_until=NULL WHERE id=?").run(id);
     } else {
       db.prepare("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?").run(id);
+      throttleOf(db).clear(userTarget(id)); // ralentissements en cours levés, toutes adresses
     }
     audit(db, req, `admin.compte_${action === "desactiver" ? "desactive" : action === "reactiver" ? "reactive" : "deverrouille"}`, u.username);
-    return toAdminUser(db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row);
+    return toAdminUser(db, db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row);
   });
-
-  const userOr404 = (id: number) => {
-    const u = db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row | undefined;
-    if (!u) throw new HttpError(404, "Introuvable");
-    return u;
-  };
-  const isLocalAdmin = (id: number) => getSetting(db, "admin_local_id") === String(id);
 
   // Nouveau mot de passe temporaire, à changer à la prochaine connexion. Pas pour soi (Compte) ni pour l'admin
   // local (clé de récupération) : un admin compromis ne peut pas prendre la main sur le compte de secours.
@@ -175,26 +218,34 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (isLocalAdmin(id)) throw new HttpError(400, "Administrateur local : réinitialisation par la clé de récupération (commande reset-admin)");
     const password = generatePassword();
     const hash = await hashPassword(password);
+    // Pendant le hachage, les rôles ont pu changer (S-52) : celui de la personne qui agit et celui du compte visé sont
+    // relus et revérifiés dans la transaction. La double authentification est retirée : la personne qui a perdu son
+    // téléphone retrouve l'accès par la gestion, et la réactivera elle-même.
     tx(db, () => {
+      assertStillManager(db, req);
+      assertCanManage(req, userOr404(id));
+      if (isLocalAdmin(id)) throw new HttpError(400, "Administrateur local : réinitialisation par la clé de récupération (commande reset-admin)");
       db.prepare("UPDATE users SET password_hash=?, must_change_password=1, failed_logins=0, locked_until=NULL WHERE id=?").run(hash, id);
       db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
+      removeTotpInTx(db, id);
     });
     hubOf(db)?.closeUser(id);
+    throttleOf(db).clear(userTarget(id));
     audit(db, req, "admin.mdp_reinitialise", u.username);
-    return reply.header("Cache-Control", "no-store").send({ user: toAdminUser(userOr404(id)), password });
+    return reply.header("Cache-Control", "no-store").send({ user: toAdminUser(db, userOr404(id)), password });
   });
 
   // Export RGPD : par la personne elle-même, ou par un administrateur (journalisé).
   app.get("/api/auth/export", { config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req, reply) => {
     audit(db, req, "compte.export");
-    return reply.header("Cache-Control", "no-store").send(exportUser(db, req.user!.id));
+    return reply.header("Cache-Control", "no-store").send(exportUser(db, req.user!.id, "soi"));
   });
   app.get("/api/admin/users/:id/export", { config: { role: "gestion", rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req, reply) => {
     const id = IdParam(req.params);
     const u = userOr404(id);
     assertCanManage(req, u);
     audit(db, req, "admin.compte_exporte", u.username);
-    return reply.header("Cache-Control", "no-store").send(exportUser(db, id));
+    return reply.header("Cache-Control", "no-store").send(exportUser(db, id, "gestion"));
   });
 
   // Suppression : ce qu'elle emporte, et qui peut reprendre les tâches d'équipe. Le repreneur en devient l'auteur (tous les droits) :
@@ -259,10 +310,15 @@ export async function userRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (u.role === "admin") throw new HttpError(400, "Un administrateur garde son rôle");
     const sub = b.role === "sous_admin" ? 1 : 0;
     if (u.sub_admin !== sub) {
-      db.prepare("UPDATE users SET sub_admin=? WHERE id=?").run(sub, id);
+      // Changement de rôle : sessions de la personne fermées (S-23), elle se reconnecte avec son nouveau rôle.
+      tx(db, () => {
+        db.prepare("UPDATE users SET sub_admin=? WHERE id=?").run(sub, id);
+        db.prepare("DELETE FROM sessions WHERE user_id=?").run(id);
+      });
+      hubOf(db)?.closeUser(id);
       audit(db, req, sub ? "admin.sous_admin_nomme" : "admin.sous_admin_revoque", u.username);
     }
-    return toAdminUser(userOr404(id));
+    return toAdminUser(db, userOr404(id));
   });
 
   app.get("/api/admin/settings", { config: { role: "admin" } }, async () => ({ registrationOpen: registrationOpen(db), timezone: timezone(db) }));

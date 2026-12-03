@@ -70,8 +70,39 @@ function Section({ title, hint, info, extra, onRemove, focusOnMount, children }:
   );
 }
 
-/** Création (draft) ou modification (task) d'une tâche, dans une boîte de dialogue native (Échap = Annuler). */
-export function TaskDialog({ task, draft, teams, meId, onClose }: { task?: Task; draft?: Draft; teams: MyTeam[]; meId: number; onClose: () => void }) {
+type DialogProps = { task?: Task; draft?: Draft; teams: MyTeam[]; meId: number; onClose: () => void };
+
+/**
+ * Création (draft) ou modification (task) d'une tâche. Les listes ne donnent qu'un extrait d'une longue description
+ * (descriptionComplete = false) : la tâche complète est d'abord relue (GET /api/tasks/:id), sinon l'enregistrement
+ * remplacerait la description par son extrait. Pendant ce court chargement, rien ne s'ouvre ; en cas d'échec, un
+ * message dans une boîte de dialogue, avec « Fermer ».
+ */
+export function TaskDialog(props: DialogProps) {
+  const partial = !!props.task && props.task.descriptionComplete === false;
+  const full = useQuery({ queryKey: ["tache", props.task?.id], queryFn: () => api.task(props.task!.id), enabled: partial, staleTime: 0, gcTime: 0 });
+  if (!partial) return <TaskDialogForm {...props} />;
+  if (full.data) return <TaskDialogForm {...props} task={full.data} />;
+  if (full.error) return <LoadError error={full.error} onClose={props.onClose} />;
+  return null;
+}
+
+/** Tâche illisible (supprimée, droit retiré entre-temps) : message et « Fermer ». */
+function LoadError({ error, onClose }: { error: Error; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog ref={ref} onClose={onClose} aria-labelledby="tache-erreur" className="m-auto w-[min(420px,calc(100vw-1rem))] rounded-xl border hairline bg-surface p-5 text-ink shadow-xl backdrop:bg-ink/25">
+      <h2 id="tache-erreur" className="mb-2">Tâche indisponible</h2>
+      <ErrorText error={error} />
+      <div className="mt-4 flex justify-end">
+        <button className="btn-secondary" onClick={() => ref.current?.close()}><X aria-hidden />Fermer</button>
+      </div>
+    </dialog>
+  );
+}
+
+function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const qc = useQueryClient();
   const navigate = useNavigate();

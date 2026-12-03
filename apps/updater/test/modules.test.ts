@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlink
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { npmBuilder } from "../src/build.js";
+import { BUILD_UNIT, DEPS_UNIT, unitBuilder } from "../src/build.js";
 import { loadConfig } from "../src/config.js";
 import { type Run, run } from "../src/exec.js";
 import { GIT_ENV, GIT_OPTS, gitRepo } from "../src/git.js";
-import { httpHealth } from "../src/health.js";
+import { healthToken, httpHealth } from "../src/health.js";
 import { RESTORE_REQUEST, fsLinks, prune, removeRestoreRequest, writeRestoreRequest } from "../src/release.js";
 import { systemctl } from "../src/systemd.js";
 
@@ -28,16 +28,21 @@ const URL = "https://github.com/DRACORIX/vaeom_task_manager.git";
 const CLOSED_ENV = {
   GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GCM_INTERACTIVE: "never",
 };
-const G = ["git", "-c", "credential.helper=", "-c", "http.sslVerify=true", "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null"];
+const G = [
+  "git", "-c", "credential.helper=", "-c", "http.sslVerify=true", "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null",
+  "-c", "transfer.fsckObjects=true", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+];
+const SIGNERS = { allowedSignersFile: "/etc/vaeom/signataires-autorises" };
+const FETCH = ["fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin", "+refs/heads/production:refs/remotes/origin/production"];
 
 describe("configuration", () => {
   it("défauts de l'installation native", () => {
     const c = loadConfig({ UPDATER_TOKEN: TOKEN, DATA_DIR: "/var/lib/vaeom" });
     expect(c).toEqual({
       host: "127.0.0.1", port: 8081, token: TOKEN, repoDir: "/opt/vaeom/repo", releasesDir: "/opt/vaeom/releases", currentLink: "/opt/vaeom/releases/courante",
-      buildDir: "/var/lib/vaeom-maj/build", repoUrl: URL,
+      compileDir: "/var/lib/vaeom-compil", allowedSignersFile: "/etc/vaeom/signataires-autorises", socketPath: "/run/vaeom-maj/updater.sock", repoUrl: URL,
       stateFile: "/var/lib/vaeom-maj/etat.json", appUnit: "vaeom.service", selfUnit: "vaeom-maj.service", healthUrl: "http://127.0.0.1:8080",
-      healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6, installedDeployVersionFile: "/etc/vaeom/deploy-version",
+      healthTimeoutSec: 120, keepReleases: 3, autoUpdate: false, checkIntervalHours: 6, autoDelayHours: 72, installedDeployVersionFile: "/etc/vaeom/deploy-version",
     });
     // DATA_DIR n'existe plus pour l'updater : ignorée même si présente dans l'environnement.
     expect(Object.values(c)).not.toContain("/var/lib/vaeom");
@@ -57,12 +62,18 @@ describe("configuration", () => {
     [{ KEEP_RELEASES: "0" }, "KEEP_RELEASES"],
     [{ HEALTH_URL: "file:///etc/passwd" }, "HEALTH_URL"],
     [{ HEALTH_URL: "http://127.0.0.1:8080/api" }, "HEALTH_URL"],
-    [{ BUILD_DIR: "/opt/vaeom/repo" }, "distincts"],
+    [{ COMPILE_DIR: "/opt/vaeom/repo" }, "distincts"],
+    [{ COMPILE_DIR: "/var/lib/vaeom-maj" }, "COMPILE_DIR"],
+    [{ REPO_DIR: "/var/lib/vaeom-compil/repo" }, "COMPILE_DIR"],
+    [{ AUTO_UPDATE_DELAY_HOURS: "24" }, "AUTO_UPDATE_DELAY_HOURS"],
+    [{ AUTO_UPDATE_DELAY_HOURS: "1e3" }, "AUTO_UPDATE_DELAY_HOURS"],
+    [{ ALLOWED_SIGNERS_FILE: "signataires" }, "ALLOWED_SIGNERS_FILE"],
+    [{ UPDATER_SOCKET: "updater.sock" }, "UPDATER_SOCKET"],
     [{ CURRENT_LINK: "/opt/vaeom/current" }, "CURRENT_LINK"],
     [{ CURRENT_LINK: "/opt/vaeom/releases/x/courante" }, "CURRENT_LINK"],
     [{ CURRENT_LINK: "/opt/vaeom/releases/restauration" }, "CURRENT_LINK"],
     [{ CURRENT_LINK: "/opt/vaeom/releases/1.2.0-abcdef1" }, "CURRENT_LINK"],
-    [{ BUILD_DIR: "/opt/vaeom/releases/build" }, "BUILD_DIR"],
+    [{ COMPILE_DIR: "/opt/vaeom/releases/build" }, "COMPILE_DIR"],
     [{ REPO_DIR: "/opt" }, "REPO_DIR"],
     [{ REPO_URL: "ssh://git@github.com/DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
     [{ REPO_URL: "git@github.com:DRACORIX/vaeom_task_manager.git" }, "REPO_URL"],
@@ -86,80 +97,76 @@ describe("configuration", () => {
 });
 
 describe("git", () => {
-  it("extraction refusée par le bac à sable systemd (ENOSYS) : message qui dit quoi faire", async () => {
-    const g = gitRepo("/r", URL, async (cmd) => {
-      if (cmd === "tar") throw new Error(`tar : code 2 (${"tar: x: Cannot open: Function not implemented | ".repeat(6)}tar: Exiting with failure status)`);
-      return "";
-    });
-    await expect(g.exportTo("a".repeat(40), "/tmp/vaeom-x")).rejects.toThrow(/^Filtre systemd de vaeom-maj\.service : relancer sudo bash install\.sh \(INSTALLATION\.md, Dépannage\)\. Détail : tar : code 2/);
-    // Même coupé à 300 caractères (état de l'updater), la consigne reste entière.
-    const cut = ((await g.exportTo("a".repeat(40), "/tmp/vaeom-x").catch((e: Error) => e)) as Error).message.slice(0, 300);
-    expect(cut).toContain("relancer sudo bash install.sh (INSTALLATION.md, Dépannage)");
-    const h = gitRepo("/r", URL, async (cmd) => {
-      if (cmd === "tar") throw new Error("tar : code 2 (disque plein)");
-      return "";
-    });
-    await expect(h.exportTo("a".repeat(40), "/tmp/vaeom-x")).rejects.toThrow(new Error("tar : code 2 (disque plein)"));
-  });
   it("ne suit que les tags vX.Y.Z", async () => {
     const { fake } = recorder("v1.2.0\nv1.3.0-rc.1\nv01.2.3\nlatest\nv1.4.0\nv1.4\n");
-    expect(await gitRepo("/opt/vaeom/repo", URL, fake).versions()).toEqual(["1.2.0", "1.4.0"]);
+    expect(await gitRepo("/opt/vaeom/repo", URL, SIGNERS, fake).versions()).toEqual(["1.2.0", "1.4.0"]);
   });
   it("valide la version avant de la passer à git", async () => {
     const { calls, fake } = recorder(`${"a".repeat(40)}\n`);
-    const g = gitRepo("/opt/vaeom/repo", URL, fake);
-    await expect(g.commitOf("1.4.0 --upload-pack=x")).rejects.toThrow("version invalide");
-    await expect(g.commitOf("HEAD")).rejects.toThrow("version invalide");
+    const g = gitRepo("/opt/vaeom/repo", URL, SIGNERS, fake);
+    await expect(g.verify("1.4.0 --upload-pack=x")).rejects.toThrow("version invalide");
+    await expect(g.verify("HEAD")).rejects.toThrow("version invalide");
     expect(calls).toEqual([]);
-    expect(await g.commitOf("1.4.0")).toBe("a".repeat(40));
-    expect(calls[0]).toEqual([...G, "-C", "/opt/vaeom/repo", "rev-parse", "--verify", "--quiet", "refs/tags/v1.4.0^{commit}"]);
   });
-  it("fetch des tags avec élagage, jamais forcé ; remote déjà sur REPO_URL laissé tel quel", async () => {
+  it("fetch des tags avec élagage, jamais forcé ; branche production récupérée ; remote déjà sur REPO_URL laissé tel quel", async () => {
     const { calls, fake } = recorder(`${URL}\n`);
-    await gitRepo("/r", URL, fake).fetch();
+    await gitRepo("/r", URL, SIGNERS, fake).fetch();
     expect(calls).toEqual([
       [...G, "-C", "/r", "remote", "get-url", "origin"],
-      [...G, "-C", "/r", "fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"],
+      [...G, "-C", "/r", ...FETCH],
     ]);
     expect(calls.flat()).not.toContain("--force");
-    expect(calls.flat().some((a) => a.startsWith("+"))).toBe(false);
+    // Seule la branche production (suivi distant) est forcée, jamais un tag.
+    expect(calls.flat().filter((x) => x.startsWith("+"))).toEqual(["+refs/heads/production:refs/remotes/origin/production"]);
   });
   it("remote différent remis sur REPO_URL avant le fetch ; remote absent ajouté", async () => {
     const old = recorder("https://github.com/DRACORIX/ancien.git\n");
-    await gitRepo("/r", URL, old.fake).fetch();
+    await gitRepo("/r", URL, SIGNERS, old.fake).fetch();
     expect(old.calls.map((c) => c.slice(G.length + 2))).toEqual([
       ["remote", "get-url", "origin"],
       ["remote", "set-url", "origin", URL],
-      ["fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"],
+      FETCH,
     ]);
     const none = recorder(URL, (_c, a) => a.includes("get-url"));
-    await gitRepo("/r", URL, none.fake).fetch();
+    await gitRepo("/r", URL, SIGNERS, none.fake).fetch();
     expect(none.calls.map((c) => c.slice(G.length + 2))).toEqual([
       ["remote", "get-url", "origin"],
       ["remote", "add", "origin", URL],
-      ["fetch", "--quiet", "--prune", "--prune-tags", "--tags", "origin"],
+      FETCH,
     ]);
   });
   it("REPO_URL validé aussi par gitRepo", () => {
     for (const u of ["ssh://git@github.com/a/b.git", "file:///r", "http://github.com/a/b", "--upload-pack=x"]) {
-      expect(() => gitRepo("/r", u)).toThrow("REPO_URL invalide");
+      expect(() => gitRepo("/r", u, SIGNERS)).toThrow("REPO_URL invalide");
     }
   });
-  it("export : archive puis extraction, révision validée ; environnement fermé pour git seulement", async () => {
+  it("archive : écrite à part puis renommée, révision validée ; aucune extraction par l'updater", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arch-"));
     const { calls, envs, fake } = recorder();
-    const g = gitRepo("/r", URL, fake);
-    await expect(g.exportTo("main", "/b/x")).rejects.toThrow("révision invalide");
-    await g.exportTo("b".repeat(40), "/b/x");
-    expect(calls).toEqual([
-      [...G, "-C", "/r", "archive", "--format=tar", "--output=/b/x.tar", "b".repeat(40)],
-      ["tar", "-x", "--no-same-owner", "-f", "/b/x.tar", "-C", "/b/x"],
-    ]);
+    const g = gitRepo("/r", URL, SIGNERS, async (cmd, args, opts) => {
+      await fake(cmd, args, opts);
+      const out = args.find((x) => x.startsWith("--output="));
+      if (out) writeFileSync(out.slice(9), "tar");
+      return "";
+    });
+    await expect(g.archiveTo("main", join(dir, "source.tar"))).rejects.toThrow("révision invalide");
+    await g.archiveTo("b".repeat(40), join(dir, "source.tar"));
+    expect(calls).toEqual([[...G, "-C", "/r", "archive", "--format=tar", `--output=${join(dir, "source.tar")}.tmp`, "b".repeat(40)]]);
     expect(envs[0]).toEqual(CLOSED_ENV);
-    expect(envs[1]).toBeUndefined();
+    expect(readdirSync(dir)).toEqual(["source.tar"]);
+    if (process.platform !== "win32") expect(statSync(join(dir, "source.tar")).mode & 0o777).toBe(0o644);
   });
-  it("environnement fermé (HTTPS seul, sans configuration système ni globale, sans identifiant) pour toutes les commandes git", async () => {
+  it("lecture d'un fichier du commit : révision et chemin validés", async () => {
+    const { calls, fake } = recorder("{}");
+    const g = gitRepo("/r", URL, SIGNERS, fake);
+    await expect(g.fileAt("b".repeat(40), "../etc/passwd")).rejects.toThrow("chemin invalide");
+    await expect(g.fileAt("HEAD", "package.json")).rejects.toThrow("révision invalide");
+    await g.fileAt("b".repeat(40), "package.json");
+    expect(calls).toEqual([[...G, "-C", "/r", "show", `${"b".repeat(40)}:package.json`]]);
+  });
+  it("environnement fermé (HTTPS seul, sans configuration système ni globale, sans identifiant, objets contrôlés) pour toutes les commandes git", async () => {
     const { calls, envs, fake } = recorder(`${URL}\n`);
-    const g = gitRepo("/r", URL, fake);
+    const g = gitRepo("/r", URL, SIGNERS, fake);
     await g.fetch();
     await g.versions();
     expect(GIT_ENV).toEqual(CLOSED_ENV);
@@ -168,43 +175,52 @@ describe("git", () => {
     expect(GIT_OPTS).toEqual(G.slice(1));
     expect(calls.every((c) => c.slice(0, G.length).join(" ") === G.join(" "))).toBe(true);
   });
-  it("npm ne reçoit pas l'environnement git", async () => {
-    const { envs, fake } = recorder();
-    await npmBuilder(fake).install("/b");
-    expect(envs[0]?.GIT_ALLOW_PROTOCOL).toBeUndefined();
+  it("install.sh : mêmes options git que l'updater (fsckObjects, protocoles)", () => {
+    const sh = readFileSync(join(import.meta.dirname, "../../../deploy/install.sh"), "utf8");
+    const line = sh.split("\n").find((l) => l.startsWith("GIT_NOCRED=("));
+    expect(line).toBe(`GIT_NOCRED=(${G.join(" ")})`);
   });
 });
 
 describe("compilation et systemd", () => {
-  it("commandes npm exactes", async () => {
-    const { calls, fake } = recorder();
-    const b = npmBuilder(fake);
-    await b.install("/b");
-    await b.build("/b");
-    expect(calls).toEqual([["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--include=dev"], ["npm", "run", "build"]]);
+  it("compilation par les deux unités isolées (systemctl start, autorisé par polkit), jamais npm lancé par l'updater", async () => {
+    const { calls, envs, fake } = recorder();
+    const b = unitBuilder("/var/lib/vaeom-compil", fake);
+    await b.install();
+    await b.build();
+    expect(calls).toEqual([["systemctl", "--no-ask-password", "start", DEPS_UNIT], ["systemctl", "--no-ask-password", "start", BUILD_UNIT]]);
+    expect([DEPS_UNIT, BUILD_UNIT]).toEqual(["vaeom-dependances.service", "vaeom-compilation.service"]);
+    expect(envs.every((e) => e?.GIT_ALLOW_PROTOCOL === undefined)).toBe(true);
+  });
+  it("échec : la cause est lue dans le journal de l'unité (fin du fichier)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "compil-"));
+    mkdirSync(join(dir, "journal"));
+    writeFileSync(join(dir, "journal", "compilation.log"), "ligne 1\nerror TS2304: Cannot find name 'x'\n");
+    const failing: Run = async () => { throw new Error("systemctl start : code 1 (see systemctl status)"); };
+    await expect(unitBuilder(dir, failing).build()).rejects.toThrow("npm run build : ligne 1 | error TS2304: Cannot find name 'x'");
+    await expect(unitBuilder(join(dir, "absent"), failing).build()).rejects.toThrow("see systemctl status");
   });
   it("npm ci : une seconde tentative après une coupure réseau, pas de troisième", async () => {
     const pauses: number[] = [];
     const sleep = async (ms: number) => { pauses.push(ms); };
     let n = 0;
     const flaky: Run = async () => { n++; if (n === 1) throw new Error("npm ci : ETIMEDOUT"); return ""; };
-    await npmBuilder(flaky, sleep).install("/b");
+    await unitBuilder("/c", flaky, sleep).install();
     expect(n).toBe(2);
     expect(pauses).toEqual([30_000]);
     let m = 0;
     const down: Run = async () => { m++; throw new Error("npm ci : ETIMEDOUT"); };
-    await expect(npmBuilder(down, sleep).install("/b")).rejects.toThrow("ETIMEDOUT");
+    await expect(unitBuilder("/c", down, sleep).install()).rejects.toThrow("ETIMEDOUT");
     expect(m).toBe(2);
     let k = 0;
     const slow: Run = async () => { k++; throw new Error("npm ci : délai dépassé"); };
-    await expect(npmBuilder(slow, sleep).install("/b")).rejects.toThrow("délai dépassé");
+    await expect(unitBuilder("/c", slow, sleep).install()).rejects.toThrow("délai dépassé");
     expect(k).toBe(1);
   });
   it("commandes systemctl exactes (règle polkit) et unités validées", async () => {
     const { calls, fake } = recorder();
     const s = systemctl(fake);
     await s.restart("vaeom.service");
-    await s.stop("vaeom.service");
     await s.start("vaeom.service");
     await s.restartLater("vaeom-maj.service");
     await expect(s.restart("../x")).rejects.toThrow("unité systemd invalide");
@@ -212,7 +228,6 @@ describe("compilation et systemd", () => {
     expect(calls).toEqual([
       ["systemctl", "--no-ask-password", "reset-failed", "vaeom.service"],
       ["systemctl", "--no-ask-password", "restart", "vaeom.service"],
-      ["systemctl", "--no-ask-password", "stop", "vaeom.service"],
       ["systemctl", "--no-ask-password", "reset-failed", "vaeom.service"],
       ["systemctl", "--no-ask-password", "start", "vaeom.service"],
       ["systemctl", "--no-ask-password", "--no-block", "restart", "vaeom-maj.service"],
@@ -259,7 +274,7 @@ describe("compilation et systemd", () => {
 });
 
 describe("santé", () => {
-  it("attend /healthz 200 et la version exacte, jeton transmis", async () => {
+  it("attend /healthz 200 et la version exacte ; jeton DÉRIVÉ transmis, jamais le jeton partagé (S-43)", async () => {
     const seen: string[] = [];
     const replies = [new Response("", { status: 503 }), Response.json({ status: "ok", version: "1.3.0" }), Response.json({ status: "ok", version: "1.4.0" })];
     const h = httpHealth("http://127.0.0.1:8080", TOKEN, {
@@ -271,7 +286,20 @@ describe("santé", () => {
     });
     await h.wait("1.4.0", 60_000);
     expect(seen).toHaveLength(3);
-    expect(seen[0]).toBe(`http://127.0.0.1:8080/healthz Bearer ${TOKEN}`);
+    expect(seen[0]).toBe(`http://127.0.0.1:8080/healthz Bearer ${healthToken(TOKEN)}`);
+    expect(seen.join(" ")).not.toContain(TOKEN);
+    // HMAC-SHA256(jeton, "vaeom-healthz") : même calcul dans l'application et dans install.sh.
+    expect(healthToken("x".repeat(32))).toBe("e63d60cf7ff7e41f116f3a60baca7c4e3ccf31c4d9f98c9b38c144c4ed62c821");
+    expect(healthToken(TOKEN)).toMatch(/^[0-9a-f]{64}$/);
+  });
+  it("réponse de /healthz lue avec une borne de taille", async () => {
+    let t = 0;
+    const h = httpHealth("http://127.0.0.1:8080", TOKEN, {
+      fetch: (async () => new Response(JSON.stringify({ status: "ok", version: "1.4.0", x: "a".repeat(10_000) }))) as unknown as typeof fetch,
+      sleep: async (ms) => void (t += ms),
+      now: () => t,
+    });
+    await expect(h.wait("1.4.0", 0)).rejects.toThrow("réponse trop volumineuse");
   });
   it("délai dépassé : dernière cause dans l'erreur", async () => {
     let t = 0;

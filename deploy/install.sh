@@ -29,6 +29,8 @@
 # Relancer la même commande met à jour ou répare (jeton, configuration, données conservés).
 # Changer d'adresse ou de certificat : relancer avec les nouvelles variables (ex. VAEOM_DOMAIN=…, VAEOM_CERT=…).
 # Un tag publié n'est jamais déplacé : s'il l'a été dans GitHub, le script s'arrête (voir docs/MISE-A-JOUR.md).
+# Seuls les tags SIGNÉS par une clé autorisée (deploy/signataires-autorises, recopiée plus bas) sont installés ; vérifier
+# ce script lui-même avant de le lancer : docs/MISE-A-JOUR.md, « Vérifier install.sh ».
 # Désinstaller : sudo bash install.sh --desinstaller   (données conservées, sauf VAEOM_PURGE=oui)
 #
 # Tout est dans main(), appelée à la dernière ligne : un téléchargement interrompu n'exécute rien.
@@ -56,7 +58,13 @@ COURANTE=$RELEASES_DIR/courante
 REQ_FILE=$RELEASES_DIR/restauration.json
 DATA_DIR=/var/lib/vaeom
 MAJ_HOME=/var/lib/vaeom-maj
+# Ancien dossier de compilation de vaeom-maj (jusqu'à la v0.20.x) : supprimé (compilation isolée, S-04).
 BUILD_DIR=$MAJ_HOME/build
+# Compilation isolée (S-04) : compte vaeom-compil, unités vaeom-dependances et vaeom-compilation (deploy/systemd).
+#   source/ vaeom-maj 0755 (archive du tag vérifié) ; travail/ vaeom-compil 0750 (lisible par vaeom-maj, membre du
+#   groupe vaeom-compil) ; cache/ vaeom-compil 0700 (npm) ; journal/ root:vaeom-maj 2750 (sorties des unités).
+COMPIL_HOME=/var/lib/vaeom-compil
+COMPIL_UNITS=(vaeom-dependances.service vaeom-compilation.service)
 INSTALL_STATE=/var/lib/vaeom-install
 # Certificat déposé depuis l'administration (ADR-008) : état et zone privée de root, zone d'attente de vaeom ;
 # programme du composant root (copié depuis le miroir de root, jamais exécuté depuis /opt/vaeom).
@@ -67,12 +75,20 @@ CADDY_ORIG=$INSTALL_STATE/Caddyfile.paquet
 ETC=/etc/vaeom
 VAEOM_ENV=$ETC/vaeom.env
 MAJ_ENV=$ETC/maj.env
-CADDY_ENV=$ETC/caddy.env
+# Variables du Caddyfile : dossier dédié (S-17), seul endroit de /etc/vaeom où le composant de certificat écrit.
+CADDY_ENV_DIR=$ETC/caddy
+CADDY_ENV=$CADDY_ENV_DIR/caddy.env
+# Emplacement jusqu'à la v0.20.2 : relu une fois (migration), puis supprimé.
+CADDY_ENV_OLD=$ETC/caddy.env
 INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
+# Clés autorisées à signer les tags (S-01), copie de la liste embarquée dans ce script ; lue par l'updater.
+SIGNERS_FILE=$ETC/signataires-autorises
+# Tags déjà vérifiés par ce script sur ce serveur (S-42) : « vX.Y.Z <objet du tag> » ; un tag recréé est refusé.
+SEEN_TAGS=$INSTALL_STATE/tags-verifies
 # Version des fichiers d'installation que CE script sait poser (= deploy/DEPLOY_VERSION de sa version ; test
 # deploy-version.test.ts). Un install.sh plus ancien que la version à installer refuse (incident 2026-11-30).
-SCRIPT_DEPLOY_VERSION=4
+SCRIPT_DEPLOY_VERSION=5
 # Version des fichiers d'installation posés (deploy/DEPLOY_VERSION), lue par l'application et l'updater.
 INSTALLED_DEPLOY_VERSION_FILE=$ETC/deploy-version
 CERT_DIR=/etc/caddy/certs
@@ -84,16 +100,26 @@ KEY_FILE="$CERT_DIR/key.pem"
 CERT_FILES="$CERT_FILE $KEY_FILE"
 APP_URL=http://127.0.0.1:8080
 UPDATER_URL=http://127.0.0.1:8081
+# Socket local de l'updater (S-43) : utilisé par l'application (UPDATER_URL=unix:… dans vaeom.env) et par ce script.
+UPDATER_SOCKET=/run/vaeom-maj/updater.sock
 NODE_MAJOR=26
+# Empreintes des clés de signature des dépôts APT tiers (S-19), vérifiées AVANT d'installer la clé téléchargée.
+# Relevées le 2026-12-03 par deux canaux : la clé servie en HTTPS par le dépôt (deb.nodesource.com/gpgkey,
+# dl.cloudsmith.io/public/caddy/stable/gpg.key) et keyserver.ubuntu.com ; les fichiers InRelease des deux dépôts
+# sont bien signés par elles (sous-clé 2F5C3BE9886ACD2913299EFBABA1F9B8875A6661 pour Caddy). Une rotation de clé par
+# l'éditeur fait échouer l'installation : vérifier la nouvelle empreinte, puis mettre à jour ces constantes.
+NODESOURCE_KEY_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
+CADDY_KEY_FPR=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
 KEEP_RELEASES=3
 SYS_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RELEASE_RE='^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7}$'
 # Environnement fermé de TOUTES les commandes git (install.sh ET updater, apps/updater/src/git.ts) : HTTPS seul,
 # aucune question, configurations système et globale ignorées (proxy, url.insteadOf, assistants), aucun identifiant ;
 # options sensibles forcées en ligne de commande sur chaque commande : aucun assistant d'identifiants, certificat TLS
-# toujours vérifié, ni fsmonitor ni hooks. Lecture seule : rien n'est jamais poussé.
+# toujours vérifié, ni fsmonitor ni hooks, objets reçus contrôlés (fsck), seul le protocole https (S-41). Lecture seule :
+# rien n'est jamais poussé.
 GIT_ENV=(GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GCM_INTERACTIVE=never)
-GIT_NOCRED=(git -c credential.helper= -c http.sslVerify=true -c core.fsmonitor= -c core.hooksPath=/dev/null)
+GIT_NOCRED=(git -c credential.helper= -c http.sslVerify=true -c core.fsmonitor= -c core.hooksPath=/dev/null -c transfer.fsckObjects=true -c protocol.allow=never -c protocol.https.allow=always)
 # Git de root : environnement vidé (env -i) comme pour vaeom-maj : ni GIT_SSL_NO_VERIFY, ni GIT_CONFIG_*, ni GIT_ASKPASS,
 # ni ~/.netrc (HOME inexistant) hérités. Proxy HTTP non pris en charge (accès direct à github.com:443 requis).
 GIT=(env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/nonexistent LANG=C.UTF-8 "${GIT_ENV[@]}" "${GIT_NOCRED[@]}")
@@ -118,6 +144,11 @@ VAEOM_REF="${VAEOM_REF:-}"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 warn() { printf 'Attention : %s\n' "$*" >&2; }
 die() { printf '\nERREUR : %s\n' "$*" >&2; exit 1; }
+# Sorties d'un compte non privilégié (npm, git, updater) relayées vers le terminal de root (S-45) : caractères de
+# contrôle C0 (sauf tabulation et fin de ligne) et DEL retirés, C1 (en UTF-8) remplacés par « ? » (retirés, ils se
+# recolleraient : \xc2\xc2\x9b\x9b donnerait \xc2\x9b) ; aucune séquence d'échappement (presse-papiers OSC 52, titre,
+# effacement, faux messages) n'atteint le terminal. Ligne par ligne (sed -u). Même filtre : deploy/vaeom.
+filtre() { LC_ALL=C sed -u -e 's/[\x01-\x08\x0b-\x1f\x7f]//g' -e 's/\xc2[\x80-\x9f]/?/g'; }
 step() { STEP_NO=$((STEP_NO + 1)); STEP="$STEP_NO/$NSTEPS $1"; say "$STEP"; }
 
 on_error() {
@@ -217,6 +248,7 @@ run_as() {
   case "$user" in
     vaeom) home=$DATA_DIR ;;
     vaeom-maj) home=$MAJ_HOME ;;
+    vaeom-compil) home=$COMPIL_HOME/travail ;;
     *) die "compte inattendu : $user" ;;
   esac
   # shellcheck disable=SC2016 # $1 et $@ sont développés par /bin/sh, pas ici.
@@ -227,7 +259,7 @@ run_as() {
 # Entrée standard fermée ; lancé en arrière-plan puis attendu, pour que Ctrl+C reste possible (wait est interruptible).
 run_bg() {
   local rc=0
-  run_as "$@" </dev/null > >(cat) 2>&1 &
+  run_as "$@" </dev/null > >(filtre) 2>&1 &
   CHILD=$!
   wait "$CHILD" || rc=$?
   CHILD=""
@@ -239,7 +271,7 @@ as_vaeom() { run_bg vaeom "$DATA_DIR" "$@"; }
 # Variante qui reçoit des données par un tube (archive git, contenu de fichier) ; jamais le terminal.
 as_maj_pipe() {
   [[ ! -t 0 ]] || die "interne : as_maj_pipe attend un tube"
-  run_as vaeom-maj / "$@" > >(cat) 2>&1
+  run_as vaeom-maj / "$@" > >(filtre) 2>&1
 }
 # Suppression par vaeom-maj lui-même (versions en lecture seule : droits d'écriture rendus avant).
 maj_remove() {
@@ -294,11 +326,12 @@ preflight() {
   [[ -d /run/systemd/system ]] || die "systemd requis (machine virtuelle ou serveur ; pas un conteneur)"
   local id ver
   id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"'); ver=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
-  if [[ "$id" != ubuntu ]]; then
-    warn "prévu pour Ubuntu Server ; autre système détecté ($id)."
-  elif ver_lt "$ver.0" "24.04.0"; then
-    die "Ubuntu $ver trop ancienne : 24.04 au minimum (règles polkit JavaScript, systemd récent) ; 26.04 conseillée"
-  fi
+  # Versions LTS seulement (T-02) : une version intermédiaire (25.10…) n'a plus de correctifs de sécurité après 9 mois.
+  [[ "$id" == ubuntu ]] || die "système non pris en charge ($id) : Ubuntu Server 24.04 LTS ou 26.04 LTS"
+  case "$ver" in
+    24.04|26.04) ;;
+    *) die "Ubuntu $ver non prise en charge : 24.04 LTS ou 26.04 LTS seulement (versions maintenues ; 26.04 conseillée)" ;;
+  esac
   case "$(dpkg --print-architecture)" in
     amd64|arm64) ;;
     *) die "architecture $(dpkg --print-architecture) non prise en charge par Node.js (NodeSource) : amd64 ou arm64" ;;
@@ -314,14 +347,16 @@ preflight() {
 
 # Paramètres : questions à la première installation, relus ensuite dans /etc/vaeom (les variables données gagnent).
 collect_config() {
-  local saved_tls saved_repo saved_keep
-  if [[ -f "$CADDY_ENV" ]]; then
+  local saved_tls saved_repo saved_keep cenv=$CADDY_ENV
+  # Installation antérieure à la v0.21.0 : caddy.env directement dans /etc/vaeom (déplacé par write_config).
+  [[ -f "$cenv" || ! -f "$CADDY_ENV_OLD" ]] || cenv=$CADDY_ENV_OLD
+  if [[ -f "$cenv" ]]; then
     ASK=0
     echo "Installation existante détectée : configuration, jeton et données conservés."
-    [[ -n "${VAEOM_DOMAIN+x}" ]] || VAEOM_DOMAIN=$(env_get "$CADDY_ENV" VAEOM_DOMAIN)
-    [[ -n "${VAEOM_ALIASES+x}" ]] || VAEOM_ALIASES=$(env_get "$CADDY_ENV" VAEOM_ALIASES)
+    [[ -n "${VAEOM_DOMAIN+x}" ]] || VAEOM_DOMAIN=$(env_get "$cenv" VAEOM_DOMAIN)
+    [[ -n "${VAEOM_ALIASES+x}" ]] || VAEOM_ALIASES=$(env_get "$cenv" VAEOM_ALIASES)
     if [[ -z "${VAEOM_TLS+x}" ]]; then
-      saved_tls=$(env_get "$CADDY_ENV" VAEOM_TLS)
+      saved_tls=$(env_get "$cenv" VAEOM_TLS)
       if [[ "$saved_tls" == "$CERT_FILES" || "$saved_tls" == "$CERT_FILE" ]]; then VAEOM_TLS=fichiers; else VAEOM_TLS=$saved_tls; fi
     fi
     [[ -n "${AUTO_UPDATE+x}" ]] || AUTO_UPDATE=$(env_get "$MAJ_ENV" AUTO_UPDATE)
@@ -416,10 +451,16 @@ stop_updater() {
   if systemctl cat vaeom-maj.service >/dev/null 2>&1; then
     # Opération en cours (vérification, compilation, bascule, contrôle de santé) : attendre qu'elle se termine (10 min max).
     if systemctl -q is-active vaeom-maj.service && [[ -r "$TOKEN_FILE" ]]; then
-      local _ phase
+      local _ phase url=$UPDATER_URL via=()
+      # Socket local de l'updater s'il existe (S-43 : personne d'autre ne peut le prendre) ; sinon updater d'une version antérieure (port 8081).
+      # Unité actuelle (RuntimeDirectory) sans socket : updater en plein redémarrage, le port 8081 pourrait être pris par
+      # un autre compte ; le jeton n'y est jamais envoyé (aucune attente possible, rien n'est en cours).
+      if [[ -S "$UPDATER_SOCKET" ]]; then via=(--unix-socket "$UPDATER_SOCKET"); url=http://localhost
+      elif grep -qx 'RuntimeDirectory=vaeom-maj' /etc/systemd/system/vaeom-maj.service 2>/dev/null; then url=""; fi
       for _ in $(seq 1 300); do
-        phase=$(printf 'Authorization: Bearer %s
-' "$(<"$TOKEN_FILE")"           | curl -fsS --max-time 3 -H @- "$UPDATER_URL/status" 2>/dev/null | grep -o '"phase":"[a-z_]*"' | cut -d'"' -f4 || true)
+        [[ -n "$url" ]] || break
+        phase=$(printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" \
+          | curl -fsS --max-time 3 --max-filesize 65536 "${via[@]}" -H @- "$url/status" 2>/dev/null | grep -o '"phase":"[a-z_]*"' | cut -d'"' -f4 || true)
         case "$phase" in
           checking|pulling|verifying|applying|healthcheck) (( _ == 1 )) && echo "Mise à jour en cours ($phase) : attente de sa fin…"; sleep 2 ;;
           *) break ;;
@@ -442,7 +483,7 @@ prepare_system() {
     "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade >/dev/null
   fi
   "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-    install ca-certificates curl gnupg git openssl ufw polkitd tar util-linux >/dev/null
+    install ca-certificates curl gnupg git openssh-client openssl ufw polkitd tar util-linux unattended-upgrades >/dev/null
   configure_ntp
 }
 
@@ -507,11 +548,20 @@ prepare_firewall() {
 }
 
 # --- 4. Node.js 26 (NodeSource) et Caddy (dépôt officiel Cloudsmith) ----------------------------------------------
+# Clé de signature d'un dépôt APT tiers (S-19) : téléchargée en HTTPS, puis refusée si le fichier ne contient pas
+# exactement UNE clé principale, d'empreinte attendue (constantes NODESOURCE_KEY_FPR, CADDY_KEY_FPR), avant toute
+# installation. Trousseau temporaire : celui de root n'est ni lu ni modifié.
 fetch_key() {
-  local url=$1 dest=$2 tmp
+  local url=$1 dest=$2 fpr=$3 tmp found
   tmp=$(mktemp -d)
-  curl -fsSL --proto '=https' --tlsv1.2 "$url" -o "$tmp/key"
-  gpg --batch --yes --dearmor -o "$tmp/key.gpg" "$tmp/key"
+  curl -fsSL --proto '=https' --tlsv1.2 --max-filesize 65536 "$url" -o "$tmp/key"
+  found=$(gpg --batch --quiet --homedir "$tmp" --show-keys --with-colons "$tmp/key" 2>/dev/null \
+    | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }' || true)
+  if [[ "$found" != "$fpr" ]]; then
+    rm -rf "$tmp"
+    die "clé APT de $url : empreinte inattendue ($(printf '%s' "$found" | tr -cd '0-9A-F\n' | tr '\n' ' ' | cut -c1-200)), $fpr attendue. Installation arrêtée : vérifier auprès de l'éditeur (rotation de clé ?) avant de modifier install.sh"
+  fi
+  gpg --batch --yes --quiet --homedir "$tmp" --dearmor -o "$tmp/key.gpg" "$tmp/key"
   install -m 0644 -o root -g root "$tmp/key.gpg" "$dest"
   rm -rf "$tmp"
 }
@@ -519,7 +569,7 @@ setup_packages() {
   local arch; arch=$(dpkg --print-architecture)
   install -d -m 0755 /etc/apt/keyrings
   # NodeSource (méthode « nodistro » de nodesource/distributions, scripts/deb/setup_26.x) ; clé dans /etc/apt/keyrings.
-  fetch_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key /etc/apt/keyrings/nodesource.gpg
+  fetch_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key /etc/apt/keyrings/nodesource.gpg "$NODESOURCE_KEY_FPR"
   rm -f /etc/apt/sources.list.d/nodesource.list
   put_file root root 0644 /etc/apt/sources.list.d/nodesource.sources <<EOF
 Types: deb
@@ -529,14 +579,8 @@ Components: main
 Architectures: ${arch}
 Signed-By: /etc/apt/keyrings/nodesource.gpg
 EOF
-  # Le paquet nodejs vient de NodeSource, même si Ubuntu en propose un autre.
-  put_file root root 0644 /etc/apt/preferences.d/nodejs <<'EOF'
-Package: nodejs
-Pin: origin deb.nodesource.com
-Pin-Priority: 600
-EOF
   # Caddy : dépôt officiel (caddyserver.com/docs/install, Cloudsmith caddy/stable).
-  fetch_key https://dl.cloudsmith.io/public/caddy/stable/gpg.key /etc/apt/keyrings/caddy-stable-archive-keyring.gpg
+  fetch_key https://dl.cloudsmith.io/public/caddy/stable/gpg.key /etc/apt/keyrings/caddy-stable-archive-keyring.gpg "$CADDY_KEY_FPR"
   rm -f /etc/apt/sources.list.d/caddy-stable.list
   put_file root root 0644 /etc/apt/sources.list.d/caddy-stable.sources <<'EOF'
 Types: deb
@@ -544,6 +588,31 @@ URIs: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
 Suites: any-version
 Components: main
 Signed-By: /etc/apt/keyrings/caddy-stable-archive-keyring.gpg
+EOF
+  # Préférences APT (S-19) : nodejs vient de NodeSource (même si Ubuntu en propose un autre), caddy de Cloudsmith, et
+  # AUCUN autre paquet ne peut venir de ces deux dépôts (priorité -1 : jamais installé, jamais mis à jour). Un paquet
+  # « sudo » ou « openssl » de version supérieure servi par l'un d'eux serait ignoré. Les entrées nommées priment sur « * ».
+  rm -f /etc/apt/preferences.d/nodejs
+  put_file root root 0644 /etc/apt/preferences.d/vaeom-depots-tiers <<'EOF'
+Explanation: Vaeom Task Manager (deploy/install.sh) : nodejs depuis NodeSource uniquement
+Package: nodejs
+Pin: origin deb.nodesource.com
+Pin-Priority: 600
+
+Explanation: Vaeom Task Manager : caddy depuis le dépôt officiel Cloudsmith
+Package: caddy
+Pin: origin dl.cloudsmith.io
+Pin-Priority: 600
+
+Explanation: Vaeom Task Manager : aucun autre paquet depuis NodeSource
+Package: *
+Pin: origin deb.nodesource.com
+Pin-Priority: -1
+
+Explanation: Vaeom Task Manager : aucun autre paquet depuis Cloudsmith
+Package: *
+Pin: origin dl.cloudsmith.io
+Pin-Priority: -1
 EOF
   "${APT[@]}" update
   "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install nodejs >/dev/null
@@ -554,12 +623,58 @@ EOF
     fi
     "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install caddy >/dev/null
     if (( POLICY_RC_CREATED )); then rm -f /usr/sbin/policy-rc.d; POLICY_RC_CREATED=0; fi
+  else
+    # Déjà installé : mis à jour (correctifs de sécurité ; le Caddyfile demande Caddy 2.11.8 ou plus récent).
+    "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade caddy >/dev/null
   fi
   [[ -x /usr/bin/node ]] || die "Node.js absent après installation (/usr/bin/node)"
   local major; major=$(/usr/bin/node -p 'process.versions.node.split(".")[0]')
   (( major >= NODE_MAJOR )) || die "Node.js $major installé, $NODE_MAJOR requis (vérifier /etc/apt/preferences.d et apt policy nodejs)"
   getent group caddy >/dev/null || die "groupe caddy absent : paquet caddy mal installé"
+  setup_auto_updates
   echo "$(/usr/bin/node --version | sed 's/^v/Node.js /'), npm $(/usr/bin/npm --version), $(caddy version | awk '{print "Caddy " $1}')"
+}
+# Mises à jour automatiques de Node.js et de Caddy (T-01, S-22) : unattended-upgrades n'applique d'origine que les
+# dépôts d'Ubuntu. Les deux dépôts tiers sont ajoutés (désignés par leur adresse : le champ Origin de NodeSource est
+# « . nodistro », sans valeur distinctive ; Cloudsmith : « cloudsmith/caddy/stable »). Seuls nodejs et caddy peuvent en
+# venir (préférences ci-dessus). Après chaque passage d'APT, vaeom-apres-apt redémarre vaeom.service si /usr/bin/node a
+# été remplacé depuis son démarrage, et caddy.service si /usr/bin/caddy l'a été (le paquet caddy le fait déjà en
+# général) : un correctif de sécurité ne reste pas inactif jusqu'au prochain redémarrage de la machine.
+APT_AUTO_CONF=/etc/apt/apt.conf.d/52vaeom-mises-a-jour
+APT_HOOK=/usr/local/libexec/vaeom-apres-apt
+setup_auto_updates() {
+  [[ -d /usr/local/libexec ]] || install -d -m 0755 -o root -g root /usr/local/libexec
+  put_file root root 0755 "$APT_HOOK" <<'EOF'
+#!/bin/sh
+# Vaeom Task Manager (posé par deploy/install.sh) : lancé par APT après chaque passage de dpkg (DPkg::Post-Invoke,
+# /etc/apt/apt.conf.d/52vaeom-mises-a-jour), y compris par unattended-upgrades. Redémarre un service si son programme
+# a été remplacé depuis son démarrage (date de changement de l'inode, posée par dpkg). Jamais bloquant pour APT.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+relance() {
+  systemctl -q is-active "$1" 2>/dev/null || return 0
+  depuis=$(systemctl show --timestamp=unix -P ActiveEnterTimestamp "$1" 2>/dev/null | tr -cd '0-9')
+  change=$(stat -L -c %Z "$2" 2>/dev/null | tr -cd '0-9')
+  [ -n "$depuis" ] && [ -n "$change" ] || return 0
+  [ "$change" -gt "$depuis" ] || return 0
+  logger -t vaeom-apres-apt "$2 mis à jour : redémarrage de $1"
+  systemctl try-restart "$1" || logger -p user.warning -t vaeom-apres-apt "redémarrage de $1 impossible : redémarrer la machine"
+}
+relance vaeom.service /usr/bin/node
+relance caddy.service /usr/bin/caddy
+exit 0
+EOF
+  put_file root root 0644 "$APT_AUTO_CONF" <<EOF
+// Vaeom Task Manager (deploy/install.sh) : Node.js (NodeSource) et Caddy (Cloudsmith) mis à jour automatiquement,
+// comme les correctifs de sécurité d'Ubuntu. Seuls les paquets nodejs et caddy peuvent venir de ces dépôts
+// (/etc/apt/preferences.d/vaeom-depots-tiers). Retiré par « install.sh --desinstaller ».
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Origins-Pattern {
+        "site=deb.nodesource.com";
+        "origin=cloudsmith/caddy/stable,site=dl.cloudsmith.io";
+};
+DPkg::Post-Invoke { "if [ -x ${APT_HOOK} ]; then ${APT_HOOK} || true; fi"; };
+EOF
 }
 
 # --- 5. Comptes système et dossiers ---------------------------------------------------------------------------------
@@ -578,8 +693,20 @@ ensure_users() {
   getent group vaeom-maj >/dev/null || groupadd --system vaeom-maj
   id -u vaeom-maj >/dev/null 2>&1 || useradd --system --gid vaeom-maj --home-dir "$MAJ_HOME" --no-create-home \
     --shell /usr/sbin/nologin --comment "Vaeom Task Manager, mises a jour" vaeom-maj
-  # vaeom-maj ne doit jamais être membre du groupe vaeom (aucun accès aux données).
+  # Compte de compilation (S-04) : exécute le code des dépendances npm, sans aucun droit sur les versions en service.
+  getent group vaeom-compil >/dev/null || groupadd --system vaeom-compil
+  id -u vaeom-compil >/dev/null 2>&1 || useradd --system --gid vaeom-compil --home-dir "$COMPIL_HOME/travail" --no-create-home \
+    --shell /usr/sbin/nologin --comment "Vaeom Task Manager, compilation" vaeom-compil
+  # vaeom-maj lit la sortie de la compilation (groupe vaeom-compil) ; l'inverse est interdit.
+  id -nG vaeom-maj | tr ' ' '\n' | grep -qx vaeom-compil || usermod -aG vaeom-compil vaeom-maj
+  # vaeom-maj n'est jamais membre du groupe vaeom : il ne lit pas les données. Ce n'est PAS un compte anodin pour autant :
+  # il choisit le code exécuté par l'application (versions, lien « courante ») et peut faire restaurer la base par
+  # l'application (demande restauration.json) ; d'où la vérification des signatures et la compilation hors de ce compte.
   ! id -nG vaeom-maj | tr ' ' '\n' | grep -qx vaeom || die "vaeom-maj est membre du groupe vaeom : à examiner"
+  local g
+  for g in $(id -nG vaeom-compil); do
+    [[ "$g" == vaeom-compil ]] || die "vaeom-compil est membre du groupe $g : à examiner (il ne doit appartenir qu'à son groupe)"
+  done
 }
 ensure_layout() {
   # /opt/vaeom à root EN PREMIER : ensuite vaeom-maj ne peut plus y créer, renommer ni remplacer quoi que ce soit.
@@ -590,7 +717,14 @@ ensure_layout() {
   ensure_dir "$INSTALL_STATE" root root 0700
   ensure_dir "$ETC" root root 0755
   ensure_dir "$MAJ_HOME" vaeom-maj vaeom-maj 0700
-  as_maj mkdir -p "$BUILD_DIR" "$MAJ_HOME/npm-cache"
+  # Restes de la compilation sous vaeom-maj (jusqu'à la v0.20.x), supprimés par vaeom-maj lui-même.
+  maj_remove "$BUILD_DIR"; maj_remove "$MAJ_HOME/npm-cache"
+  ensure_dir "$COMPIL_HOME" root root 0755
+  ensure_dir "$COMPIL_HOME/source" vaeom-maj vaeom-maj 0755
+  ensure_dir "$COMPIL_HOME/travail" vaeom-compil vaeom-compil 0750
+  ensure_dir "$COMPIL_HOME/cache" vaeom-compil vaeom-compil 0700
+  # Sorties des unités, écrites par systemd (root) : setgid, lisibles par vaeom-maj (cause d'un échec).
+  ensure_dir "$COMPIL_HOME/journal" root vaeom-maj 2750
   ensure_dir "$DATA_DIR" vaeom vaeom 0750
   # Dossier parent à root : vaeom ne peut ni renommer ni remplacer sa zone d'attente (attente/), seulement y déposer.
   ensure_dir "$CERTS_STATE" root vaeom 0750
@@ -599,6 +733,10 @@ ensure_layout() {
   # Avant tout (re)démarrage de vaeom.service : son InaccessiblePaths « -…/demande-ad » serait ignoré si le dossier
   # n'existait pas encore. Le composant root ne le crée jamais lui-même.
   ensure_dir "$CERTS_STATE/demande-ad" root root 0700
+  # Changement d'émetteur en attente de « vaeom certificat-confirmer » et anciennes clés (S-20) : root seul ; créés
+  # avant vaeom.service pour que ses InaccessiblePaths s'appliquent.
+  ensure_dir "$CERTS_STATE/confirmation" root root 0700
+  ensure_dir "$CERTS_STATE/sauvegardes" root root 0700
   ensure_dir "$CERT_DIR" root caddy 0750
   # Contenu de /var/lib/vaeom : créé par vaeom lui-même.
   as_vaeom /bin/sh -c 'mkdir -p backups && chmod 0700 backups'
@@ -647,11 +785,84 @@ EOF
 # Le dépôt de l'updater (/opt/vaeom/repo, à vaeom-maj) n'est jamais lu par root.
 tag_moved_help() {
   cat >&2 <<EOF
-Un tag déjà récupéré a été DÉPLACÉ dans GitHub (même nom, autre commit). Un tag publié ne doit jamais l'être :
-publier plutôt une nouvelle version. Si c'est voulu et vérifié, supprimer le tag local puis relancer :
+Un tag déjà récupéré a été DÉPLACÉ ou RECRÉÉ dans GitHub (même nom, autre contenu). Un tag publié ne doit jamais l'être :
+publier plutôt une nouvelle version. Les serveurs qui l'ont déjà vu le refuseront de toute façon (S-42).
+Si c'est voulu et vérifié (tag jamais installé nulle part), supprimer le tag local et sa trace puis relancer :
   sudo git -C ${MIRROR} tag -d <tag>
+  sudo sed -i '/^<tag> /d' ${SEEN_TAGS}
   sudo -u vaeom-maj git -C ${REPO_DIR} tag -d <tag>
 EOF
+}
+
+# --- Vérification des sources (S-01, S-42) ---------------------------------------------------------------------------
+# Clés autorisées à signer les tags : copie EXACTE de deploy/signataires-autorises (test signataires.test.ts), embarquée
+# ici parce que ce script est la racine de confiance du serveur : l'administrateur le vérifie AVANT de le lancer
+# (docs/MISE-A-JOUR.md, « Vérifier install.sh »). Elle est posée dans ${SIGNERS_FILE} (root:root 0644), seule copie lue
+# par l'updater ; celle du dépôt téléchargé n'est jamais utilisée pour vérifier.
+signataires_embarques() {
+  cat <<'SIGNATAIRES'
+# Vaeom Task Manager : clés autorisées à signer les tags de version vX.Y.Z (S-01, docs/MISE-A-JOUR.md, « Signature des versions »).
+# Format allowed_signers d'OpenSSH (man ssh-keygen, section ALLOWED SIGNERS), une clé par ligne :
+#   <principal> namespaces="git,vaeom-install" <type de clé> <clé publique en base64> [commentaire]
+# Exemple (clé matérielle FIDO2) :
+#   vaeom-publication namespaces="git,vaeom-install" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAA... cle-fido2-1
+# Rotation : ajouter la nouvelle clé (nouvelle ligne), publier une version signée par l'ancienne, faire relancer install.sh,
+# puis retirer l'ancienne ligne dans une version suivante.
+# Ce fichier est recopié À L'IDENTIQUE dans deploy/install.sh (fonction signataires_embarques ; test signataires.test.ts),
+# qui le pose dans /etc/vaeom/signataires-autorises (root:root 0644). L'updater ne lit QUE cette copie.
+# AUCUNE CLÉ pour l'instant : à remplir avant la première publication signée (la CI d'un tag échoue sans clé).
+# CLÉ À AJOUTER ICI (une ligne, sans « # » devant) :
+SIGNATAIRES
+}
+write_signers() {
+  local n
+  n=$(signataires_embarques | grep -cE '^[^#[:space:]]+[[:space:]]+(.+[[:space:]]+)?(ssh-ed25519|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/]+=*([[:space:]].*)?$' || true)
+  (( n > 0 )) || die "ce install.sh ne contient aucune clé de signature autorisée (copie de développement, non publiée) : télécharger le install.sh publié et le vérifier (docs/MISE-A-JOUR.md, « Vérifier install.sh »)"
+  signataires_embarques | put_file root root 0644 "$SIGNERS_FILE"
+  # git vérifie les signatures SSH avec ssh-keygen (paquet openssh-client), pour ce script comme pour l'updater.
+  command -v ssh-keygen >/dev/null || die "ssh-keygen introuvable : sudo apt install openssh-client, puis relancer"
+}
+# git du miroir avec vérification SSH : clés de ${SIGNERS_FILE}, ssh-keygen du système, clé inconnue refusée.
+signed_git() {
+  mirror_git -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$SIGNERS_FILE" -c gpg.ssh.program=ssh-keygen -c gpg.openpgp.program=false -c gpg.x509.program=false -c gpg.minTrustLevel=fully "$@"
+}
+# Vérifie la source choisie AVANT toute lecture de son contenu (package.json, deploy/, archive à compiler) :
+#   tag : annoté, signé par une clé autorisée, nom signé identique, commit = $SHA, commit sur la branche production,
+#         objet identique à celui déjà vérifié sur ce serveur ($SEEN_TAGS) ;
+#   branche (installation de test) : commit lui-même signé par une clé autorisée.
+# Tout échec arrête le script (jamais un simple avertissement) ; la version en service n'a pas changé.
+verify_source() {
+  local ref=$1 name obj head seen out
+  if [[ "$ref" == refs/tags/* ]]; then
+    name=${ref#refs/tags/}
+    obj=$(mirror_git rev-parse -q --verify "$ref" || true)
+    [[ "$obj" =~ ^[0-9a-f]{40}$ ]] || die "tag $name introuvable"
+    [[ "$(mirror_git cat-file -t "$obj")" == tag ]] \
+      || die "tag $name léger (sans signature possible) : refusé. Seuls les tags signés sont installables (versions antérieures à la signature : docs/MISE-A-JOUR.md)"
+    if ! out=$(signed_git verify-tag "$obj" 2>&1); then
+      printf '%s\n' "$out" | tail -n 3 | filtre >&2
+      die "signature du tag $name absente, invalide ou d'une clé non autorisée : refusé (version précise : VAEOM_REF=vX.Y.Z d'une version signée)"
+    fi
+    head=$(mirror_git cat-file tag "$obj" | sed -n '1,/^$/p')
+    grep -qx "tag $name" <<<"$head" || die "le tag $name porte un autre nom signé : refusé"
+    grep -qx "object $SHA" <<<"$head" || die "commit du tag $name incohérent : refusé"
+    mirror_git merge-base --is-ancestor "$SHA" refs/heads/production \
+      || die "le commit du tag $name n'est pas sur la branche production : refusé"
+    root_path "$SEEN_TAGS"
+    seen=$(awk -v t="$name" '$1 == t { print $2; exit }' "$SEEN_TAGS" 2>/dev/null || true)
+    if [[ -n "$seen" && "$seen" != "$obj" ]]; then
+      tag_moved_help
+      die "tag $name recréé ou déplacé depuis sa première vérification sur ce serveur : refusé"
+    fi
+    if [[ -z "$seen" ]]; then (umask 077; printf '%s %s\n' "$name" "$obj" >>"$SEEN_TAGS"); fi
+    echo "Signature du tag $name vérifiée (clé autorisée, branche production)."
+  else
+    if ! out=$(signed_git verify-commit "$SHA" 2>&1); then
+      printf '%s\n' "$out" | tail -n 3 | filtre >&2
+      die "branche ${ref#refs/heads/} : commit ${SHA:0:7} non signé par une clé autorisée : refusé"
+    fi
+    echo "Signature du commit ${SHA:0:7} (branche ${ref#refs/heads/}) vérifiée."
+  fi
 }
 sync_mirror() {
   root_path "$MIRROR"
@@ -689,6 +900,9 @@ resolve_target() {
   fi
   SHA=$(mirror_git rev-parse --verify "${ref}^{commit}")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "commit inattendu : $SHA"
+  # Signature vérifiée AVANT de lire quoi que ce soit de cette version (S-01).
+  write_signers
+  verify_source "$ref"
   mirror_git cat-file -e "${SHA}:deploy/systemd/vaeom.service" 2>/dev/null \
     || die "la version choisie (${ref#refs/*/}) est antérieure à l'installation native (0.15.1 au minimum) : non prise en charge par ce script"
   VERSION=$(mirror_git show "${SHA}:package.json" | /usr/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).version??"")))')
@@ -747,7 +961,7 @@ sync_updater_repo() {
   as_maj chmod 0700 "$REPO_DIR"
 }
 
-# --- 8. Compilation : mêmes commandes que l'updater, sous le compte vaeom-maj ---------------------------------------
+# --- 8. Compilation isolée (S-04) : mêmes unités que l'updater, compte vaeom-compil ------------------------------------
 # Compilation sur le serveur : 3 Go de mémoire conseillés ; sinon fichier d'échange de 2 Go (permanent).
 ensure_memory() {
   local mem swap
@@ -768,28 +982,75 @@ release_complete() {
     for f in server.mjs healthcheck.mjs updater.mjs web/index.html VERSION REVISION; do [ -f "$r/$f" ] || exit 1; done
     [ "$(cat "$r/VERSION")" = "$2" ] && [ "$(cat "$r/REVISION")" = "$3" ]' sh "$1" "$VERSION" "$SHA" 2>/dev/null
 }
+# Unités de compilation isolée (S-04), prises dans la version vérifiée : posées AVANT la compilation (étape 8).
+install_build_units() {
+  local u
+  for u in "${COMPIL_UNITS[@]}"; do deploy_file "systemd/$u" "/etc/systemd/system/$u" 0644; done
+  write_dns_dropins
+  systemctl daemon-reload
+}
+# Résolveur DNS sur un réseau privé (resolv.conf sans systemd-resolved) : les unités qui joignent Internet refusent les
+# réseaux privés (IPAddressDeny) ; l'adresse de ce résolveur, et elle seule, leur est permise (drop-in vaeom-dns.conf).
+write_dns_dropins() {
+  local ns allow="" u d
+  while read -r ns; do
+    [[ "$ns" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || "$ns" =~ ^[0-9a-fA-F:]{2,39}$ ]] || continue
+    [[ "$ns" == 127.* || "$ns" == ::1 ]] && continue
+    allow+=" $ns"
+  done < <(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf 2>/dev/null || true)
+  for u in vaeom-maj.service vaeom-dependances.service; do
+    d=/etc/systemd/system/$u.d
+    if [[ -n "$allow" ]]; then
+      [[ -d "$d" ]] || install -d -m 0755 -o root -g root "$d"
+      printf '# Vaeom : résolveur DNS de /etc/resolv.conf (install.sh, write_dns_dropins).\n[Service]\nIPAddressAllow=%s\n' "${allow# }" \
+        | put_file root root 0644 "$d/vaeom-dns.conf"
+    else
+      rm -f "$d/vaeom-dns.conf"
+    fi
+  done
+}
+# Unité oneshot de compilation lancée par root (bloquante) ; en cas d'échec, fin de son journal (filtré).
+run_build_unit() {
+  local rc=0
+  systemctl reset-failed "$1" 2>/dev/null || true
+  systemctl start "$1" || rc=$?
+  if (( rc )); then tail -n 30 "$COMPIL_HOME/journal/$2" 2>/dev/null | filtre >&2 || true; fi
+  return "$rc"
+}
 build_release() {
-  local rel="$RELEASES_DIR/$RELEASE_NAME" b="$BUILD_DIR/$RELEASE_NAME" tmp="$RELEASES_DIR/.$RELEASE_NAME.tmp" f
+  local rel="$RELEASES_DIR/$RELEASE_NAME" tmp="$RELEASES_DIR/.$RELEASE_NAME.tmp" b="$COMPIL_HOME/travail/arbre" src="$COMPIL_HOME/source/source.tar" f d
   if release_complete "$rel"; then echo "Version ${RELEASE_NAME} déjà compilée : réutilisée."; return 0; fi
   [[ "$(current_name)" != "$RELEASE_NAME" ]] \
     || die "la version en service ($rel) est incomplète : à examiner (vaeom statut)"
   ensure_memory
-  echo "Compilation de ${RELEASE_NAME} : 3 à 10 minutes…"
-  as_maj mkdir -p "$BUILD_DIR" "$MAJ_HOME/npm-cache"
-  maj_remove "$b"; maj_remove "$tmp"; maj_remove "$rel"
-  as_maj mkdir "$b"
-  # Archive du commit choisi, fournie par le miroir de root à travers un tube : root n'écrit rien chez vaeom-maj.
-  mirror_git archive --format=tar "$SHA" | as_maj_pipe tar -x --no-same-owner -f - -C "$b"
-  [[ "$(as_maj_in "$b" /usr/bin/node -p 'require("./package.json").version')" == "$VERSION" ]] || die "package.json incohérent dans l'archive"
-  echo "Dépendances (npm ci)…"
+  install_build_units
+  echo "Compilation de ${RELEASE_NAME} : 3 à 10 minutes (compte vaeom-compil, sans réseau pendant la compilation)…"
+  maj_remove "$tmp"; maj_remove "$rel"
+  # Archive du commit VÉRIFIÉ, fournie par le miroir de root à travers un tube, écrite par vaeom-maj (lisible par
+  # vaeom-compil) : root n'écrit rien chez un autre compte. Extraite par l'unité vaeom-dependances.service.
+  # shellcheck disable=SC2016
+  mirror_git archive --format=tar "$SHA" | as_maj_pipe /bin/sh -c 'umask 022 && cat >"$1.tmp" && mv -f "$1.tmp" "$1"' sh "$src"
+  echo "Dépendances (npm ci, sans script)…"
   # Coupure réseau passagère (ETIMEDOUT, ECONNRESET) : une seconde tentative après 30 s, comme l'updater.
-  if ! as_maj_in "$b" npm ci --ignore-scripts --no-audit --no-fund --include=dev --loglevel=error; then
+  if ! run_build_unit vaeom-dependances.service dependances.log; then
     echo "npm ci a échoué (souvent une coupure réseau vers registry.npmjs.org) : nouvelle tentative dans 30 s…"
     sleep 30 & wait $!
-    as_maj_in "$b" npm ci --ignore-scripts --no-audit --no-fund --include=dev --loglevel=error
+    run_build_unit vaeom-dependances.service dependances.log \
+      || die "dépendances (npm ci) en échec : version en service inchangée (journal : $COMPIL_HOME/journal/dependances.log)"
   fi
-  echo "Compilation (npm run build : web, serveur, updater)…"
-  as_maj_in "$b" npm run build --silent
+  echo "Compilation (npm run build : web, serveur, updater ; sans réseau)…"
+  run_build_unit vaeom-compilation.service compilation.log \
+    || die "compilation en échec : version en service inchangée (journal : $COMPIL_HOME/journal/compilation.log)"
+  # Unités terminées : systemd a arrêté tous leurs processus ; aucun autre processus de ce compte n'a de raison d'exister.
+  pkill -KILL -u vaeom-compil 2>/dev/null || true
+  as_maj rm -f "$src"
+  # Sortie du compte de compilation = contenu non fiable : chemins sans lien symbolique, aucun lien ni fichier
+  # spécial dedans ; copie ensuite par vaeom-maj (lecture par le groupe vaeom-compil), comme l'updater.
+  for d in apps/server/dist apps/updater/dist apps/web/dist; do
+    [[ "$(as_maj realpath -e "$b/$d" 2>/dev/null || true)" == "$b/$d" ]] || die "compilation : $d absent ou lien symbolique : refusé"
+    [[ -z "$(as_maj find "$b/$d" ! -type f ! -type d -print -quit 2>/dev/null || echo erreur)" ]] \
+      || die "compilation : lien symbolique ou fichier spécial dans $d : refusé"
+  done
   for f in apps/server/dist/server.mjs apps/server/dist/healthcheck.mjs apps/updater/dist/updater.mjs apps/web/dist/index.html; do
     as_maj test -f "$b/$f" || die "compilation incomplète : $f absent"
   done
@@ -802,10 +1063,10 @@ build_release() {
   as_maj cp -R "$b/apps/web/dist/." "$tmp/web/"
   # shellcheck disable=SC2016
   as_maj /bin/sh -c 'printf "%s\n" "$2" >"$1/VERSION" && printf "%s\n" "$3" >"$1/REVISION"' sh "$tmp" "$VERSION" "$SHA"
-  # Version des fichiers d'installation attendue par cette version (absente avant la 0.19.1), comme l'updater.
-  local dv
-  dv=$(as_maj head -c 32 "$b/deploy/DEPLOY_VERSION" 2>/dev/null || true)
-  dv=${dv%%$'\n'*}
+  # Version des fichiers d'installation attendue par cette version, lue dans le commit vérifié (miroir de root),
+  # jamais dans l'arbre compilé ; comme l'updater.
+  local dv=""
+  if [[ -f "$DEPLOY_SRC/deploy/DEPLOY_VERSION" && ! -L "$DEPLOY_SRC/deploy/DEPLOY_VERSION" ]]; then dv=$(head -c 32 "$DEPLOY_SRC/deploy/DEPLOY_VERSION"); dv=${dv%%$'\n'*}; fi
   if [[ "$dv" =~ ^[0-9]{1,6}$ ]]; then
     # shellcheck disable=SC2016
     as_maj /bin/sh -c 'printf "%s\n" "$2" >"$1/DEPLOY_VERSION"' sh "$tmp" "$dv"
@@ -813,7 +1074,6 @@ build_release() {
   # Lecture seule pour tous (dossiers 0555, fichiers 0444), comme l'updater ; /opt/vaeom/releases reste en 2750.
   as_maj chmod -R a=rX "$tmp"
   as_maj mv -T "$tmp" "$rel"
-  maj_remove "$b"
   release_complete "$rel" || die "dossier de version incomplet : $rel"
   echo "Version compilée : $rel"
 }
@@ -878,7 +1138,8 @@ HOST=127.0.0.1
 PORT=8080
 DATA_DIR=${DATA_DIR}
 PUBLIC_ORIGIN=https://${VAEOM_DOMAIN}
-UPDATER_URL=${UPDATER_URL}
+# Updater joint par son socket local (S-43) : aucun autre compte ne peut le prendre (127.0.0.1:8081 le pourrait).
+UPDATER_URL=unix:${UPDATER_SOCKET}
 TRUST_PROXY=loopback
 LOG_LEVEL=${log_level}
 # Retour arrière : demande de restauration de la base écrite par l'updater, traitée par l'application au démarrage.
@@ -894,8 +1155,12 @@ UPDATER_PORT=8081
 REPO_DIR=${REPO_DIR}
 RELEASES_DIR=${RELEASES_DIR}
 CURRENT_LINK=${COURANTE}
-BUILD_DIR=${BUILD_DIR}
+# Compilation isolée (S-04) : unités vaeom-dependances et vaeom-compilation, compte vaeom-compil.
+COMPILE_DIR=${COMPIL_HOME}
 STATE_FILE=${MAJ_HOME}/etat.json
+# Clés autorisées à signer les tags (S-01), posées par install.sh ; socket local (S-43).
+ALLOWED_SIGNERS_FILE=${SIGNERS_FILE}
+UPDATER_SOCKET=${UPDATER_SOCKET}
 # Dépôt public suivi en HTTPS anonyme (aucun identifiant).
 REPO_URL=${REMOTE}
 APP_UNIT=vaeom.service
@@ -906,8 +1171,9 @@ KEEP_RELEASES=${KEEP_RELEASES}
 AUTO_UPDATE=${AUTO_UPDATE}
 CHECK_INTERVAL_HOURS=${check_hours}
 HOME=${MAJ_HOME}
-npm_config_cache=${MAJ_HOME}/npm-cache
 EOF
+  # Dossier dédié (S-17) : le composant de certificat n'écrit que là dans /etc/vaeom (ReadWritePaths).
+  ensure_dir "$CADDY_ENV_DIR" root root 0755
   put_file root caddy 0640 "$CADDY_ENV" <<EOF
 # Vaeom : variables du Caddyfile (/etc/caddy/Caddyfile), lues par caddy.service (drop-in vaeom.conf).
 VAEOM_DOMAIN=${VAEOM_DOMAIN}
@@ -941,7 +1207,9 @@ EOF
   fi
   deploy_file Caddyfile /etc/caddy/Caddyfile 0644
   systemctl daemon-reload
-  echo "Fichiers : $ETC (vaeom.env, maj.env, caddy.env, updater-token), unités systemd, règle polkit, /usr/local/bin/vaeom."
+  # Ancien emplacement (v0.20.2 et avant) : retiré APRÈS daemon-reload (le drop-in de Caddy lit désormais le nouveau).
+  if [[ -f "$CADDY_ENV_OLD" && ! -L "$CADDY_ENV_OLD" ]]; then rm -f "$CADDY_ENV_OLD"; fi
+  echo "Fichiers : $ETC (vaeom.env, maj.env, caddy/caddy.env, updater-token), unités systemd, règle polkit, /usr/local/bin/vaeom."
 }
 # Composant root du certificat déposé depuis l'administration (ADR-008) : programme (root:root, dossier de root),
 # unités vaeom-certs.service (oneshot durci), vaeom-certs.path (surveillance de la zone d'attente) et vaeom-certs.timer
@@ -988,10 +1256,14 @@ start_certs_component() {
 }
 
 # --- 10. Démarrage, contrôle de santé, retour arrière ---------------------------------------------------------------
-# Santé : /healthz avec le jeton (en-tête lu par curl sur son entrée, invisible dans « ps ») répond 200
-# et annonce la version attendue ("version":"X.Y.Z"), comme le contrôle de l'updater.
+# Santé : /healthz avec le jeton PROPRE au contrôle de santé (S-43) : HMAC-SHA256(jeton, "vaeom-healthz"), comme
+# l'updater (apps/updater/src/health.ts). Le port 8080 peut être pris par un autre compte pendant un redémarrage : le
+# jeton partagé (qui ouvre l'API de l'updater) n'y est jamais envoyé. Calcul par node, jeton lu sur l'entrée standard
+# (invisible dans « ps ») ; en-tête lu par curl sur son entrée. Réponse attendue : 200 et "version":"X.Y.Z".
 health_body() {
-  printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" | curl -fsS --max-time 3 -H @- "$APP_URL/healthz" 2>/dev/null
+  local h
+  h=$(/usr/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(require("node:crypto").createHmac("sha256",s.trim()).update("vaeom-healthz").digest("hex")))' <"$TOKEN_FILE") || return 1
+  printf 'Authorization: Bearer %s\n' "$h" | curl -fsS --max-time 3 --max-filesize 4096 -H @- "$APP_URL/healthz" 2>/dev/null
 }
 # wait_healthy VERSION [souple] : « souple » (retour arrière) accepte une réponse sans champ version
 # (une version précédente peut ne pas l'annoncer), mais jamais une autre version.
@@ -1122,7 +1394,8 @@ uninstall() {
   say "Désinstallation de Vaeom Task Manager"
   echo "Supprimés : services vaeom et vaeom-maj, $OPT (versions, dépôt), $ETC (configuration, jeton),"
   echo "  $INSTALL_STATE, règle polkit, /usr/local/bin/vaeom, configuration Caddy de Vaeom (Caddyfile d'origine remis)."
-  echo "  Caddy est arrêté ; les paquets nodejs et caddy restent."
+  echo "  Caddy est arrêté ; les paquets nodejs et caddy restent, mais leurs dépôts APT (NodeSource, Cloudsmith), leurs"
+  echo "  clés et les mises à jour automatiques ajoutées sont retirés (sudo apt purge nodejs caddy pour les paquets)."
   if [[ "${VAEOM_PURGE:-}" == oui ]]; then
     echo "VAEOM_PURGE=oui : les DONNÉES ($DATA_DIR), $MAJ_HOME et les comptes sont AUSSI supprimés."
   else
@@ -1137,9 +1410,16 @@ uninstall() {
   systemctl disable --now vaeom-certs.timer vaeom-certs.path vaeom-maj.service vaeom.service 2>/dev/null || true
   systemctl disable --now vaeom-certs.service 2>/dev/null || true
   systemctl disable --now caddy.service 2>/dev/null || true
+  systemctl stop "${COMPIL_UNITS[@]}" 2>/dev/null || true
   # Plus aucun processus de ces comptes pendant les suppressions.
+  pkill -KILL -u vaeom-compil 2>/dev/null || true
   pkill -KILL -u vaeom-maj 2>/dev/null || true
   pkill -KILL -u vaeom 2>/dev/null || true
+  local u
+  for u in "${COMPIL_UNITS[@]}"; do rm -f "/etc/systemd/system/$u"; done
+  for u in vaeom-maj.service vaeom-dependances.service; do
+    rm -f "/etc/systemd/system/$u.d/vaeom-dns.conf"; rmdir "/etc/systemd/system/$u.d" 2>/dev/null || true
+  done
   rm -f /etc/systemd/system/vaeom-certs.service /etc/systemd/system/vaeom-certs.path /etc/systemd/system/vaeom-certs.timer
   rm -rf "$CERTS_LIB"
   rm -f /etc/systemd/system/vaeom.service /etc/systemd/system/vaeom-maj.service \
@@ -1152,6 +1432,13 @@ uninstall() {
     empty_as vaeom-maj "$RELEASES_DIR"
     empty_as vaeom-maj "$REPO_DIR"
     rm -rf "$OPT"
+  fi
+  # Compilation : arbre et cache vidés par vaeom-compil, archive par vaeom-maj, puis le dossier de root supprimé.
+  if [[ -d "$COMPIL_HOME" && ! -L "$COMPIL_HOME" ]]; then
+    empty_as vaeom-compil "$COMPIL_HOME/travail"
+    empty_as vaeom-compil "$COMPIL_HOME/cache"
+    empty_as vaeom-maj "$COMPIL_HOME/source"
+    rm -rf "$COMPIL_HOME"
   fi
   # Caddyfile : celui du paquet s'il a été mis de côté, sinon le nôtre est simplement retiré.
   if [[ -f "$CADDY_ORIG" ]]; then
@@ -1167,11 +1454,16 @@ uninstall() {
     rm -rf "$CERTS_STATE"
   fi
   if command -v ufw >/dev/null; then ufw delete allow 443/tcp >/dev/null 2>&1 || true; fi
+  # Dépôts APT tiers (S-66) : plus de confiance accordée à NodeSource ni à Cloudsmith après le départ de Vaeom.
+  rm -f /etc/apt/sources.list.d/nodesource.sources /etc/apt/sources.list.d/nodesource.list \
+    /etc/apt/sources.list.d/caddy-stable.sources /etc/apt/sources.list.d/caddy-stable.list \
+    /etc/apt/keyrings/nodesource.gpg /etc/apt/keyrings/caddy-stable-archive-keyring.gpg \
+    /etc/apt/preferences.d/vaeom-depots-tiers /etc/apt/preferences.d/nodejs "$APT_AUTO_CONF" "$APT_HOOK"
   if [[ "${VAEOM_PURGE:-}" == oui ]]; then
     empty_as vaeom "$DATA_DIR"
     empty_as vaeom-maj "$MAJ_HOME"
-    userdel vaeom-maj 2>/dev/null || true; userdel vaeom 2>/dev/null || true
-    groupdel vaeom-maj 2>/dev/null || true; groupdel vaeom 2>/dev/null || true
+    userdel vaeom-compil 2>/dev/null || true; userdel vaeom-maj 2>/dev/null || true; userdel vaeom 2>/dev/null || true
+    groupdel vaeom-compil 2>/dev/null || true; groupdel vaeom-maj 2>/dev/null || true; groupdel vaeom 2>/dev/null || true
   fi
   echo "Terminé."
 }
@@ -1221,7 +1513,8 @@ main() {
 
   step "Compilation"
   build_release
-  # Aucun processus laissé par la compilation (dépendance npm piégée) : l'updater est arrêté, vaeom-maj n'a rien d'autre à faire tourner.
+  # Aucun processus laissé (S-04) : l'updater est arrêté, vaeom-maj et vaeom-compil n'ont rien d'autre à faire tourner.
+  pkill -KILL -u vaeom-compil 2>/dev/null || true
   pkill -KILL -u vaeom-maj 2>/dev/null || true
 
   step "Configuration"

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { api } from "../api";
 import { ErrorText, PageHeader } from "../components/Form";
 import { AssistantAd } from "./certificat/AssistantAd";
+import { ConfirmationServeur, confirmationDe } from "./certificat/Confirmation";
 import { Autorites } from "./certificat/Autorites";
 import { Dialogue } from "./certificat/Dialogue";
 import { ImportPem, MODE } from "./certificat/ImportPem";
@@ -21,6 +22,7 @@ const RESULTAT: Record<string, { texte: string; ton: string }> = {
   demande_annulee: { texte: "Demande à l'AD annulée", ton: "text-ink-2" },
   autorite_ajoutee: { texte: "Autorité de l'entreprise enregistrée", ton: "text-ok" },
   autorite_retiree: { texte: "Autorité de l'entreprise retirée", ton: "text-ink-2" },
+  attente_confirmation: { texte: "Vérifié, en attente de confirmation sur le serveur (sudo vaeom certificat-confirmer)", ton: "text-danger" },
 };
 const TYPE: Record<string, string> = {
   installer: "Import d'un certificat", installer_ad: "Certificat de l'AD", creer_demande_ad: "Demande à l'AD", annuler_demande_ad: "Annulation de la demande à l'AD",
@@ -37,7 +39,9 @@ export function Certificate() {
     // Suivi en direct tant qu'une demande attend ou est traitée par le composant root.
     refetchInterval: (query) => {
       const d = query.state.data as CertificatEtat | undefined;
-      return d && (d.attente || (d.etat?.etat === "en_cours" && !d.interrompu)) ? 2000 : false;
+      if (d && (d.attente || (d.etat?.etat === "en_cours" && !d.interrompu))) return 2000;
+      // Changement en attente de la commande sur le serveur : la page suit la confirmation sans être rechargée.
+      return confirmationDe(d) ? 10_000 : false;
     },
   });
   const s = q.data;
@@ -48,6 +52,7 @@ export function Certificate() {
   const res = s?.etat ? RESULTAT[s.etat.etat] : null;
   const actuel = s?.etat?.actuel;
   const majEtat = (e: CertificatEtat) => qc.setQueryData(["certificat"], e);
+  const confirmation = confirmationDe(s);
   // Une demande à l'AD en attente : l'assistant s'ouvre de lui-même (étape 2).
   const vue: Choix | null = choix ?? (s?.demandeAd && s.adDisponible ? "ad" : null);
 
@@ -68,6 +73,7 @@ export function Certificate() {
             {s?.composant && !actuel && <p className="text-sm text-ink-2">État du certificat pas encore relevé par le serveur.</p>}
             {actuel && <EnService a={actuel} maintenant={q.dataUpdatedAt} />}
           </section>
+          {s?.composant && confirmation && <ConfirmationServeur c={confirmation} />}
           {s?.composant && <NouveauCertificat etat={s} choix={vue} setChoix={setChoix} />}
           {s?.composant && vue === "local" && <ModeLocal etat={s} occupe={occupe} onEtat={majEtat} fermer={() => setChoix(null)} />}
           {s?.composant && vue === "ad" && s.adDisponible && <AssistantAd etat={s} occupe={occupe} onEtat={majEtat} />}
@@ -87,7 +93,7 @@ export function Certificate() {
                     : res.ton === "text-danger" ? <CircleX aria-hidden className="size-4" strokeWidth={1.5} /> : null}
                 {s.interrompu ? "Traitement interrompu : recommencez" : s.attente && s.etat.etat !== "en_cours" ? "Demande déposée, en attente de prise en charge…" : res.texte}
               </p>
-              {bloque && <p className="text-sm text-danger">La demande n'est pas prise en charge : vérifiez le composant sur le serveur (<code>vaeom journaux certs</code>).</p>}
+              {(bloque || s.interrompu) && <p className="text-sm text-danger">La demande n'est pas prise en charge : sur le serveur, <code>sudo vaeom certificat-relancer</code> remet le composant en route (trop de demandes en peu de temps), puis <code>vaeom journaux certs</code> pour le détail.</p>}
               {s.etat.raison && <p className="text-sm">{s.etat.raison}</p>}
               <Messages items={s.etat.avertissements} ton="text-ink-2" icone={<TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />} />
               {s.etat.certificat && <Resume r={s.etat.certificat} validite={false} />}
@@ -185,8 +191,9 @@ function ModeLocal({ etat, occupe, onEtat, fermer }: { etat: CertificatEtat; occ
     <ul className="list-disc space-y-1 pl-5">
       <li>Caddy fabrique le certificat et le renouvelle seul. Rien à surveiller.</li>
       <li>Les postes doivent avoir l'autorité de Caddy, sinon le navigateur avertit (voir le guide d'installation).</li>
-      {mode === "fichiers" && <li>Le certificat fourni actuel et sa clé sont effacés du serveur après le passage.</li>}
+      {mode === "fichiers" && <li>Le certificat fourni actuel et sa clé sont retirés de Caddy après le passage (copie gardée sur le serveur, lisible par root seulement).</li>}
       <li>Si Caddy ne repart pas, l'ancienne configuration est remise en service automatiquement.</li>
+      <li>Rien ne change avant la confirmation sur le serveur : <code>sudo vaeom certificat-confirmer</code> (session SSH).</li>
     </ul>
   );
   return (

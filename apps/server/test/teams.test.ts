@@ -89,11 +89,26 @@ describe("équipes et droits", () => {
     expect((await j(app, lea, "GET", "/api/tasks")).json()).toEqual([]);
   });
 
-  it("annuaire : nom et identifiant, jamais l'e-mail ; jokers SQL neutralisés", async () => {
-    const { app, lea } = await world();
+  it("annuaire (S-08) : identifiant numérique et nom affiché seulement ; 3 caractères ; ni identifiant de connexion ni compte de secours ; jokers SQL neutralisés", async () => {
+    const { app, db, lea } = await world();
+    db.prepare("UPDATE users SET first_name='Julien', last_name='Martin' WHERE username='julien'").run();
     const r = (await j(app, lea, "GET", "/api/users/search?q=jul")).json();
-    expect(r).toEqual([{ id: expect.any(Number), username: "julien", displayName: "julien" }]);
-    expect((await j(app, lea, "GET", "/api/users/search?q=%25")).json()).toEqual([]);
+    expect(r).toEqual([{ id: uid(db, "julien"), displayName: "Julien Martin" }]);
+    expect((await j(app, lea, "GET", "/api/users/search?q=julien%20mar")).json()).toHaveLength(1); // prénom et nom réunis
+    // Recherche par identifiant de connexion : rien (l'annuaire ne sert pas à les deviner) ; comptes sans nom : absents.
+    db.prepare("UPDATE users SET username='zq7xk' WHERE username='julien'").run();
+    expect((await j(app, lea, "GET", "/api/users/search?q=zq7")).json()).toEqual([]);
+    expect((await j(app, lea, "GET", "/api/users/search?q=int")).json()).toEqual([]); // « intrus », sans prénom ni nom
+    // Compte de secours (admin local) exclu, même s'il porte un nom.
+    db.prepare("UPDATE users SET first_name='Julia', last_name='Secours' WHERE username='admin'").run();
+    db.prepare("INSERT INTO settings(key,value) VALUES('admin_local_id', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(uid(db, "admin")));
+    expect((await j(app, lea, "GET", "/api/users/search?q=jul")).json().map((x: { displayName: string }) => x.displayName)).toEqual(["Julien Martin"]);
+    expect((await j(app, lea, "GET", "/api/users/search?q=ju")).statusCode).toBe(400);
+    expect((await j(app, lea, "GET", "/api/users/search?q=%25%25%25")).json()).toEqual([]);
+    // Débit limité par compte : 30 recherches par minute.
+    let last = 0;
+    for (let i = 0; i < 30; i++) last = (await j(app, lea, "GET", "/api/users/search?q=mar")).statusCode;
+    expect(last).toBe(429);
   });
 
   it("invitations : seule la personne invitée répond ; refus sans effet ; un tiers ne voit rien", async () => {

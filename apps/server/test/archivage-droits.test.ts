@@ -125,7 +125,7 @@ describe("migration 23 : qui avait « Supprimer » reçoit « Archiver » ; arch
     expect(() => db.prepare("UPDATE team_members SET perms=255 WHERE user_id=4").run()).toThrow(); // ancien CHECK 0..127
     db.prepare("INSERT INTO tasks(id,owner_id,team_id,title,status,created_at,updated_at,archived_at) VALUES(1,2,1,'Vieille','fait',?,?,?)").run(ts, ts, ts);
 
-    expect(migrate(db, { dataDir: null, appVersion: "0.20.0" }).applied).toEqual([23]);
+    expect(migrate(db, { dataDir: null, appVersion: "0.20.0" }).applied).toEqual(migrations.filter((m) => m.id >= 23).map((m) => m.id));
     expect(db.prepare("SELECT user_id, perms FROM team_members ORDER BY user_id").all()).toEqual([
       { user_id: 1, perms: 255 }, { user_id: 2, perms: 23 | 128 }, { user_id: 3, perms: 7 }, { user_id: 4, perms: 0 },
     ]);
@@ -160,20 +160,23 @@ describe("restauration par la personne qui a archivé (archived_by)", () => {
     expect(c.db.prepare("SELECT archived_at IS NOT NULL a, archived_by b FROM tasks WHERE id=?").get(t.id)).toEqual({ a: 1, b: null });
   });
 
-  it("passage à « fait » archivé aussitôt (règle « immédiatement » de l'auteur) : la personne qui l'a faite la restaure sans le droit", async () => {
+  it("S-61 : passage à « fait » archivé aussitôt (règle « immédiatement » de l'auteur) par une personne sans « Archiver » : archivage de la règle, sans droit de restaurer pour elle", async () => {
     const c = await setup();
     await call(c.app, c.carl, "PATCH", "/api/auth/preferences", { archiveAfter: "immediat" });
     const t = await newTask(c, c.carl, { assigneeIds: [c.id("anne")] });
-    // Anne, attribuée, sans « Archiver » : elle marque la tâche faite, qui part aussitôt aux archives.
+    // Anne, attribuée, sans « Archiver » : elle marque la tâche faite, qui part aussitôt aux archives (règle de Carl),
+    // mais l'archivage ne lui est pas attribué : elle n'obtient pas le droit de restaurer (audit S-61).
     const done = (await call(c.app, c.anne, "PATCH", `/api/tasks/${t.id}`, { status: "fait" })).json() as Task;
     expect(done.archivedAt).not.toBeNull();
-    expect(done.canRestore).toBe(true); // indicateur calculé par le serveur
-    expect(archivedBy(c.db, t.id)).toBe(c.id("anne"));
-    // Une autre personne sans le droit : non.
+    expect(done.canRestore).toBe(false); // indicateur calculé par le serveur
+    expect(archivedBy(c.db, t.id)).toBeNull();
+    expect((await call(c.app, c.anne, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(403);
+    // Une autre personne sans le droit : non plus.
     const other = await createUser(c.app, c.db, "olga");
     await c.put("olga", DEFAULT_MEMBER_PERMS);
     expect((await call(c.app, other, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(403);
-    const r = await call(c.app, c.anne, "POST", `/api/tasks/${t.id}/restaurer`);
+    // L'auteur la restaure.
+    const r = await call(c.app, c.carl, "POST", `/api/tasks/${t.id}/restaurer`);
     expect(r.statusCode).toBe(200);
     expect(r.json().archivedAt).toBeNull();
     expect(archivedBy(c.db, t.id)).toBeNull();
@@ -183,13 +186,17 @@ describe("restauration par la personne qui a archivé (archived_by)", () => {
     expect(archivedBy(c.db, t.id)).toBeNull();
   });
 
-  it("annulation archivée aussitôt par un membre « Supprimer » : il la restaure aussi", async () => {
+  it("S-61 : annulation archivée aussitôt par un membre « Supprimer » sans « Archiver » : il ne la restaure pas ; avec « Archiver », si", async () => {
     const c = await setup();
     await call(c.app, c.carl, "PATCH", "/api/auth/preferences", { archiveAfter: "immediat" });
     const t = await newTask(c, c.carl);
     expect((await call(c.app, c.sup, "PATCH", `/api/tasks/${t.id}`, { cancelled: true })).json().archivedAt).not.toBeNull();
-    expect(archivedBy(c.db, t.id)).toBe(c.id("sup"));
-    expect((await call(c.app, c.sup, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(200);
+    expect(archivedBy(c.db, t.id)).toBeNull();
+    expect((await call(c.app, c.sup, "POST", `/api/tasks/${t.id}/restaurer`)).statusCode).toBe(403);
+    // L'auteur archive lui-même (règle « immédiatement ») : l'archivage lui est attribué.
+    const u = await newTask(c, c.carl);
+    await call(c.app, c.carl, "PATCH", `/api/tasks/${u.id}`, { status: "fait" });
+    expect(archivedBy(c.db, u.id)).toBe(c.id("carl"));
   });
 
   it("refusée après la perte de « voir » ou la sortie de l'équipe (même pour l'auteur de la tâche)", async () => {
@@ -202,10 +209,10 @@ describe("restauration par la personne qui a archivé (archived_by)", () => {
     expect(archivedBy(c.db, b.id)).toBe(c.id("carl"));
     await c.put("anne", 0); // plus aucun droit, donc plus « voir »
     expect((await call(c.app, c.anne, "POST", `/api/tasks/${a.id}/restaurer`)).statusCode).toBe(404);
-    // Carl, auteur, sorti de l'équipe : il voit encore sa tâche (auteur) mais ne la restaure plus.
+    // Carl, auteur, sorti de l'équipe : il ne voit plus la tâche d'équipe (S-29), ni ne la restaure.
     await call(c.app, c.admin, "DELETE", `/api/teams/${c.team.id}/members/${c.id("carl")}`);
     const r = await call(c.app, c.carl, "POST", `/api/tasks/${b.id}/restaurer`);
-    expect(r.statusCode).toBe(403);
+    expect(r.statusCode).toBe(404);
     expect(c.db.prepare("SELECT archived_at IS NOT NULL a FROM tasks WHERE id=?").get(b.id)).toEqual({ a: 1 });
   });
 });

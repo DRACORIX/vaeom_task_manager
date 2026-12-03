@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setSetting } from "../src/settings.js";
 import { ORIGIN, auth, makeApp, setupAdmin } from "./helpers.js";
 
 describe("CSRF", () => {
@@ -44,7 +45,8 @@ describe("injection et validation", () => {
   });
 
   it("inscription : e-mail invalide ou balises dans l'e-mail : 400", async () => {
-    const { app } = await makeApp();
+    const { app, db } = await makeApp();
+    setSetting(db, "inscription_ouverte", "1");
     for (const email of ["<script>@x", "pas-un-email", "a@b".repeat(100)]) {
       const r = await app.inject({ method: "POST", url: "/api/auth/register", headers: { origin: ORIGIN }, payload: { firstName: "A", lastName: "B", email, password: "Solide-Motdepasse-1" } });
       expect(r.statusCode).toBe(400);

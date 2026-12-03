@@ -394,14 +394,14 @@ describe("revue v0.19.1b : partages en attente, changements réels, erreurs d'au
     const bus = spyBus(app);
     const everyone = () => new Set(bus.spy.mock.calls.flatMap(([u]) => [...u]));
     // E-mail seul : rien ne change pour les autres.
-    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "anne@exemple.fr" })).statusCode).toBe(200);
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "anne@exemple.fr", currentPassword: "motdepasse-solide-2" })).statusCode).toBe(200);
     bus.spy.mockClear();
-    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "autre@exemple.fr" })).statusCode).toBe(200);
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Anne", lastName: "Martin", email: "autre@exemple.fr", currentPassword: "motdepasse-solide-2" })).statusCode).toBe(200);
     expect(everyone()).toEqual(new Set([id("anne")]));
     expect(bus.got("compte")).toEqual(new Set([id("anne")]));
     // Nom changé : co-membres, partage accepté (Sam) ; jamais Zed (partage en attente).
     bus.spy.mockClear();
-    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Annabelle", lastName: "Martin", email: "" })).statusCode).toBe(200);
+    expect((await call(app, anne, "PUT", "/api/auth/profile", { firstName: "Annabelle", lastName: "Martin", email: "autre@exemple.fr" })).statusCode).toBe(200);
     expect(everyone()).not.toContain(id("zed"));
     expect(bus.got("shares")).toEqual(new Set([id("sam")]));
     expect(bus.got("tasks")).toEqual(new Set(["carl", "anne", "bea", "dora", "sam"].map(id)));

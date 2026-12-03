@@ -30,14 +30,14 @@ sudo vaeom premier-acces
 
 Ce compte n'a ni prénom ni nom : partout où un nom est affiché (invitations, notifications, attributions, partages, journal), il apparaît comme « Administrateur », jamais par son identifiant technique. Pour un autre nom : **Compte → Profil**.
 
-## 3. Accès perdu (mot de passe oublié, compte verrouillé)
+## 3. Accès perdu (mot de passe oublié, double authentification perdue, compte désactivé)
 Sur le serveur :
 ```bash
 sudo vaeom reset-admin
 ```
 1. Coller la clé de récupération (rien ne s'affiche), puis appuyer sur Entrée. Les tirets et la casse sont ignorés.
 2. Le serveur affiche un **nouveau mot de passe** et une **nouvelle clé de récupération**. L'ancienne clé ne fonctionne plus.
-3. Les sessions ouvertes de l'administrateur sont fermées, et le compte est déverrouillé.
+3. Les sessions ouvertes de l'administrateur sont fermées ; le compte est réactivé et sa double authentification retirée (à réactiver ensuite dans **Mon compte**).
 4. Ranger la nouvelle clé à la place de l'ancienne.
 
 Chaque tentative, réussie ou non, est inscrite au journal d'audit (Admin → Audit).

@@ -1,0 +1,11 @@
+# Vaeom Task Manager : clés autorisées à signer les tags de version vX.Y.Z (S-01, docs/MISE-A-JOUR.md, « Signature des versions »).
+# Format allowed_signers d'OpenSSH (man ssh-keygen, section ALLOWED SIGNERS), une clé par ligne :
+#   <principal> namespaces="git,vaeom-install" <type de clé> <clé publique en base64> [commentaire]
+# Exemple (clé matérielle FIDO2) :
+#   vaeom-publication namespaces="git,vaeom-install" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAA... cle-fido2-1
+# Rotation : ajouter la nouvelle clé (nouvelle ligne), publier une version signée par l'ancienne, faire relancer install.sh,
+# puis retirer l'ancienne ligne dans une version suivante.
+# Ce fichier est recopié À L'IDENTIQUE dans deploy/install.sh (fonction signataires_embarques ; test signataires.test.ts),
+# qui le pose dans /etc/vaeom/signataires-autorises (root:root 0644). L'updater ne lit QUE cette copie.
+# AUCUNE CLÉ pour l'instant : à remplir avant la première publication signée (la CI d'un tag échoue sans clé).
+# CLÉ À AJOUTER ICI (une ligne, sans « # » devant) :

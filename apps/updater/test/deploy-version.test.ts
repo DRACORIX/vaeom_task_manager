@@ -18,7 +18,8 @@ function deployFingerprint(dir = DEPLOY): string {
   const files = readdirSync(dir, { withFileTypes: true, recursive: true })
     .filter((e) => e.isFile())
     .map((e) => relative(dir, join(e.parentPath, e.name)).replace(/\\/g, "/"))
-    .filter((p) => p !== "DEPLOY_VERSION")
+    // install.sh.sig : signature détachée d'install.sh (publication, S-01), jamais posée sur un serveur.
+    .filter((p) => p !== "DEPLOY_VERSION" && p !== "install.sh.sig")
     .sort();
   for (const p of files) h.update(`${p}\0${readFileSync(join(dir, p), "utf8").replace(/\r\n/g, "\n")}\0`);
   return h.digest("hex");

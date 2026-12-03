@@ -57,7 +57,9 @@ describe("notifications", () => {
     let n = await list(app, julie);
     expect(n.items[0]).toMatchObject({ kind: "attribution", link: `/agenda?tache=${t.id}`, read: false });
     expect(n.items[0]!.text).toMatch(/vous a attribué « Bilan TVA » \(.*09:00–10:30\)/);
-    expect((await list(app, julien)).items).toEqual([]); // pas de notification pour soi
+    // Pas de notification pour soi ; seulement l'annonce de l'ajout de Julie par l'administration (S-10, S-11).
+    expect((await list(app, julien)).items.map((x) => x.text)).toEqual([expect.stringContaining("a ajouté")]);
+    await call(app, julien, "POST", "/api/notifications/lu");
 
     // Julie propose une autre date : Julien est prévenu ; sa notification à elle est lue (elle a répondu).
     await call(app, julie, "POST", `/api/tasks/${t.id}/attribution`, { action: "proposer", date: "2026-12-08", startTime: "14:00" });

@@ -8,61 +8,89 @@
 #   vaeom version                version installée (et commit)
 #   vaeom maj-verifier           demande à l'updater de chercher une nouvelle version
 #   vaeom maj-etat               état de l'updater (phase, dernière version connue)
-# Les commandes de l'application s'exécutent sous le compte vaeom, avec /etc/vaeom/vaeom.env et le jeton.
+#   vaeom certificat-confirmer   affiche puis applique un changement de certificat en attente (autre émetteur)
+#   vaeom certificat-annuler     abandonne ce changement en attente (rien ne change)
+#   vaeom certificat-relancer    remet en route le composant de certificat après trop de demandes (échec systemd)
+# Les commandes de l'application s'exécutent sous le compte vaeom, dans le bac à sable du service (systemd-run).
 set -Eeuo pipefail
 
 APP_DIR=/opt/vaeom/current
+DATA_DIR=/var/lib/vaeom
 ENV_FILE=/etc/vaeom/vaeom.env
 TOKEN_FILE=/etc/vaeom/updater-token
 NODE=/usr/bin/node
 UPDATER=http://127.0.0.1:8081
+UPDATER_SOCK=/run/vaeom-maj/updater.sock
 APP=http://127.0.0.1:8080
 SYS_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CERTS_STATE=/var/lib/vaeom-certs
+CONFIRM_DIR=$CERTS_STATE/confirmation
 
 die() { echo "ERREUR : $*" >&2; exit 1; }
 
 usage() {
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-# Commande sous le compte vaeom. Avec un terminal : nouveau pseudo-terminal (runuser --pty), le terminal de root
-# n'est jamais transmis ; sans terminal : nouvelle session sans terminal de contrôle (setsid).
-as_vaeom() {
-  if [[ -t 0 ]]; then
-    runuser --pty -u vaeom -- "$@"
-  else
-    # Sorties via un tube : le terminal de root n'est jamais transmis.
-    setsid -w runuser -u vaeom -- "$@" 2>&1 | cat
-    return "${PIPESTATUS[0]}"
-  fi
+# Texte venu d'un autre compte, relayé vers le terminal de root (S-45) : caractères de contrôle C0 (sauf tabulation et
+# fin de ligne) et DEL retirés, C1 (encodés en UTF-8) remplacés par « ? ». Remplacés et non retirés : retirer \xc2\x9b
+# dans \xc2\xc2\x9b\x9b recollerait un \xc2\x9b (CSI) en un seul passage. Aucune séquence d'échappement (presse-papiers
+# OSC 52, titre, effacement d'écran, faux messages) n'atteint le terminal ; les accents sont conservés. Ligne par ligne.
+# Même filtre : deploy/install.sh (test certs-confirmation.test.ts).
+filtre() {
+  LC_ALL=C sed -u -e 's/[\x01-\x08\x0b-\x1f\x7f]//g' -e 's/\xc2[\x80-\x9f]/?/g'
 }
 
-# Lancement de server.mjs sous le compte vaeom, dans les mêmes conditions que le service
-# (mêmes variables, masque de création 0027, fuseau UTC, dossier de travail). Le jeton passe par l'environnement
-# du processus (lisible seulement par vaeom et root), jamais par la ligne de commande.
+# Lancement de server.mjs sous le compte vaeom (S-47) : unité transitoire (systemd-run) avec le même bac à sable que
+# vaeom.service (NoNewPrivileges, système en lecture seule, aucune capacité, filtre d'appels système, réseau limité à la
+# boucle locale), la même configuration (EnvironmentFile) et le jeton remis par systemd (LoadCredential), jamais par
+# l'environnement ni la ligne de commande. Le terminal de root n'est jamais transmis : entrée fournie par l'appelant
+# (/dev/null ou un tube), sorties par un tube, filtrées.
 run_cli() {
   [[ -f "$APP_DIR/server.mjs" ]] || die "application absente ($APP_DIR/server.mjs) : relancer l'installation"
   [[ -r "$ENV_FILE" && -r "$TOKEN_FILE" ]] || die "configuration absente ($ENV_FILE, $TOKEN_FILE)"
-  (
-    umask 0027
-    cd /var/lib/vaeom
-    set -a
-    # shellcheck source=/dev/null
-    . "$ENV_FILE"
-    set +a
-    UPDATER_TOKEN=$(<"$TOKEN_FILE")
-    export UPDATER_TOKEN HOME=/var/lib/vaeom TZ=UTC PATH="$SYS_PATH"
-    # Commande console : jamais de restauration de base (réservée au démarrage du service).
-    unset UPDATER_TOKEN_FILE RESTORE_REQUEST_FILE
-    as_vaeom "$NODE" "$APP_DIR/server.mjs" "$@"
+  command -v systemd-run >/dev/null || die "systemd-run absent"
+  local unit="vaeom-console-$$-$RANDOM" rc
+  local props=(
+    --uid=vaeom --gid=vaeom
+    -p "WorkingDirectory=$DATA_DIR"
+    -p "EnvironmentFile=$ENV_FILE"
+    -p "LoadCredential=updater-token:$TOKEN_FILE"
+    -E "UPDATER_TOKEN_FILE=/run/credentials/$unit.service/updater-token"
+    -E TZ=UTC -E "HOME=$DATA_DIR" -E "PATH=$SYS_PATH"
+    -p UMask=0027
+    -p NoNewPrivileges=yes -p ProtectSystem=strict -p "ReadWritePaths=$DATA_DIR"
+    -p "InaccessiblePaths=-/var/lib/vaeom-maj -/var/lib/vaeom-install -/var/lib/vaeom-certs -/etc/caddy/certs"
+    -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes
+    -p ProtectClock=yes -p ProtectHostname=yes -p ProtectProc=invisible
+    -p "RestrictAddressFamilies=AF_UNIX AF_INET" -p IPAddressDeny=any -p IPAddressAllow=localhost -p SocketBindDeny=any
+    -p RestrictNamespaces=yes -p RestrictRealtime=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes
+    -p SystemCallArchitectures=native -p SystemCallFilter=@system-service -p SystemCallErrorNumber=EPERM
+    -p CapabilityBoundingSet= -p MemoryMax=512M -p TasksMax=200
   )
+  set +e
+  systemd-run --quiet --wait --pipe --collect --service-type=exec --unit="$unit" "${props[@]}" \
+    -- "$NODE" "$APP_DIR/server.mjs" "$@" 2>&1 | filtre
+  rc=${PIPESTATUS[0]}
+  set -e
+  return "$rc"
 }
 
-# Appel de l'updater : en-tête d'authentification lu par curl sur son entrée (invisible dans « ps »).
+# Appel de l'updater : en-tête d'authentification lu par curl sur son entrée (invisible dans « ps »). Réponse filtrée.
 updater_call() {
-  local method=$1 path=$2
+  local method=$1 path=$2 cible=("$UPDATER$path")
+  # Socket Unix de l'updater (S-43) : le jeton ne passe pas par un port que d'autres comptes pourraient prendre.
+  # Repli sur le port 8081 seulement pour un updater d'une version antérieure (unité sans RuntimeDirectory) : avec
+  # l'unité actuelle, un socket absent veut dire « updater en cours de redémarrage », moment où un autre compte pourrait
+  # justement prendre le port 8081 : le jeton n'y est alors jamais envoyé.
+  if [[ -S "$UPDATER_SOCK" ]]; then
+    cible=(--unix-socket "$UPDATER_SOCK" "http://localhost$path")
+  elif grep -qx 'RuntimeDirectory=vaeom-maj' /etc/systemd/system/vaeom-maj.service 2>/dev/null; then
+    die "socket de l'updater absent ($UPDATER_SOCK) : service en cours de redémarrage ou arrêté, réessayer dans un instant (vaeom statut)"
+  fi
   printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" \
-    | curl -fsS --max-time "${3:-30}" -X "$method" -H @- "$UPDATER$path"
+    | curl -fsS --max-time "${3:-30}" -X "$method" -H @- "${cible[@]}" | head -c 65536 | filtre
   echo
 }
 
@@ -108,6 +136,86 @@ journaux() {
   exec journalctl --no-pager "--lines=$lines" "${since[@]}" "${follow[@]}" "${units[@]}"
 }
 
+# --- Certificat : confirmation sur le serveur d'un changement d'émetteur (S-20) ----------------------------------------
+# Tout ce qui est lu ici a été écrit par root (composant vaeom-certs) dans un dossier de root 0700 : vérifié quand même
+# (propriétaire, pas de lien) et filtré à l'affichage. Les ordres (confirme, annule) sont écrits par root seul.
+fichier_root() { [[ -f "$1" && ! -L "$1" && "$(stat -c %u "$1")" == 0 ]]; }
+dossier_root() { [[ -d "$1" && ! -L "$1" && "$(stat -c '%u %a' "$1")" == "0 700" ]]; }
+id_en_attente() {
+  local id
+  dossier_root "$CONFIRM_DIR" && fichier_root "$CONFIRM_DIR/id" && fichier_root "$CONFIRM_DIR/resume.txt" || return 1
+  id=$(head -c 100 "$CONFIRM_DIR/id" | head -n 1)
+  [[ "$id" =~ ^[A-Za-z0-9_-]{16,64}$ ]] || return 1
+  printf '%s' "$id"
+}
+ordre_certs() {
+  local tmp
+  tmp=$(mktemp "$CONFIRM_DIR/.ordre.XXXXXX")
+  printf '%s\n' "$2" >"$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$CONFIRM_DIR/$1"
+}
+resultat_certs() {
+  local f=$CERTS_STATE/etat.json etat raison
+  if ! fichier_root "$f"; then echo "État du certificat illisible : vaeom journaux certs"; return 0; fi
+  etat=$(grep -m1 -E '^  "etat": "' "$f" | tr -cd 'a-z_:' | sed 's/^etat://')
+  raison=$(grep -m1 -E '^  "raison": ' "$f" | head -c 1200 | sed 's/^  "raison": //; s/,$//' | filtre)
+  echo "Résultat : ${etat:-inconnu}"
+  if [[ -n "$raison" && "$raison" != null ]]; then echo "Raison   : $raison"; fi
+  echo "Détail : vaeom journaux certs -n 50"
+}
+lancer_certs() {
+  systemctl reset-failed vaeom-certs.service vaeom-certs.path 2>/dev/null || true
+  echo "Traitement par le composant de certificat (jusqu'à 5 minutes)…"
+  systemctl start vaeom-certs.service || true
+  systemctl start vaeom-certs.path 2>/dev/null || true
+  resultat_certs
+}
+certificat_confirmer() {
+  local id rep copie empreinte
+  if ! id=$(id_en_attente); then echo "Aucun changement de certificat en attente de confirmation."; return 0; fi
+  # Texte lu UNE fois dans une copie privée : ce qui est affiché est exactement ce dont l'empreinte part avec l'ordre.
+  # Root n'applique l'opération que si son texte a cette empreinte (S-20) : une demande déposée entre-temps par le
+  # compte vaeom, même sous le même identifiant, n'est jamais confirmée à la place de celle affichée.
+  copie=$(mktemp)
+  # shellcheck disable=SC2064 # chemin fixé maintenant, voulu.
+  trap "rm -f '$copie'" EXIT
+  head -c 16384 "$CONFIRM_DIR/resume.txt" >"$copie"
+  empreinte=$(sha256sum "$copie" | cut -c1-64)
+  [[ "$empreinte" =~ ^[0-9a-f]{64}$ ]] || die "empreinte du résumé impossible à calculer"
+  echo
+  filtre <"$copie"
+  echo
+  [[ -t 0 ]] || die "commande interactive : lancer depuis un terminal"
+  read -r -p "Appliquer ce changement ? Tapez « oui » pour confirmer : " rep
+  if [[ "$rep" != oui ]]; then
+    echo "Non confirmé : rien ne change (sans confirmation, la demande expire seule ; « sudo vaeom certificat-annuler » l'abandonne)."
+    return 1
+  fi
+  [[ "$(id_en_attente || true)" == "$id" ]] || die "le changement en attente a été remplacé pendant la lecture : relancer la commande"
+  ordre_certs confirme "$id $empreinte"
+  lancer_certs
+}
+certificat_annuler() {
+  local id rep
+  if ! id=$(id_en_attente); then echo "Aucun changement de certificat en attente."; return 0; fi
+  head -c 16384 "$CONFIRM_DIR/resume.txt" | filtre
+  [[ -t 0 ]] || die "commande interactive : lancer depuis un terminal"
+  read -r -p "Abandonner ce changement ? Tapez « oui » : " rep
+  [[ "$rep" == oui ]] || { echo "Rien n'est fait."; return 1; }
+  [[ "$(id_en_attente || true)" == "$id" ]] || die "le changement en attente a été remplacé pendant la lecture : relancer la commande"
+  ordre_certs annule "$id"
+  lancer_certs
+}
+# Trop de demandes en peu de temps (StartLimitBurst) : vaeom-certs.service et vaeom-certs.path restent en échec ;
+# l'interface signale alors une demande « jamais prise en charge » (S-48).
+certificat_relancer() {
+  systemctl reset-failed vaeom-certs.service vaeom-certs.path 2>/dev/null || true
+  systemctl restart vaeom-certs.path
+  echo "Composant de certificat remis en route (une demande en attente est traitée maintenant)."
+  systemctl --no-pager --lines=0 status vaeom-certs.path vaeom-certs.service 2>/dev/null | filtre || true
+}
+
 main() {
   local cmd="${1:-aide}"
   [[ $# -gt 0 ]] && shift
@@ -121,7 +229,7 @@ main() {
   case "$cmd" in
     premier-acces)
       [[ $# -eq 0 ]] || die "usage : vaeom premier-acces"
-      run_cli premier-acces
+      run_cli premier-acces </dev/null
       ;;
     reset-admin)
       local key
@@ -135,21 +243,24 @@ main() {
       ;;
     reset-mdp)
       [[ $# -eq 1 && -n "$1" && "$1" != -* && ${#1} -le 200 ]] || die "usage : vaeom reset-mdp <identifiant>"
-      run_cli reset-mdp "$1"
+      run_cli reset-mdp "$1" </dev/null
       ;;
     statut)
       version
       echo
-      systemctl --no-pager --lines=0 status vaeom.service vaeom-maj.service caddy.service vaeom-certs.path || true
+      systemctl --no-pager --lines=0 status vaeom.service vaeom-maj.service caddy.service vaeom-certs.path | filtre || true
       echo
       local body
-      # Avec le jeton, /healthz annonce aussi la version en service.
-      if body=$(printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" | curl -fsS --max-time 5 -H @- "$APP/healthz" 2>/dev/null); then
+      # Avec le jeton dérivé (HMAC du jeton partagé, S-43 ; même calcul qu'install.sh), /healthz annonce la version.
+      local derive
+      derive=$("$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(require("node:crypto").createHmac("sha256",s.trim()).update("vaeom-healthz").digest("hex")))' <"$TOKEN_FILE" 2>/dev/null || true)
+      if body=$(printf 'Authorization: Bearer %s\n' "$derive" | curl -fsS --max-time 5 --max-filesize 4096 -H @- "$APP/healthz" 2>/dev/null); then
         echo "Application : en bonne santé $(printf '%s' "$body" | tr -cd '[:print:]')"
       else
         echo "Application : NE RÉPOND PAS"
       fi
       if curl -fsS --max-time 5 "$UPDATER/healthz" >/dev/null 2>&1; then echo "Updater     : en service"; else echo "Updater     : NE RÉPOND PAS"; fi
+      if id_en_attente >/dev/null; then echo "Certificat  : changement EN ATTENTE de confirmation (sudo vaeom certificat-confirmer)"; fi
       ;;
     journaux)
       journaux "$@"
@@ -162,6 +273,18 @@ main() {
       ;;
     maj-etat)
       updater_call GET /status
+      ;;
+    certificat-confirmer)
+      [[ $# -eq 0 ]] || die "usage : vaeom certificat-confirmer"
+      certificat_confirmer
+      ;;
+    certificat-annuler)
+      [[ $# -eq 0 ]] || die "usage : vaeom certificat-annuler"
+      certificat_annuler
+      ;;
+    certificat-relancer)
+      [[ $# -eq 0 ]] || die "usage : vaeom certificat-relancer"
+      certificat_relancer
       ;;
     *)
       echo "Commande inconnue : $cmd" >&2

@@ -8,11 +8,18 @@
 
 ## Inviter des membres
 1. Sélectionner l'équipe à gauche.
-2. Taper 2 lettres au moins du nom, puis **Choisir** la personne.
+2. Taper 3 lettres au moins du prénom ou du nom, puis **Choisir** la personne (l'annuaire ne montre que les noms, jamais les identifiants de connexion).
 3. Choisir son **rôle** (**Membre** ou **Responsable**, qui a tous les droits) et cocher ses **droits** (par défaut : **Voir**, **Ajouter des tâches** et **Modifier**).
 4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton.
 
 La personne reçoit l'invitation aussitôt (cloche, et en haut de son **tableau de bord**) et choisit **Accepter** ou **Refuser** : personne n'entre dans une équipe sans son accord. Elle reçoit alors les droits choisis. Les **invitations en attente** s'affichent sous la recherche, avec **Retirer** pour les annuler. Un compte désactivé ne peut pas être invité.
+
+**Garde-fous de l'administration** (administrateur et sous-administrateur) :
+- vous ne vous ajoutez pas et ne vous invitez pas vous-même dans une équipe, et vous ne vous donnez aucun droit : un responsable de l'équipe vous invite ;
+- vous n'ajoutez, n'invitez ni ne donnez de droits à un compte que vous avez **créé** ou dont vous avez **réinitialisé** le mot de passe depuis **moins de 7 jours**, ni tant que la personne n'a pas remplacé le **mot de passe temporaire** que vous lui avez donné (vous le connaissez) : un responsable de l'équipe l'invite ;
+- chaque ajout fait par l'administration (ajout direct ou invitation acceptée) est **signalé aux responsables** de l'équipe (cloche).
+
+Ces règles empêchent l'administration de lire le contenu d'une équipe en s'y glissant, elle-même ou par un compte dont elle connaît le mot de passe.
 
 ## Régler les droits
 Une ligne par membre, une case par droit. Cocher ou décocher ne change qu'un **brouillon** (ligne marquée « modifié ») ; **Enregistrer les droits** affiche, pour chaque personne, les droits ajoutés et retirés ; **Confirmer et envoyer** les enregistre, **Annuler** revient aux droits actuels. Chaque personne concernée reçoit une **notification** qui dit ce qui a changé (aucune si rien ne change).

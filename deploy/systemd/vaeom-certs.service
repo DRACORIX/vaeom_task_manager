@@ -13,7 +13,8 @@
 Description=Vaeom Task Manager (certificat déposé depuis l'administration : installation)
 Documentation=https://github.com/DRACORIX/vaeom_task_manager/blob/production/docs/adr/008-certificats-administration.md
 After=caddy.service
-# 5 traitements en 10 minutes au plus.
+# 5 traitements en 10 minutes au plus. Au-delà, l'unité (et vaeom-certs.path) passe en échec : l'application ne dépose
+# pas plus de 3 demandes en 10 minutes (S-48) ; remise en route : « sudo vaeom certificat-relancer ».
 StartLimitIntervalSec=600
 StartLimitBurst=5
 
@@ -29,11 +30,17 @@ UMask=0077
 Environment=NODE_OPTIONS= TZ=UTC
 
 # Durcissement. Écriture seulement : certificats de Caddy, état et zone privée du composant (zone d'attente comprise,
-# pour l'effacer ; demande-ad/, demande-ad.csr et autorites.pem), /etc/vaeom pour remplacer caddy.env par renommage atomique (lignes VAEOM_TLS et VAEOM_TLS_KEY seules).
+# pour l'effacer ; demande-ad/, demande-ad.csr, autorites.pem, confirmation/ et sauvegardes/), et le seul dossier
+# /etc/vaeom/caddy pour remplacer caddy.env par renommage atomique (lignes VAEOM_TLS et VAEOM_TLS_KEY seules). Le reste
+# de /etc/vaeom (configuration de l'updater, adresse du dépôt) est en lecture seule ; le jeton de l'updater, invisible.
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs /etc/vaeom
-InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-maj -/var/lib/vaeom-install -/opt/vaeom
+ReadWritePaths=/etc/caddy/certs /var/lib/vaeom-certs -/etc/vaeom/caddy
+InaccessiblePaths=-/var/lib/vaeom -/var/lib/vaeom-maj -/var/lib/vaeom-install -/opt/vaeom -/etc/vaeom/updater-token
+# Ni D-Bus, ni socket privé de systemd (S-17) : un code exécuté ici (faille dans l'analyse d'un certificat déposé) ne
+# peut pas demander à systemd de lancer une commande en root. Caddy est rechargé par son API d'administration (socket
+# Unix /run/caddy/admin.sock, « caddy reload »), comme le fait l'ExecReload du paquet.
+InaccessiblePaths=-/run/dbus/system_bus_socket -/run/systemd/private -/run/systemd/io.systemd.Manager
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -50,14 +57,16 @@ LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
-# D-Bus (systemctl reload caddy) et boucle locale (contrôle HTTPS sur 127.0.0.1:443) seulement.
+# Socket d'administration de Caddy (rechargement) et boucle locale (contrôle HTTPS sur 127.0.0.1:443) seulement.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=localhost
-# CAP_DAC_OVERRIDE : lire et effacer dans la zone d'attente de vaeom (0700) ; CAP_CHOWN : fichiers root:caddy et
-# etat.json root:vaeom ; CAP_FOWNER : droits des fichiers posés. CAP_NET_BIND_SERVICE : seulement pour pouvoir lancer
-# « caddy validate » (/usr/bin/caddy porte cette capacité de fichier ; hors de l'ensemble limite, execve est refusé) ;
-# NoNewPrivileges l'empêche de s'en servir, rien n'écoute.
+# CAP_DAC_OVERRIDE : lire et effacer dans la zone d'attente de vaeom (0700), joindre le socket d'administration de
+# Caddy (/run/caddy, 0700 caddy) ; CAP_CHOWN : fichiers root:caddy et etat.json root:vaeom ; CAP_FOWNER : droits des
+# fichiers posés. CAP_NET_BIND_SERVICE : seulement pour pouvoir lancer « caddy validate » et « caddy reload »
+# (/usr/bin/caddy porte cette capacité de fichier ; hors de l'ensemble limite, execve est refusé). NoNewPrivileges
+# n'empêche pas ces deux commandes de la recevoir (root l'a déjà : ce n'est pas un gain) ; elles n'écoutent sur aucun
+# port (validate charge la configuration sans démarrer de serveur, reload parle au socket Unix).
 CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_NET_BIND_SERVICE
 AmbientCapabilities=
 MemoryMax=192M

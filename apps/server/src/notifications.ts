@@ -9,6 +9,12 @@ const KEEP_DAYS = 60;
 const KEEP_MAX = 200;
 /** Notifications « droits » non lues gardées par personne et par équipe ou partage (les changements ne se remplacent pas). */
 export const RIGHTS_MAX = 20;
+/**
+ * Notification « droits » d'équipe qui annonce un ajout par la gestion (S-10, S-11) : détail = ce préfixe suivi de
+ * {"person","team"} en JSON (noms figés au moment de l'ajout). Pas de nouveau type : la contrainte CHECK de la table
+ * n'en connaît pas d'autre, et « droits » d'équipe n'est montrée qu'aux membres de l'équipe.
+ */
+export const MEMBER_ADDED = "+membre:";
 
 /** « lun. 23 nov. · 10:00–11:00 » (date civile et heures murales déjà dans le fuseau de l'instance). */
 export const whenText = (date: string | null, start: string | null, end: string | null) =>
@@ -108,6 +114,16 @@ function text(r: Row) {
     case "replanifiee": return `${who} a changé la date de ${t}${d} : à accepter`;
     case "archivee": return `Tâche archivée par ${who} : ${t}`;
     case "droits": {
+      if (r.team_id !== null && r.detail.startsWith(MEMBER_ADDED)) {
+        let o: { person?: unknown; team?: unknown } = {};
+        try {
+          o = JSON.parse(r.detail.slice(MEMBER_ADDED.length)) as typeof o;
+        } catch {
+          // détail illisible : texte sans les noms
+        }
+        const str = (v: unknown) => (typeof v === "string" ? v : "");
+        return `${who} (administration) a ajouté ${str(o.person) || "une personne"} à l'équipe ${str(o.team)}`;
+      }
       // Équipe : « changements|nom de l'équipe » (nom figé au moment du changement) ; partage : les changements seuls.
       const cut = r.detail.indexOf("|");
       if (r.team_id !== null) return `Vos droits dans l'équipe ${cut >= 0 ? r.detail.slice(cut + 1) : ""} ont changé : ${cut >= 0 ? r.detail.slice(0, cut) : r.detail} (par ${who})`;
@@ -129,7 +145,7 @@ export async function notificationRoutes(app: FastifyInstance, db: Db) {
     const visible = `(n.kind <> 'partage' OR EXISTS (SELECT 1 FROM calendar_shares s WHERE s.owner_id = n.actor_id AND s.grantee_id = n.user_id))
       AND (n.kind <> 'droits' OR (n.team_id IS NOT NULL AND EXISTS (SELECT 1 FROM team_members m2 WHERE m2.team_id = n.team_id AND m2.user_id = n.user_id))
         OR (n.team_id IS NULL AND EXISTS (SELECT 1 FROM calendar_shares s2 WHERE s2.owner_id = n.actor_id AND s2.grantee_id = n.user_id))) AND (n.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks x LEFT JOIN team_members m ON m.team_id = x.team_id AND m.user_id = n.user_id
-      WHERE x.id = n.task_id AND (x.owner_id = n.user_id OR (m.perms & 1) = 1)))`;
+      WHERE x.id = n.task_id AND ((x.team_id IS NULL AND x.owner_id = n.user_id) OR (x.team_id IS NOT NULL AND (m.perms & 1) = 1))))`;
     const since = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString();
     const rows = db.prepare(`SELECT n.id, n.kind, n.task_id, n.team_id, n.detail, n.created_at, n.read_at,
         a.username a_username, a.first_name a_first, a.last_name a_last, t.title

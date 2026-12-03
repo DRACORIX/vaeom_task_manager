@@ -106,6 +106,7 @@ La demande reste valable **30 jours**. Ensuite, le serveur l'efface ; il faudra 
 
 La colonne **Dernière demande** suit l'installation en direct :
 - **Installé et contrôlé** : c'est fini. La demande et sa clé en attente sont effacées. Rechargez la page : le cadenas du navigateur montre le nouveau certificat.
+- **En attente de confirmation sur le serveur** : le certificat est vérifié, mais rien n'a changé. C'est le cas d'un **changement d'émetteur** : premier certificat de l'AD sur un serveur en certificat local, autre autorité qu'avant, ou passage au certificat local. Un administrateur du serveur lance en SSH `sudo vaeom certificat-confirmer` : la commande affiche l'ancien et le nouveau certificat (émetteur, empreinte SHA-256, dates) et demande « oui ». Comparez l'empreinte avec celle de l'étape 4. Sans confirmation sous 24 heures, la demande est abandonnée ; `sudo vaeom certificat-annuler` l'abandonne tout de suite. Le renouvellement par la même autorité ne demande pas cette confirmation (même autorité prouvée par la signature : le nouveau certificat doit être signé par l'autorité de la chaîne en service, pas seulement porter le même nom). L'ancienne clé est gardée sur le serveur, lisible par root seulement (`/var/lib/vaeom-certs/sauvegardes`).
 - **Refusé** : la raison est affichée. Rien n'a changé.
 - **Retour arrière** : le serveur a remis l'ancien certificat, car le nouveau ne marchait pas. La demande reste en attente : corrigez et redéposez.
 
@@ -130,7 +131,7 @@ L'autorité sert seulement à compléter la chaîne. Le serveur ne lui fait pas 
 
 ## Renouveler
 
-Avant la fin de validité, recommencez à l'étape 1 : une **nouvelle clé** est créée à chaque demande.
+Avant la fin de validité, recommencez à l'étape 1 : une **nouvelle clé** est créée à chaque demande. Signé par la même autorité que le certificat en service, le nouveau certificat s'installe directement ; signé par une autre autorité, il attend `sudo vaeom certificat-confirmer` sur le serveur (étape 5).
 
 ## En cas de problème
 
@@ -143,6 +144,9 @@ Les messages les plus fréquents, dans l'ordre du parcours :
 | « … est le certificat d'un serveur, pas celui de l'autorité » | Vous avez déposé `certnew.cer` dans *Autorité de l'entreprise* : déposez-le à l'étape 3 |
 | « ne correspond pas à la demande en attente » | Le certificat vient d'une autre demande : faites signer la demande en cours, ou annulez et recommencez |
 | « Caddy n'a pas répondu en 30 s… » ou « configuration Caddy refusée par « caddy validate » » sans détail | Serveur en v0.20.0 ou `install.sh` pas relancé : mettez à jour, **retéléchargez** puis relancez `install.sh`, et redéposez le même fichier |
+| « En attente de confirmation sur le serveur » | Normal pour un changement d'émetteur : `sudo vaeom certificat-confirmer` sur le serveur (étape 5) |
+| « Trop de demandes de certificat en peu de temps » | 3 demandes en 10 minutes au plus : patientez quelques minutes |
+| « La demande n'est pas prise en charge » | Sur le serveur : `sudo vaeom certificat-relancer`, puis redéposez |
 | Le navigateur avertit encore sur un poste du domaine | Regardez l'émetteur du certificat (cadenas) : un antivirus qui inspecte le HTTPS peut le remplacer ; faites exclure l'adresse |
 
 Le tableau complet est dans [INSTALLATION.md](../INSTALLATION.md), section 12.

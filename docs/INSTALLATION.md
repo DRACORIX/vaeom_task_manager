@@ -6,7 +6,8 @@ Ce guide va d'une Ubuntu Server fraîchement installée jusqu'à l'application o
 |---|---|---|
 | `caddy.service` (paquet officiel) | HTTPS, certificat, redirection des autres adresses | **443/TCP** (seul port ouvert aux utilisateurs) |
 | `vaeom.service` (compte `vaeom`) | L'application | `127.0.0.1:8080` |
-| `vaeom-maj.service` (compte `vaeom-maj`) | Les mises à jour (git, compilation, bascule, retour arrière) | `127.0.0.1:8081` |
+| `vaeom-maj.service` (compte `vaeom-maj`) | Les mises à jour (git, vérification de la signature, bascule, retour arrière) ; joint par l'application sur son socket local `/run/vaeom-maj/updater.sock` | `127.0.0.1:8081` (anciennes configurations) et socket Unix |
+| `vaeom-dependances.service`, `vaeom-compilation.service` (compte `vaeom-compil`) | Compilation isolée d'une version, lancée par l'updater ou `install.sh` : téléchargement des dépendances (`npm ci --ignore-scripts`, Internet seulement), puis `npm run build` **sans réseau** | aucune |
 
 Aucun sous-réseau interne n'est créé (plus de pont Docker en 172.x) : tout ce qui est interne écoute sur la boucle locale `127.0.0.1`. Ni port 80, ni HTTP/3 (443/UDP).
 
@@ -18,7 +19,7 @@ Le serveur suit les **tags `vX.Y.Z`** du dépôt **public** `DRACORIX/vaeom_task
 
 | Élément | Minimum | Conseillé |
 |---|---|---|
-| Système | Ubuntu Server 24.04 (amd64 ou arm64), machine virtuelle ou physique (systemd ; pas un conteneur) | 26.04 LTS |
+| Système | Ubuntu Server **24.04 LTS ou 26.04 LTS** seulement (amd64 ou arm64), machine virtuelle ou physique (systemd ; pas un conteneur). Les versions intermédiaires (25.10…) sont refusées : plus de correctifs de sécurité après 9 mois | 26.04 LTS |
 | Processeur | 1 vCPU | 2 vCPU (compilation plus rapide) |
 | Mémoire | 2 Go | 4 Go |
 | Disque | 10 Go, dont 2 Go libres sur `/var/lib` au lancement (compilation) | 20 Go |
@@ -80,6 +81,7 @@ Si l'IP doit être fixe et ne l'est pas encore, configurez-la avant : elle figur
 curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh
 sudo bash install.sh
 ```
+- **Vérifiez la signature du script avant de le lancer** (depuis la v0.21.0) : `install.sh.sig` et la procédure sont dans [MISE-A-JOUR.md](MISE-A-JOUR.md), « Côté administrateur : vérifier install.sh ». L'empreinte de la clé de publication se compare à une valeur reçue **hors GitHub**. Le script, lui, n'installe qu'un tag signé par une clé autorisée.
 - Gardez `install.sh` : on le relance pour changer d'adresse ou de certificat, ou désinstaller. Le script est entièrement lu avant d'être exécuté : un téléchargement interrompu n'exécute rien.
 - Le script installe la **dernière version publiée** (tag `vX.Y.Z`). Version précise : `sudo VAEOM_REF=vX.Y.Z bash install.sh` (le miroir ne porte que `production` et les tags ; une branche de travail n'y est pas).
 
@@ -100,14 +102,14 @@ Questions posées (première installation seulement) :
 ### 5.3 Ce que fait le script
 
 Chaque étape est affichée et numérotée :
-1. **Vérifications et questions** : Ubuntu 24.04+, amd64/arm64, systemd, 2 Go libres ; refus si une installation Docker v0.14 est présente (annexe). Sur une installation existante, le service de mise à jour (`vaeom-maj`) est **arrêté dès maintenant**, avant toute opération git ou compilation, et relancé seulement à la fin : l'updater et le script ne travaillent jamais en même temps.
+1. **Vérifications et questions** : Ubuntu 24.04 LTS ou 26.04 LTS (toute autre version est refusée), amd64/arm64, systemd, 2 Go libres ; refus si une installation Docker v0.14 est présente (annexe). Sur une installation existante, le service de mise à jour (`vaeom-maj`) est **arrêté dès maintenant**, avant toute opération git ou compilation, et relancé seulement à la fin : l'updater et le script ne travaillent jamais en même temps.
 2. **Système** : `apt update` et `apt full-upgrade` (attente du verrou d'apt jusqu'à 10 min, configurations locales conservées, aucun service redémarré ; désactivable : `VAEOM_UPGRADE=false`) ; paquets `git`, `openssl`, `curl`, `ufw`, `polkitd`, `tar`, `util-linux` ; heure synchronisée (NTP, ou `VAEOM_NTP`).
 3. **Pare-feu `ufw`** : le ou les ports SSH réellement utilisés (configuration de `sshd`, `ssh.socket`, session en cours) sont autorisés **avant** l'activation, puis 443/tcp. Rien d'autre. Les anciennes règles 80/tcp et 443/udp sont retirées. Sur un serveur qui n'est pas vierge : `VAEOM_FIREWALL=false`, et n'ouvrir que 443/tcp soi-même.
-4. **Node.js 26** (dépôt NodeSource) et **Caddy** (dépôt officiel Cloudsmith), clés de signature dans `/etc/apt/keyrings`.
+4. **Node.js 26** (dépôt NodeSource) et **Caddy** (dépôt officiel Cloudsmith, mis à jour s'il est déjà installé), clés de signature dans `/etc/apt/keyrings`, **refusées si leur empreinte n'est pas celle attendue** (constantes `NODESOURCE_KEY_FPR` et `CADDY_KEY_FPR` du script). Préférences APT (`/etc/apt/preferences.d/vaeom-depots-tiers`) : seuls `nodejs` et `caddy` peuvent venir de ces deux dépôts (tout autre paquet : priorité -1). **Mises à jour automatiques** de Node.js et de Caddy (section 10 bis).
 5. **Comptes système** `vaeom` (application) et `vaeom-maj` (mises à jour), sans shell, **sans groupe commun** (`vaeom-maj` n'est pas membre du groupe `vaeom` ; une ancienne installation où il l'était est corrigée) ; dossiers (section 9). Le lien `/opt/vaeom/current -> releases/courante` est posé une fois par root et ne change plus.
 6. **Accès au dépôt** (section 5.2).
 7. **Sources** : root récupère le dépôt dans **son propre miroir** (`/var/lib/vaeom-install/depot.git`, dépôt nu, root 0700), seule source de vérité du script : choix de la version (dernier tag `vX.Y.Z`, ou `VAEOM_REF`), fichiers d'installation (`deploy/` : unités, polkit, Caddyfile, commande `vaeom`) pris dans cette même version. Le tag doit correspondre à `package.json` ; une version avec suffixe (`X.Y.Z-rc…`) est refusée ; une version plus ancienne que celle installée est refusée (la base a pu être migrée). Les tags ne sont jamais forcés : un tag **déplacé** dans GitHub arrête le script ([MISE-A-JOUR.md](MISE-A-JOUR.md), « Tag déplacé »). Le dépôt de l'updater (`/opt/vaeom/repo`) est créé et mis à jour par `vaeom-maj` lui-même.
-8. **Compilation sur le serveur**, sous le compte `vaeom-maj`, comme l'updater : l'archive du commit (`git archive`, depuis le miroir de root) lui est passée par un tube et extraite par `vaeom-maj` (root n'écrit rien dans ses dossiers), puis `npm ci --ignore-scripts`, `npm run build`, assemblage dans `/opt/vaeom/releases/<X.Y.Z>-<sha7>` en lecture seule (3 à 10 minutes ; une version déjà compilée est réutilisée). Les commandes lancées sous un autre compte le sont dans une nouvelle session sans terminal (`setsid`), avec un environnement vide.
+8. **Compilation isolée sur le serveur**, par les mêmes unités que l'updater, sous le compte `vaeom-compil` (aucun droit sur les versions en service, les données, le jeton ni la configuration) : l'archive du commit vérifié (`git archive`, depuis le miroir de root) est écrite par `vaeom-maj` dans `/var/lib/vaeom-compil/source/` (passée par un tube : root n'écrit rien dans ses dossiers) ; `vaeom-dependances.service` l'extrait et lance `npm ci --ignore-scripts` (Internet seulement, aucun script de dépendance) ; `vaeom-compilation.service` lance `npm run build` **sans réseau** ; `vaeom-maj` copie ensuite la sortie (liens symboliques et fichiers spéciaux refusés) et assemble la version dans `/opt/vaeom/releases/<X.Y.Z>-<sha7>` en lecture seule (3 à 10 minutes ; une version déjà compilée est réutilisée). Les commandes lancées sous un autre compte le sont dans une nouvelle session sans terminal (`setsid`), avec un environnement vide.
 9. **Configuration** : `/etc/vaeom/*.env` (réglages facultatifs ajoutés à la main conservés : `LOG_LEVEL`, `SESSION_*`, `JOURNAL_*`, `EVENTS_*`, `CHECK_INTERVAL_HOURS`, `KEEP_RELEASES`, `HEALTH_TIMEOUT_SEC` ; guide d'administration §7), `/etc/vaeom/deploy-version` (version des fichiers d'installation posés, [MISE-A-JOUR.md](MISE-A-JOUR.md)), jeton de l'updater (`openssl rand -hex 32`, créé une fois), certificat fourni éventuel, unités systemd, règle polkit, commande `/usr/local/bin/vaeom`, composant root du certificat (`/usr/local/libexec/vaeom-certs`, unités `vaeom-certs.service` et `vaeom-certs.path`, [ADR-008](adr/008-certificats-administration.md)), `/etc/caddy/Caddyfile` (celui du paquet est mis de côté une fois, et remis à la désinstallation).
 10. **Démarrage et contrôle de santé** : bascule du lien `releases/courante` (par `vaeom-maj`), `reset-failed` puis démarrage de `vaeom.service`, attente de `/healthz` avec la bonne version (2 min). En cas d'échec sur une installation existante : même retour arrière que l'updater (arrêt, **demande de restauration** déposée pour l'application, bascule vers la version précédente, redémarrage ; l'application restaure elle-même la base si la version en échec l'avait migrée). Puis redémarrage de l'updater ; nettoyage : les 3 versions les plus récentes sont gardées, plus la courante et la précédente.
 11. **HTTPS** : configuration Caddy validée, démarrage (ou rechargement sans coupure), test de `https://<adresse>/healthz`, alerte si quelque chose écoute sur 80/tcp ou 443/udp. Puis activation de `vaeom-certs.path` et de `vaeom-certs.service` (lancé aussi au démarrage de la machine : reprise d'un traitement interrompu), et premier passage, qui relève le certificat en place (affiché dans *Administration → Certificat*).
@@ -149,14 +151,14 @@ sudo VAEOM_DOMAIN=vaeom.entreprise.fr VAEOM_TLS=fichiers \
 ```
 Sinon, répondre `fichiers` à la question du certificat : le script demande les trois chemins.
 
-Le script vérifie que la clé correspond au certificat, que le certificat couvre le nom (et signale les autres adresses non couvertes) et qu'il n'est pas expiré. Il copie ensuite certificat et chaîne dans `/etc/caddy/certs/fullchain.pem` et la clé dans `/etc/caddy/certs/key.pem` (dossier `root:caddy` 0750, fichiers `root:caddy` 0640). `/etc/vaeom/caddy.env` contient alors `VAEOM_TLS="/etc/caddy/certs/fullchain.pem"` et `VAEOM_TLS_KEY="/etc/caddy/certs/key.pem"` (deux variables : Caddy lit chaque `{$VAR}` comme un seul argument), et `PUBLIC_ORIGIN` de `/etc/vaeom/vaeom.env` suit le nouveau nom.
+Le script vérifie que la clé correspond au certificat, que le certificat couvre le nom (et signale les autres adresses non couvertes) et qu'il n'est pas expiré. Il copie ensuite certificat et chaîne dans `/etc/caddy/certs/fullchain.pem` et la clé dans `/etc/caddy/certs/key.pem` (dossier `root:caddy` 0750, fichiers `root:caddy` 0640). `/etc/vaeom/caddy/caddy.env` contient alors `VAEOM_TLS="/etc/caddy/certs/fullchain.pem"` et `VAEOM_TLS_KEY="/etc/caddy/certs/key.pem"` (deux variables : Caddy lit chaque `{$VAR}` comme un seul argument), et `PUBLIC_ORIGIN` de `/etc/vaeom/vaeom.env` suit le nouveau nom.
 
 Vérification, sans attendre le DNS :
 ```bash
 curl -sS --resolve vaeom.entreprise.fr:443:192.168.1.20 https://vaeom.entreprise.fr/healthz
 ```
 
-**Renouvellement** (avant la date affichée à la fin de l'installation) : le plus simple est **depuis l'interface**, *Administration → Certificat → Nouveau certificat* (administrateur seulement) : « Importer un certificat existant » (glisser le certificat, la clé et la chaîne, vérifier l'aperçu, installer), « Demander à l'AD de l'entreprise » (section 6 ter) ou « Local, généré automatiquement » (retour au certificat `internal`). Le composant root `vaeom-certs` (installé par ce script, [ADR-008](adr/008-certificats-administration.md)) revérifie tout, recharge Caddy, contrôle le certificat présenté et remet l'ancien en service en cas d'échec ; il permet aussi de passer de `internal` ou Let's Encrypt à un certificat fourni (avec confirmation). Voir [administration système](tutoriels/administration-systeme.md), « Changer le certificat depuis l'interface ».
+**Renouvellement** (avant la date affichée à la fin de l'installation) : le plus simple est **depuis l'interface**, *Administration → Certificat → Nouveau certificat* (administrateur seulement) : « Importer un certificat existant » (glisser le certificat, la clé et la chaîne, vérifier l'aperçu, installer), « Demander à l'AD de l'entreprise » (section 6 ter) ou « Local, généré automatiquement » (retour au certificat `internal`). Le composant root `vaeom-certs` (installé par ce script, [ADR-008](adr/008-certificats-administration.md)) revérifie tout, recharge Caddy, contrôle le certificat présenté et remet l'ancien en service en cas d'échec ; il permet aussi de passer de `internal` ou Let's Encrypt à un certificat fourni (avec confirmation). **Changement d'émetteur** (autre autorité, autre mode, ou passage au certificat local, qui retire la clé de l'entreprise) : le serveur vérifie tout mais **n'applique rien** avant la commande `sudo vaeom certificat-confirmer` sur le serveur (section 6 quater). Voir [administration système](tutoriels/administration-systeme.md), « Changer le certificat depuis l'interface ».
 
 En console : relancer le script avec `VAEOM_CERT`, `VAEOM_KEY` et `VAEOM_CA` des nouveaux fichiers. Ou à la main, sans coupure :
 ```bash
@@ -212,12 +214,31 @@ Une demande non utilisée expire après 30 jours (clé effacée). Elle s'annule 
    `chaine.pem` contient alors le certificat du serveur suivi de celui de l'autorité : le donner comme `VAEOM_CERT` (sans `VAEOM_CA`).
 4. Une fois installé, supprimer `/root/certs-ad` (la clé est copiée dans `/etc/caddy/certs/key.pem`).
 
+## 6 quater. Changement d'émetteur : confirmation sur le serveur
+
+Un compte administrateur volé ne doit pas suffire à remplacer le certificat du serveur par un certificat dont l'attaquant garde la clé (les utilisateurs ont pris l'habitude d'accepter un avertissement : l'interception deviendrait possible). Depuis la v0.21.0 :
+
+- **Renouvellement par le même émetteur** (même autorité de l'AD, même mode) : rien ne change, l'installation se fait depuis l'interface. « Même émetteur » est **prouvé par la signature**, pas par le nom : le nouveau certificat doit être signé par une autorité présente dans la chaîne **en service** (`/etc/caddy/certs/fullchain.pem`). Une autorité fabriquée sous le même nom, ou une chaîne en service qui ne contient pas l'autorité (certificat installé seul), fait passer par la confirmation ci-dessous (le résumé le signale : « même NOM d'émetteur, mais… »).
+- **Changement d'émetteur** (autre autorité, passage d'un mode à un autre, y compris le premier certificat de l'AD sur un serveur en certificat local) et **passage au certificat local** (la clé de l'entreprise est retirée de Caddy) : le composant root vérifie tout, puis met l'opération **en attente**. L'interface affiche « En attente de confirmation sur le serveur ». Le journal reçoit une **alerte** (priorité « warning » : `journalctl -u vaeom-certs -p warning`).
+- Sur le serveur, en SSH :
+
+```bash
+sudo vaeom certificat-confirmer   # affiche AVANT / APRÈS (mode, émetteur, empreinte SHA-256, dates), puis demande « oui »
+sudo vaeom certificat-annuler     # abandonne le changement (rien ne change)
+```
+
+- Comparer l'empreinte affichée avec celle du certificat attendu (fournie par l'administrateur de l'AD, ou visible dans l'aperçu de l'interface).
+- Sans confirmation, l'opération est abandonnée au bout de **24 heures**. Une nouvelle demande depuis l'interface remplace l'opération en attente.
+- La configuration en place doit être celle affichée : si le certificat a changé entre-temps, la confirmation est refusée (rien ne change).
+- Seul ce qui a été affiché peut être appliqué : la confirmation porte l'empreinte du résumé lu. Si une autre demande a remplacé l'opération pendant la lecture (même sous le même identifiant), la confirmation est refusée (« l'opération en attente a changé pendant la confirmation »).
+- **Ancienne clé** : à chaque remplacement ou retrait, l'ancien certificat et sa clé sont gardés dans `/var/lib/vaeom-certs/sauvegardes/<instant>/` (`root` 0600, les 5 plus récents). Les récupérer : `sudo ls /var/lib/vaeom-certs/sauvegardes`. À effacer à la main une fois devenus inutiles (`sudo shred -u …/key.pem`).
+
 ## 7. Autres adresses (IP, nom court)
 
 L'application n'accepte qu'**une** origine : l'adresse officielle (`VAEOM_DOMAIN`). D'autres adresses peuvent répondre en HTTPS et **rediriger** vers elle, par exemple l'IP et le nom court : `VAEOM_ALIASES="192.168.1.20 vaeom"`. Possible avec un certificat `internal` ou fourni (pas avec Let's Encrypt). Avec un certificat fourni, il doit couvrir ces adresses (le certificat de l'AD de la section 6 ter le peut), sinon le navigateur avertit avant la redirection.
 
 - À l'installation : question « Autres adresses », ou `VAEOM_ALIASES="…"`.
-- Ensuite : relancer `sudo VAEOM_ALIASES="192.168.1.20 vaeom" bash install.sh`, ou modifier la ligne `VAEOM_ALIASES="…"` de `/etc/vaeom/caddy.env` puis `sudo systemctl reload caddy`.
+- Ensuite : relancer `sudo VAEOM_ALIASES="192.168.1.20 vaeom" bash install.sh`, ou modifier la ligne `VAEOM_ALIASES="…"` de `/etc/vaeom/caddy/caddy.env` puis `sudo systemctl reload caddy`.
 
 Une connexion par IP sans nom reçoit le certificat de l'adresse officielle (`default_sni`).
 
@@ -248,7 +269,10 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
 /var/lib/vaeom/                   DONNÉES (vaeom:vaeom 0750, aucun autre compte n'y écrit) : vaeom.db, avatars,
                                   journal.db (journal des requêtes, 0640, base séparée, rétention 90 jours),
   backups/                        sauvegardes avant migration et last-migration.json (0700)
-/var/lib/vaeom-maj/               updater (vaeom-maj 0700) : etat.json, build/, npm-cache/
+/var/lib/vaeom-maj/               updater (vaeom-maj 0700) : etat.json (build/ et npm-cache/ des versions antérieures : supprimés)
+/var/lib/vaeom-compil/            compilation isolée (root 0755) : source/ (vaeom-maj, archive du tag vérifié), travail/
+                                  (vaeom-compil 0750, arbre compilé), cache/ (vaeom-compil 0700, cache npm), journal/
+                                  (root:vaeom-maj 2750, sorties des deux unités)
 /var/lib/vaeom-install/           root 0700 : depot.git (miroir nu de root, utilisé par install.sh seulement),
                                   Caddyfile.paquet (Caddyfile d'origine du paquet caddy)
 /etc/vaeom/                       root:root 0755
@@ -256,7 +280,9 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
   maj.env                         updater (root:vaeom-maj 0640) : AUTO_UPDATE, CHECK_INTERVAL_HOURS, KEEP_RELEASES, REPO_URL…
                                   (vaeom.env et maj.env réécrits par install.sh, réglages facultatifs conservés)
   deploy-version                  version des fichiers d'installation posés (root 0644), écrit par install.sh
-  caddy.env                       Caddy (root:caddy 0640) : VAEOM_DOMAIN, VAEOM_ALIASES, VAEOM_TLS, VAEOM_TLS_KEY
+  caddy/                          root:root 0755, seul dossier de /etc/vaeom où le composant de certificat écrit
+    caddy.env                     Caddy (root:caddy 0640) : VAEOM_DOMAIN, VAEOM_ALIASES, VAEOM_TLS, VAEOM_TLS_KEY
+                                  (directement dans /etc/vaeom jusqu'à la v0.20.2 : déplacé par install.sh)
   installation.env                choix d'installation relus par le script (root 0600) : VAEOM_REPO, VAEOM_REF
   updater-token                   jeton partagé (root 0600), transmis aux services par systemd LoadCredential
 /etc/caddy/Caddyfile              copie de deploy/Caddyfile
@@ -269,7 +295,14 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
   demande-ad/                     root 0700 (créé par install.sh, illisible par vaeom) : clé de la demande à l'AD en attente
   demande-ad.csr                  demande à l'AD publiée (root:vaeom 0640, pas secrète)
   autorites.pem                   autorités de l'entreprise enregistrées (root:vaeom 0640, certificats publics)
+  confirmation/                   root 0700 : changement d'émetteur en attente de « sudo vaeom certificat-confirmer »
+                                  (résumé avant / après, fichiers validés ; effacé après 24 h sans confirmation)
+  sauvegardes/<instant>/          root 0700 : anciennes clés remplacées ou retirées (fullchain.pem, key.pem en 0600),
+                                  les 5 plus récentes gardées
 /usr/local/libexec/vaeom-certs/   composant root (vaeom-certs.mjs, verif.mjs ; root:root), copié par install.sh seulement
+/etc/apt/preferences.d/vaeom-depots-tiers   nodejs et caddy seulement depuis NodeSource et Cloudsmith (S-19)
+/etc/apt/apt.conf.d/52vaeom-mises-a-jour    mises à jour automatiques de Node.js et de Caddy (section 10 bis)
+/usr/local/libexec/vaeom-apres-apt          redémarre vaeom ou caddy après remplacement de leur programme
 /etc/systemd/system/vaeom.service, vaeom-maj.service, caddy.service.d/vaeom.conf,
                   vaeom-certs.service (oneshot root durci), vaeom-certs.path (surveille attente/demande.json)
                   et vaeom-certs.timer (relevé quotidien, expiration d'une demande à l'AD après 30 jours)
@@ -277,6 +310,16 @@ Depuis un poste : `https://<adresse>/healthz` répond `{"status":"ok"}`.
                                            restart de vaeom-maj.service ; rien d'autre
 /usr/local/bin/vaeom              commande d'administration (vaeom aide)
 ```
+
+**Bacs à sable systemd** (à vérifier sur le serveur avec `systemd-analyze security <unité>`) :
+
+- `vaeom.service` : réseau limité à la boucle locale (`IPAddressDeny=any`, `IPAddressAllow=localhost`), écoute sur 8080 seulement (`SocketBindAllow=tcp:8080` ; changer `PORT` demande de changer aussi cette ligne), IPv4 et sockets Unix seulement. Après une exécution de code, l'application ne peut ni joindre Internet, ni le réseau interne, ni prendre un autre port local.
+- Commandes console (`vaeom premier-acces`, `reset-admin`, `reset-mdp`) : lancées par `systemd-run` sous le compte `vaeom`, avec le même bac à sable que le service et le jeton remis par systemd (`LoadCredential`). Le shell de root ne lit plus `vaeom.env`.
+- `vaeom-certs.service` (root) : ni D-Bus ni socket privé de systemd (`InaccessiblePaths`), Caddy rechargé par son socket d'administration (`caddy reload`), écriture limitée à `/etc/caddy/certs`, `/var/lib/vaeom-certs` et `/etc/vaeom/caddy` ; le jeton de l'updater lui est invisible.
+- Caddy (`/etc/systemd/system/caddy.service.d/vaeom.conf`) : système en lecture seule sauf `/var/lib/caddy`, `NoNewPrivileges`, seule capacité `CAP_NET_BIND_SERVICE` (celle du paquet pour HTTP/3, `CAP_NET_ADMIN`, est retirée), filtre d'appels système `@system-service`, données de Vaeom inaccessibles. Délais de réception dans le Caddyfile : en-têtes en 10 s, corps bloqué plus de 30 s coupé, connexion inactive fermée après 2 min ; aucun délai d'envoi (flux temps réel).
+- Sorties des comptes non privilégiés relayées vers le terminal de root (`install.sh`, `vaeom`) : caractères de contrôle retirés (aucune séquence d'échappement).
+
+**Recommandations pour la machine** (hors du script, à décider par l'exploitant) : limiter SSH aux adresses d'administration (`sudo ufw delete allow <port>/tcp` puis `sudo ufw allow from <réseau d'admin> to any port <port> proto tcp`, après avoir vérifié qu'une session reste ouverte) ; chiffrer l'échange (`/swapfile` créé par le script pour la compilation : il peut contenir des secrets en clair) ou le retirer après l'installation (`sudo swapoff /swapfile && sudo rm /swapfile` et la ligne de `/etc/fstab`), si la mémoire le permet.
 
 Principe : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un compte non privilégié (`/opt/vaeom/releases` et `/opt/vaeom/repo` : `vaeom-maj` ; `/var/lib/vaeom` : `vaeom`) ; le script y fait agir le compte propriétaire lui-même, et refuse tout lien symbolique à la place de ses propres chemins. `vaeom-maj` n'a aucun accès à `/var/lib/vaeom`.
 
@@ -292,6 +335,23 @@ Principe : root ne lit ni n'écrit jamais à travers un chemin contrôlé par un
 - **Changement du certificat depuis l'interface** (*Administration → Certificat*) : après la mise à jour vers la **v0.18.0**, qui apporte cette fonction, **relancer une fois `sudo bash install.sh`** pour installer le composant root et ses unités. Sans cela, la page affiche « Composant d'installation absent ».
 - **Demande à l'AD et passage au certificat local depuis l'interface** : relancer une fois `sudo bash install.sh` après la mise à jour qui les apporte (`DEPLOY_VERSION` 3). Sans cela, ces deux choix restent grisés (« relancez sudo bash install.sh ») ; l'import d'un certificat reste possible.
 
+### 10 bis. Node.js et Caddy : mises à jour automatiques
+
+Ubuntu applique seul ses correctifs de sécurité (`unattended-upgrades`), mais d'origine **seulement ceux de ses propres dépôts**. `install.sh` ajoute les deux dépôts tiers dans `/etc/apt/apt.conf.d/52vaeom-mises-a-jour` :
+
+```
+Unattended-Upgrade::Origins-Pattern {
+        "site=deb.nodesource.com";                               // le champ Origin de NodeSource vaut « . nodistro »
+        "origin=cloudsmith/caddy/stable,site=dl.cloudsmith.io";
+};
+```
+
+- Seuls `nodejs` (dans la même version majeure, 26) et `caddy` peuvent venir de ces dépôts (`/etc/apt/preferences.d/vaeom-depots-tiers`).
+- Après chaque passage d'APT (manuel ou automatique), `/usr/local/libexec/vaeom-apres-apt` redémarre `vaeom.service` si `/usr/bin/node` a été remplacé depuis son démarrage, et `caddy.service` si `/usr/bin/caddy` l'a été (coupure de quelques secondes ; journal : `journalctl -t vaeom-apres-apt`). `vaeom-maj` (écoute sur 127.0.0.1 seulement) prend le nouveau Node.js à son prochain redémarrage.
+- Le même fichier active `APT::Periodic::Unattended-Upgrade "1"` (déjà le réglage d'Ubuntu Server par défaut).
+- Vérifier : `sudo unattended-upgrade --dry-run --debug 2>&1 | grep -iE "nodesource|cloudsmith|allowed origins"` ; `apt-cache policy nodejs caddy` (priorité 600 sur le dépôt tiers).
+- À défaut (dépôts tiers bloqués par le pare-feu, par exemple) : `sudo apt update && sudo apt install --only-upgrade nodejs caddy` chaque mois.
+
 Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh` (aucun jeton). Relisez le fichier obtenu avant de le lancer en root.
 
 ## 11. Désinstaller
@@ -300,8 +360,8 @@ Retrouver `install.sh` : `curl -fsSLO https://raw.githubusercontent.com/DRACORIX
 sudo bash install.sh --desinstaller                  # demande de taper DESINSTALLER
 sudo VAEOM_PURGE=oui bash install.sh --desinstaller  # efface AUSSI les données, l'état de l'updater et les comptes
 ```
-- Supprimés : services `vaeom` et `vaeom-maj`, composant du certificat (`vaeom-certs.service`, `vaeom-certs.path`, `vaeom-certs.timer`, `/usr/local/libexec/vaeom-certs`, `/var/lib/vaeom-certs` avec `demande-ad/`, `demande-ad.csr` et `autorites.pem`, zone d'attente vidée d'abord par le compte `vaeom`), `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin).
-- Conservés sans `VAEOM_PURGE=oui` : `/var/lib/vaeom` (données) et `/var/lib/vaeom-maj` (état de l'updater, cache npm).
+- Supprimés : services `vaeom` et `vaeom-maj`, composant du certificat (`vaeom-certs.service`, `vaeom-certs.path`, `vaeom-certs.timer`, `/usr/local/libexec/vaeom-certs`, `/var/lib/vaeom-certs` avec `demande-ad/`, `demande-ad.csr` et `autorites.pem`, zone d'attente vidée d'abord par le compte `vaeom`), `/opt/vaeom` (versions, dépôt), `/etc/vaeom` (configuration, jeton), `/var/lib/vaeom-install` (miroir de root), `/etc/caddy/certs`, règle polkit, `/usr/local/bin/vaeom`, complément systemd de Caddy, règle `ufw` 443/tcp. Le Caddyfile d'origine du paquet est remis en place (ou le nôtre simplement retiré). `/var/lib/vaeom-certs` comprend aussi `confirmation/` et `sauvegardes/` (anciennes clés). Caddy est arrêté et désactivé ; les paquets `nodejs` et `caddy` restent (`sudo apt purge caddy nodejs` si besoin), mais leurs **dépôts APT, leurs clés, les préférences APT et les mises à jour automatiques ajoutées** (`52vaeom-mises-a-jour`, `vaeom-apres-apt`) sont retirés : le serveur ne fait plus confiance à NodeSource ni à Cloudsmith.
+- Conservés sans `VAEOM_PURGE=oui` : `/var/lib/vaeom` (données) et `/var/lib/vaeom-maj` (état de l'updater). `/var/lib/vaeom-compil` (compilation) est toujours supprimé.
 
 ## 12. Dépannage
 
@@ -311,7 +371,7 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 |---|---|---|
 | `curl: (22) … 404` au téléchargement | Adresse mal recopiée | Reprendre la commande de la section 5.1 |
 | `Le dépôt … est inaccessible`, `accès au dépôt … impossible` | Pare-feu qui bloque (proxy HTTP non pris en charge) `github.com` en 443/TCP ; inspection TLS (`SSL certificate problem`) ; `VAEOM_REPO` erroné ou privé (`could not read Username`) | Tester depuis le serveur : `git ls-remote https://github.com/DRACORIX/vaeom_task_manager.git` ; s'il échoue, faire autoriser `github.com` en 443/TCP (HTTPS) sans inspection TLS. Aucune clé ni aucun jeton n'est en cause |
-| `npm error … ETIMEDOUT`, `ECONNRESET`, `network read` à l'étape Compilation | Coupure réseau vers `registry.npmjs.org` (pare-feu, lien instable) | npm réessaie chaque téléchargement (5 fois), puis le script refait `npm ci` une fois après 30 s. Si l'erreur persiste : relancer la même commande (reprise à l'étape 8, cache conservé) ; si elle revient toujours, faire autoriser `registry.npmjs.org` en 443/TCP sans inspection TLS. Détail : `sudo sh -c 'tail -n 30 "$(ls -t /var/lib/vaeom-maj/npm-cache/_logs/*-debug-0.log | head -n 1)"'` |
+| `npm error … ETIMEDOUT`, `ECONNRESET`, `network read` à l'étape Compilation | Coupure réseau vers `registry.npmjs.org` (pare-feu, lien instable) | npm réessaie chaque téléchargement (5 fois), puis le script refait `npm ci` une fois après 30 s. Si l'erreur persiste : relancer la même commande (reprise à l'étape 8, cache conservé) ; si elle revient toujours, faire autoriser `registry.npmjs.org` en 443/TCP sans inspection TLS. Détail : `sudo tail -n 30 /var/lib/vaeom-compil/journal/dependances.log` |
 | Identifiants administrateur non notés | Affichage unique en fin d'installation | Section 6 |
 | `version … antérieure à 0.15.1` | Cible 0.15.0 ou plus ancienne | Installer une version ≥ 0.15.1 |
 | `aucune version publiée (tag vX.Y.Z)`, `joignable mais vide` | Miroir encore vide | Attendre la première publication par la CI |
@@ -330,6 +390,17 @@ Journaux : `sudo vaeom journaux app` (application), `sudo vaeom journaux maj` (m
 | La page *Mises à jour* affiche « Cette version demande aussi de relancer install.sh » | Version en service plus récente que les fichiers d'installation posés (`/etc/vaeom/deploy-version` absent ou plus ancien) ; la mise à jour automatique est suspendue | `sudo bash install.sh` (configuration, jeton, données et réglages facultatifs conservés), puis recharger la page |
 | Page blanche ou « Cette page n'a pas pu s'afficher » juste après une mise à jour | Onglet resté sur l'ancienne interface | Bouton **Recharger** (ou F5) ; l'onglet se recharge aussi seul une fois |
 | HTTPS ne répond pas | Caddy, certificat, DNS | `sudo vaeom journaux caddy` ; `systemctl status caddy` |
+| Caddy ne démarre plus après la relance d'`install.sh` (v0.21.0 et plus), journal « status=218/CAPABILITIES », « 226/NAMESPACE » ou « Permission denied » sur un chemin | Durcissement de Caddy (`caddy.service.d/vaeom.conf`) incompatible avec cette machine | `sudo systemctl edit caddy` pour lever la ligne en cause (par exemple `ProtectSystem=full`), `sudo systemctl restart caddy`, puis signaler le message exact. Contrôle : `systemd-analyze security caddy` |
+| `install.sh` : « configuration Caddy invalide », message `unrecognized … read_body_idle` | Caddy antérieur à 2.11.8 (dépôt Cloudsmith bloqué ?) | `sudo apt update && sudo apt install --only-upgrade caddy`, puis relancer `install.sh` |
+| `install.sh` : « clé APT de … : empreinte inattendue » | L'éditeur (NodeSource ou Caddy) a changé de clé, ou le téléchargement a été détourné | Ne rien forcer. Vérifier la nouvelle clé auprès de l'éditeur (site officiel et `keyserver.ubuntu.com`), puis mettre à jour `NODESOURCE_KEY_FPR` / `CADDY_KEY_FPR` dans le script (ou attendre la version corrigée) |
+| `install.sh` : « Ubuntu X non prise en charge : 24.04 LTS ou 26.04 LTS seulement » | Version intermédiaire (25.10…) ou trop ancienne | Installer Ubuntu Server 24.04 LTS ou 26.04 LTS (`sudo do-release-upgrade` depuis 25.10 vers 26.04) |
+| `sudo vaeom premier-acces` (ou `reset-admin`, `reset-mdp`) : « Failed to start transient service » ou erreur de propriété | `systemd-run` refuse une propriété du bac à sable sur cette version de systemd | Noter le message exact et le signaler ; journal : `journalctl -n 30 -u 'vaeom-console-*'` |
+| L'application ne joint plus l'updater (page *Mises à jour* en erreur) après la relance d'`install.sh` | `PORT` ou `UPDATER_URL` modifiés à la main (filtrage réseau de `vaeom.service` : boucle locale, port 8080) | Remettre les valeurs d'`install.sh`, ou ajuster `SocketBindAllow=` par `sudo systemctl edit vaeom` |
+| Node.js ou Caddy pas à jour (`apt list --upgradable`) | Dépôt tiers bloqué, ou `unattended-upgrades` désactivé | Section 10 bis : `sudo unattended-upgrade --dry-run --debug` |
+| *Certificat* : « En attente de confirmation sur le serveur » | Changement d'émetteur ou passage au certificat local : rien n'est appliqué sans confirmation (section 6 quater) | `sudo vaeom certificat-confirmer` (ou `certificat-annuler`) |
+| `sudo vaeom certificat-confirmer` : « la configuration en place a changé depuis la demande » | Le certificat en service a changé entre la demande et la confirmation | Rien n'a changé : redéposer la demande depuis l'interface, puis confirmer |
+| *Certificat* : « La demande n'est pas prise en charge », « Traitement interrompu », ou `systemctl status vaeom-certs.path` en échec (« trigger-limit-hit », « start-limit-hit ») | Trop de demandes en peu de temps : systemd a arrêté le composant (5 lancements en 10 minutes au plus ; l'application n'en dépose pas plus de 3 en 10 minutes) | `sudo vaeom certificat-relancer` (équivaut à `sudo systemctl reset-failed vaeom-certs.service vaeom-certs.path && sudo systemctl restart vaeom-certs.path`), puis `vaeom journaux certs` pour comprendre qui a déposé ces demandes (journal d'audit de l'application) |
+| Interface : « Trop de demandes de certificat en peu de temps » | Plafond de l'application (3 demandes en 10 minutes pour tout le serveur), noté au journal d'audit (`certificat.plafond`) | Attendre quelques minutes |
 | *Administration → Certificat* : « Composant d'installation absent » | `install.sh` pas relancé depuis la mise à jour en v0.18.0 | `sudo bash install.sh` ; vérifier `systemctl status vaeom-certs.path` |
 | *Certificat* : « Local » et « Demander à l'AD » grisés, « relancez sudo bash install.sh » | Composant root d'avant `DEPLOY_VERSION` 3 | `sudo bash install.sh`, puis recharger la page |
 | Demande à l'AD : « dossier de la demande à l'AD absent ou mal réglé » | `/var/lib/vaeom-certs/demande-ad` manquant ou mal réglé (il doit être `root:root` 0700) | `sudo bash install.sh` (le recrée avant de redémarrer l'application) |

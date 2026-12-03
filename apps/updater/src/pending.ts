@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { VERSION_RE } from "./git.js";
 
 /**
@@ -29,14 +29,17 @@ export function validPending(v: unknown): Pending | null {
   return { from, target, previous, at };
 }
 
-/** Écriture atomique : fichier temporaire exclusif (jamais à travers un lien), fsync, puis rename. */
-export function writePending(file: string, p: Pending) {
-  const tmp = join(dirname(file), `.${PENDING_FILE}.tmp-${process.pid}`);
+/**
+ * Écriture atomique (trace et état, S-66) : fichier temporaire exclusif à côté (jamais à travers un lien), fsync, puis
+ * rename. Un arrêt brutal laisse l'ancien fichier ou le nouveau, jamais un fichier tronqué.
+ */
+export function writeFileAtomic(file: string, content: string, mode = 0o600) {
+  const tmp = join(dirname(file), `.${basename(file)}.tmp-${process.pid}`);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   rmSync(tmp, { force: true });
-  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), mode);
   try {
-    writeSync(fd, JSON.stringify({ from: p.from, target: p.target, previous: p.previous, at: p.at }));
+    writeSync(fd, content);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -48,6 +51,19 @@ export function writePending(file: string, p: Pending) {
     throw e;
   }
 }
+
+export function writePending(file: string, p: Pending) {
+  writeFileAtomic(file, JSON.stringify({ from: p.from, target: p.target, previous: p.previous, at: p.at }));
+}
+
+/** Âge maximal d'une trace pour un retour arrière automatique (S-44) : au-delà, la base a pu vivre, rien d'automatique. */
+export const PENDING_MAX_AGE_MS = 15 * 60_000;
+
+/** Trace récente : moins de 15 min, et pas dans le futur (horloge reculée : prudence, traitée comme ancienne). */
+export const pendingIsFresh = (at: string, now: number) => {
+  const t = Date.parse(at);
+  return Number.isFinite(t) && now - t <= PENDING_MAX_AGE_MS && t - now <= 60_000;
+};
 
 type PendingRead = { status: "absent" } | { status: "invalid"; reason: string } | { status: "ok"; pending: Pending };
 

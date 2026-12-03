@@ -1,5 +1,5 @@
 import {
-  chmodSync, closeSync, constants, cpSync, existsSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
+  chmodSync, closeSync, constants, copyFileSync, existsSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
@@ -35,9 +35,13 @@ export const readVersion = (dir: string) => readTrim(join(dir, "VERSION"));
 export function readDeployVersion(file: string): number | null {
   const st = lstatSync(file, { throwIfNoEntry: false });
   if (!st?.isFile() || st.size > 32) return null;
-  const m = /^\s*(\d{1,6})\s*$/.exec(readTrim(file) ?? "");
-  return m ? Number(m[1]) : null;
+  return parseDeployVersion(readTrim(file));
 }
+/** Entier de 1 à 6 chiffres (blancs tolérés autour), sinon null. */
+export const parseDeployVersion = (text: string | null): number | null => {
+  const m = /^\s*(\d{1,6})\s*$/.exec(text ?? "");
+  return m ? Number(m[1]) : null;
+};
 
 export function isComplete(dir: string, version: string, sha: string) {
   return REQUIRED.every((f) => existsSync(join(dir, f))) && readVersion(dir) === version && readTrim(join(dir, "REVISION")) === sha;
@@ -62,19 +66,58 @@ function readOnly(p: string) {
   } else if (st.isFile()) chmodSync(p, 0o444);
 }
 
-/** Assemble la version depuis l'arbre compilé : dossier temporaire puis rename (jamais de version à moitié copiée). */
-export function assemble(src: string, dest: string, version: string, sha: string) {
+/** Limites de l'arbre compilé copié dans une version (une compilation ne doit pas pouvoir remplir le disque). */
+const COPY_MAX_FILES = 20_000;
+const COPY_MAX_BYTES = 512 << 20;
+
+/**
+ * Copie stricte d'un dossier produit par le compte de compilation (S-04 : contenu non fiable) : chaque élément du
+ * chemin de départ et de l'arbre est vérifié sans suivre de lien (lstat) ; seuls des dossiers et des fichiers ordinaires
+ * sont acceptés (lien symbolique, périphérique, tube : refus) ; nombre et taille bornés. Les processus du compte de
+ * compilation sont tous arrêtés (fin de l'unité systemd) : l'arbre ne change plus pendant la copie.
+ */
+export function copyTreeStrict(base: string, rel: string, dest: string, budget = { files: 0, bytes: 0 }) {
+  // La racine elle-même (travail/arbre, que le compte de compilation peut remplacer par un lien) est contrôlée aussi.
+  if (!lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) throw new Error("compilation : arbre compilé absent ou n'est pas un dossier (lien refusé)");
+  let p = base;
+  for (const part of rel.split("/")) {
+    p = join(p, part);
+    if (!lstatSync(p, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`compilation : ${rel} absent ou n'est pas un dossier (lien refusé)`);
+  }
+  const walk = (from: string, to: string) => {
+    mkdirSync(to, { recursive: true });
+    for (const name of readdirSync(from)) {
+      const s = join(from, name);
+      const d = join(to, name);
+      const st = lstatSync(s);
+      if (st.isDirectory()) walk(s, d);
+      else if (st.isFile()) {
+        budget.files++;
+        budget.bytes += st.size;
+        if (budget.files > COPY_MAX_FILES || budget.bytes > COPY_MAX_BYTES) throw new Error("compilation : sortie trop volumineuse");
+        copyFileSync(s, d, constants.COPYFILE_EXCL);
+      } else throw new Error(`compilation : élément refusé dans la sortie (lien ou fichier spécial) : ${relative(base, s).slice(0, 120)}`);
+    }
+  };
+  walk(p, dest);
+  return budget;
+}
+
+/**
+ * Assemble la version depuis l'arbre compilé : dossier temporaire puis rename (jamais de version à moitié copiée).
+ * `deployVersion` vient du commit vérifié (lu par git), jamais de l'arbre compilé.
+ */
+export function assemble(src: string, dest: string, version: string, sha: string, deployVersion: number | null) {
   const tmp = join(dirname(dest), `.${basename(dest)}.tmp`);
   removeTree(tmp);
   mkdirSync(tmp, { recursive: true });
   try {
-    cpSync(join(src, "apps/server/dist"), tmp, { recursive: true });
-    cpSync(join(src, "apps/updater/dist"), tmp, { recursive: true });
-    cpSync(join(src, "apps/web/dist"), join(tmp, "web"), { recursive: true });
+    const budget = copyTreeStrict(src, "apps/server/dist", tmp);
+    copyTreeStrict(src, "apps/updater/dist", tmp, budget);
+    copyTreeStrict(src, "apps/web/dist", join(tmp, "web"), budget);
     writeFileSync(join(tmp, "VERSION"), `${version}\n`);
     writeFileSync(join(tmp, "REVISION"), `${sha}\n`);
-    // Facultatif (tags antérieurs à la 0.19.1) : copié tel quel s'il est valide.
-    const deployVersion = readDeployVersion(join(src, "deploy", "DEPLOY_VERSION"));
+    // Facultatif (tags antérieurs à la 0.19.1).
     if (deployVersion !== null) writeFileSync(join(tmp, "DEPLOY_VERSION"), `${deployVersion}\n`);
     const missing = REQUIRED.filter((f) => !existsSync(join(tmp, f)));
     if (missing.length) throw new Error(`compilation incomplète (${missing.join(", ")} absent)`);

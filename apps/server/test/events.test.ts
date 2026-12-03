@@ -126,7 +126,7 @@ describe("temps réel : GET /api/events (SSE)", () => {
     db.prepare("UPDATE sessions SET expires_at='2000-01-01T00:00:00.000Z' WHERE user_id=(SELECT id FROM users WHERE username='bob')").run();
     // Verrouillage par les échecs de connexion d'un tiers : la session valide de carol garde son temps réel (comme l'API).
     for (let i = 0; i < 10; i++) await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin: ORIGIN, "x-forwarded-for": `10.1.0.${i}` }, payload: { username: "carol", password: "faux-mot-de-passe" } });
-    expect((db.prepare("SELECT locked_until l FROM users WHERE username='carol'").get() as { l: string | null }).l).not.toBeNull();
+    // S-05 : plus de verrouillage global du compte, seuls les couples (compte, adresse) sont ralentis.
     app.events.revalidate();
     await Promise.all([sa.ended, sb.ended]);
     await tick();
@@ -211,6 +211,7 @@ describe("temps réel : GET /api/events (SSE)", () => {
     const bob: Session = { cookie: String(login.headers["set-cookie"]).split(";")[0]!, csrf: login.json().csrfToken };
     const sb = await stream(port, bob);
     await sb.until(": connecte");
+    db.prepare("INSERT INTO settings(key,value) VALUES('inscription_ouverte','1')").run(); // fermée par défaut (S-07)
     const reg = await app.inject({ method: "POST", url: "/api/auth/register", headers: { origin: ORIGIN, cookie: bob.cookie }, payload: { firstName: "Zoé", lastName: "Neuve", password: "Solide-Motdepasse-1" } });
     expect(reg.statusCode).toBe(200);
     await sb.ended;
@@ -339,7 +340,7 @@ describe("revue v0.19.1b : refus comptés, clés par IP /64, limites de route", 
     expect((await app.inject({ url: "/api/auth/registration", remoteAddress: "10.9.9.9" })).statusCode).toBe(200);
   });
 
-  it("connexion : limite par IP regroupée en /64 (11 tentatives depuis 2001:db8::1 à ::b → 429)", async () => {
+  it("connexion : limite par IP regroupée en /48 (11 tentatives depuis 2001:db8::1 à ::b → 429)", async () => {
     const { app } = await makeApp();
     opened.push(app);
     let last = 0;
@@ -347,8 +348,9 @@ describe("revue v0.19.1b : refus comptés, clés par IP /64, limites de route", 
       last = (await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: `2001:db8::${i.toString(16)}`, headers: { origin: ORIGIN }, payload: { username: "personne", password: "x".repeat(12) } })).statusCode;
     }
     expect(last).toBe(429);
-    // Autre /64 : son propre compteur.
-    expect((await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: "2001:db8:0:1::1", headers: { origin: ORIGIN }, payload: { username: "personne", password: "x".repeat(12) } })).statusCode).toBe(401);
+    // Autre /64 du même /48 : même compteur (S-27) ; autre /48 : son propre compteur.
+    expect((await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: "2001:db8:0:1::1", headers: { origin: ORIGIN }, payload: { username: "personne", password: "x".repeat(12) } })).statusCode).toBe(429);
+    expect((await app.inject({ method: "POST", url: "/api/auth/login", remoteAddress: "2001:db8:1::1", headers: { origin: ORIGIN }, payload: { username: "personne", password: "x".repeat(12) } })).statusCode).toBe(401);
   });
 
   it("limites de route : ticket de support par IP (anti-spam multi-comptes) ; export par compte", async () => {

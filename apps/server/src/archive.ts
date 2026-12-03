@@ -71,14 +71,17 @@ export function sweepArchives(db: Db, at = new Date()): number {
 /**
  * Après un changement d'état d'une tâche (même transaction) : terminée → le délai commence (archivage immédiat
  * si c'est la règle du propriétaire) ; rouverte → plus de délai et plus d'archive. `by` : personne dont l'action change
- * l'état ; archivée aussitôt, c'est elle qui l'a archivée (archived_by : elle pourra la restaurer).
+ * l'état ; archivée aussitôt, c'est elle qui l'a archivée (archived_by : elle pourra la restaurer), seulement si elle
+ * en a le droit (`mayArchive` : l'auteur, ou le droit « Archiver ») ; sinon l'archivage est celui de la règle de
+ * l'auteur, comme par le balayage (archived_by NULL : il ne donne à personne le droit de restaurer).
  */
-export function archiveTransition(db: Db, t: { taskId: number; ownerId: number; by: number }, wasClosed: boolean, isClosed: boolean, ts: string) {
+export function archiveTransition(db: Db, t: { taskId: number; ownerId: number; by: number; mayArchive?: boolean }, wasClosed: boolean, isClosed: boolean, ts: string) {
   if (!wasClosed && isClosed) {
     const now = prefsOf(db, t.ownerId).archiveAfter === "immediat";
+    const by = now && t.mayArchive !== false ? t.by : null;
     // Déjà archivée à la main (encore ouverte) : elle le reste, avec son auteur (SET lit les valeurs d'avant).
     db.prepare("UPDATE tasks SET archive_from=?1, archived_at=coalesce(archived_at, ?2), archived_by = CASE WHEN archived_at IS NULL THEN ?3 ELSE archived_by END WHERE id=?4")
-      .run(ts, now ? ts : null, now ? t.by : null, t.taskId);
+      .run(ts, now ? ts : null, by, t.taskId);
   } else if (wasClosed && !isClosed) {
     // Rouverte : plus de délai (une tâche archivée est en lecture seule : on la restaure avant de la rouvrir).
     db.prepare("UPDATE tasks SET archived_at=NULL, archive_from=NULL, archived_by=NULL WHERE id=?").run(t.taskId);
