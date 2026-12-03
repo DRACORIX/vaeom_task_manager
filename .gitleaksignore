@@ -1,0 +1,12 @@
+# Faux positifs gitleaks vérifiés un par un le 2026-12-03 (scan de tout l'historique, v0.21.0) :
+# mots de passe de test, empreintes publiques de clés APT, alphabet de clé, en-têtes PEM de test, nom de type TypeScript, tableau d'options curl.
+67b39e50e4e166af24791538a118ba1692914344:apps/server/test/users.test.ts:generic-api-key:113
+67b39e50e4e166af24791538a118ba1692914344:deploy/install.sh:generic-api-key:111
+67b39e50e4e166af24791538a118ba1692914344:deploy/install.sh:generic-api-key:112
+7ad88005688bfe125b7ebf624aa053645e273129:deploy/certs/verif.d.mts:generic-api-key:2
+7ad88005688bfe125b7ebf624aa053645e273129:apps/web/test/certificat.test.tsx:private-key:106
+8bd404752ff826ce74519a77dfa7c8a4e69104fc:apps/server/test/certs.test.ts:private-key:33
+de3058f9ad81493b946f6c64270fe015e59bbf91:apps/server/test/journal.test.ts:generic-api-key:41
+c5f789e05b184dbc4aa39d866f001e21e10045d9:apps/server/test/local-admin-name.test.ts:generic-api-key:71
+d9d730e152ad682d0a4e9810c305d029a41bca35:apps/server/src/bootstrap.ts:generic-api-key:10
+3afb23bf9354e659bf743271e87d2ab32dc0ac53:deploy/install.sh:curl-auth-user:50
