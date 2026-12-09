@@ -2,7 +2,7 @@ import { sweepAssignments } from "./assignments.js";
 import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, SERIES_PAGE, TASK_SORT_IDS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, IgnoreParam, SERIES_PAGE, TASK_SORT_IDS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
   type TimeSlot, slotsInputProblem, slotsStartingAt,
 } from "@vaeom/shared";
 import { z } from "zod";
@@ -27,7 +27,7 @@ import { type SlotCols, sameSlotCols, slotColsProblem, slotRowsOf, slotsByTask, 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
-  estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; archived_at: string | null; created_at: string; updated_at: string;
+  estimate_minutes: number | null; done_at: string | null; started_at: string | null; cancelled_at: string | null; archived_at: string | null; created_at: string; updated_at: string;
   series_id: number | null; archived_by: number | null;
   series_total?: number | null; series_upcoming?: number | null; // liste compactée seulement (compactSql)
   username: string; first_name: string; last_name: string; perms: number | null;
@@ -318,7 +318,9 @@ const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), t
   // Liste des tâches (task-filters.ts) : vue compactée, tri (liste fermée), filtre enregistré, chaque occurrence, série dépliée.
   vue: z.enum(["liste"]).optional(), tri: z.enum(TASK_SORT_IDS).optional(), sens: z.enum(["asc", "desc"]).optional(),
   filtre: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(), occurrences: z.enum(["1"]).optional().transform((v) => v === "1"),
-  serie: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() });
+  serie: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  // Critères du filtre retirés pour cette fois (pastilles), liste fermée de jetons ; le filtre enregistré ne change pas.
+  ignorer: IgnoreParam.optional() });
 
 /**
  * Lectures coûteuses (listes de tâches, archives) : limite de débit propre, plus stricte que la limite générale (300 par
@@ -547,7 +549,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const uid = req.user!.id;
     const q = parse(Range, req.query);
     if (q.from && q.to && (Date.parse(q.to) - Date.parse(q.from)) / 864e5 > MAX_PERIOD_DAYS) throw new HttpError(400, `Période de ${MAX_PERIOD_DAYS} jours au plus`);
-    if ((q.vue || q.tri || q.sens || q.filtre || q.serie || q.occurrences) && (q.from || q.to || q.ouvertes)) throw new HttpError(400, "Tri et filtres de la liste : sans période ni « ouvertes »");
+    if ((q.vue || q.tri || q.sens || q.filtre || q.serie || q.occurrences || q.ignorer) && (q.from || q.to || q.ouvertes)) throw new HttpError(400, "Tri et filtres de la liste : sans période ni « ouvertes »");
     const tz = timezone(db);
     const list = listOptions(db, uid, q, tz);
     const { sql, args } = taskListSql(q, uid, list);
@@ -593,9 +595,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const id = tx(db, () => {
       const id = Number(
         db.prepare(
-          `INSERT INTO tasks(owner_id,team_id,title,description,status,important,due_date,start_at,end_at,deadline_date,deadline_at,estimate_minutes,done_at,cancelled_at,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, b.status === "fait" ? ts : null, b.cancelled ? ts : null, ts, ts).lastInsertRowid,
+          `INSERT INTO tasks(owner_id,team_id,title,description,status,important,due_date,start_at,end_at,deadline_date,deadline_at,estimate_minutes,done_at,started_at,cancelled_at,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, b.status === "fait" ? ts : null, b.status === "en_cours" ? ts : null, b.cancelled ? ts : null, ts, ts).lastInsertRowid,
       );
       writeSlots(db, id, c.slots);
       setLabels(id, b.labelIds);
@@ -699,6 +701,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       title: p.title ?? r.title, description: p.description ?? r.description, status, important: (p.important ?? !!r.important) ? 1 : 0,
       team_id: nextTeam, ...cols, estimate_minutes: next.estimateMinutes,
       done_at: status === "fait" ? (r.done_at ?? ts) : null,
+      // Prise en charge : posée au passage de « à faire » à « en cours », effacée au retour à « à faire », gardée une fois
+      // faite (rouvrir une tâche faite, ou annuler par erreur son passage à « fait », la remet à sa place dans « En cours »).
+      started_at: status === "en_cours" ? (r.status === "a_faire" ? ts : (r.started_at ?? ts)) : status === "a_faire" ? null : r.started_at,
       cancelled_at: p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
     };
     // N'écrire que ce qui change réellement (S-28) : un PATCH vide de sens (valeurs identiques, rappels seuls) ne date pas
@@ -729,10 +734,10 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       }
       db.prepare(
         `UPDATE tasks SET title=?, description=?, status=?, important=?, team_id=?, due_date=?, start_at=?, end_at=?, deadline_date=?, deadline_at=?,
-         estimate_minutes=?, done_at=?, cancelled_at=?, updated_at=? WHERE id=?`,
+         estimate_minutes=?, done_at=?, started_at=?, cancelled_at=?, updated_at=? WHERE id=?`,
       ).run(
         row.title, row.description, row.status, row.important, row.team_id, row.due_date, row.start_at, row.end_at, row.deadline_date, row.deadline_at,
-        row.estimate_minutes, row.done_at, row.cancelled_at, ts, id,
+        row.estimate_minutes, row.done_at, row.started_at, row.cancelled_at, ts, id,
       );
       if (slotsChanged) writeSlots(db, id, slotCols);
       // Terminée (faite ou annulée) : le délai d'archivage commence ; rouverte : elle sort des archives.

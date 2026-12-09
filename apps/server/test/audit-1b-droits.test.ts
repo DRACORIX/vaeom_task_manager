@@ -76,7 +76,7 @@ describe("S-10, S-11 : la gestion ne s'ajoute pas et n'ajoute pas un compte dont
     db.prepare("UPDATE users SET first_name='Bob', last_name='Bleu' WHERE id=?").run(bobId);
     expect((await call(app, admin, "PUT", `/api/teams/${team.id}/members/${bobId}`, { role: "membre", perms: 1 })).statusCode).toBe(200);
     const texts = () => ((call(app, chef, "GET", "/api/notifications")).then((r) => (r.json() as { items: { text: string; link: string }[] }).items));
-    expect(await texts()).toEqual([expect.objectContaining({ text: expect.stringMatching(/a ajouté Bob Bleu à l'équipe Compta/), link: `/equipes/${team.id}` })]);
+    expect(await texts()).toEqual([expect.objectContaining({ text: expect.stringMatching(/a ajouté Bob Bleu à l'équipe Compta/), link: `/equipes/${team.id}?onglet=membres` })]);
     // La personne ajoutée et celle qui ajoute ne reçoivent pas cette annonce.
     expect(((await call(app, bob, "GET", "/api/notifications")).json() as { items: { text: string }[] }).items.some((n) => n.text.includes("a ajouté"))).toBe(false);
     // Invitation de la gestion acceptée : annonce aussi.

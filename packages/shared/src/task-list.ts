@@ -7,7 +7,11 @@ import { z } from "zod";
 
 /** Tris proposés ; `dir` = sens naturel (la plus récente en haut, la plus proche en haut, A → Z…). */
 export const TASK_SORTS = [
+  // Automatique : chaque colonne selon sa propre date, la plus récente en haut (« À faire » : ajout ; « En cours » : prise
+  // en charge ; « Fait » : réalisation ; « Annulé » : annulation). C'est le tri par défaut.
+  { id: "auto", label: "Automatique (selon la colonne)", dir: "desc" },
   { id: "ajout", label: "Date d'ajout", dir: "desc" },
+  { id: "prise_en_charge", label: "Date de prise en charge", dir: "desc" },
   { id: "realisation", label: "Date de réalisation", dir: "desc" },
   { id: "echeance", label: "Échéance", dir: "asc" },
   { id: "date", label: "Jour prévu", dir: "asc" },
@@ -22,8 +26,8 @@ export const TASK_SORT_IDS = TASK_SORTS.map((s) => s.id) as [TaskSortId, ...Task
 export const SortDir = z.enum(["asc", "desc"]);
 export const TaskSort = z.object({ by: z.enum(TASK_SORT_IDS), dir: SortDir }).strict();
 export type TaskSort = z.output<typeof TaskSort>;
-/** Par défaut : la dernière tâche ajoutée en haut. */
-export const DEFAULT_TASK_SORT: TaskSort = { by: "ajout", dir: "desc" };
+/** Par défaut : automatique, chaque colonne selon sa date (la plus récente en haut). */
+export const DEFAULT_TASK_SORT: TaskSort = { by: "auto", dir: "desc" };
 export const naturalDir = (by: TaskSortId) => TASK_SORTS.find((s) => s.id === by)!.dir;
 
 /** Périodes d'un filtre : dates calculées par le serveur (fuseau de l'installation, semaine du lundi au dimanche). */
@@ -53,26 +57,36 @@ const Id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const unique = <T>(a: T[]) => new Set(a).size === a.length;
 const Ids = z.array(Id).max(MAX_FILTER_LABELS, `${MAX_FILTER_LABELS} étiquettes au plus`).refine(unique, "étiquette en double");
 
-/** Critères d'un filtre, combinés (ET). Tout est facultatif : un critère vide ne filtre rien. */
+/**
+ * Critères d'un filtre, combinés (ET). Tout est facultatif : un critère vide ne filtre rien. Les étiquettes citées sont
+ * celles de l'environnement du filtre (TaskFilterInput.teamId) : jamais de mélange personnel / équipe.
+ */
 export const TaskFilterCriteria = z
   .object({
     hideLabels: Ids.default([]), // masquer les tâches portant l'une de ces étiquettes
     onlyLabels: Ids.default([]), // n'afficher que les tâches portant l'une de ces étiquettes
+    noLabel: z.boolean().default(false), // seulement les tâches sans aucune étiquette
     period: z.enum(TASK_PERIODS.map((p) => p.id) as [TaskPeriod, ...TaskPeriod[]]).nullable().default(null),
     states: z.array(z.enum(TASK_STATES.map((s) => s.id) as [TaskState, ...TaskState[]])).max(TASK_STATES.length).refine(unique, "état en double").default([]),
-    teamId: Id.nullable().default(null), // seulement les tâches de cette équipe
+    // Ancien critère « équipe » (avant l'environnement du filtre) : accepté pour les onglets restés ouverts, null ou
+    // l'équipe de l'environnement seulement ; le serveur l'enregistre toujours à null.
+    teamId: Id.nullable().default(null),
     importantOnly: z.boolean().default(false),
     sort: TaskSort.nullable().default(null), // tri appliqué avec le filtre (sinon : le tri mémorisé)
     everyOccurrence: z.boolean().default(false), // séries : chaque occurrence au lieu d'une ligne par série
   })
   .strict()
-  .refine((c) => !c.hideLabels.some((l) => c.onlyLabels.includes(l)), { message: "Une même étiquette ne peut pas être à la fois masquée et seule affichée", path: ["hideLabels"] });
+  .refine((c) => !c.hideLabels.some((l) => c.onlyLabels.includes(l)), { message: "Une même étiquette ne peut pas être à la fois exclue et gardée uniquement", path: ["hideLabels"] })
+  .refine((c) => !(c.noLabel && c.onlyLabels.length), { message: "« Sans étiquette » ne se combine pas avec « Garder uniquement » une étiquette", path: ["noLabel"] });
 export type TaskFilterCriteria = z.output<typeof TaskFilterCriteria>;
 export type TaskFilterCriteriaInput = z.input<typeof TaskFilterCriteria>;
 
-/** Filtre enregistré tel que servi : `ignored` = ce qui n'est plus visible (étiquette supprimée, équipe quittée), ignoré. */
+/**
+ * Filtre enregistré tel que servi. `teamId` = son environnement : null pour « Mes tâches », sinon l'équipe ; il ne
+ * s'applique que là. `ignored` = ce qui n'est plus visible (étiquette supprimée, équipe quittée), ignoré.
+ */
 export type TaskFilter = {
-  id: number; name: string; criteria: TaskFilterCriteria; isDefault: boolean; createdAt: string; updatedAt: string;
+  id: number; name: string; teamId: number | null; criteria: TaskFilterCriteria; isDefault: boolean; createdAt: string; updatedAt: string;
   ignored: { labels: number; team: boolean };
 };
 
@@ -80,3 +94,19 @@ export type TaskFilter = {
 export type SeriesGroup = { total: number; upcoming: number };
 /** Occurrences d'une série servies par page lors du dépliage. */
 export const SERIES_PAGE = 50;
+
+/**
+ * Critères d'un filtre retirés pour cette fois (pastilles de la liste), sans modifier le filtre enregistré : paramètre
+ * « ignorer » de GET /api/tasks, liste fermée de jetons. `e<id>` = une étiquette (exclue ou gardée).
+ */
+export const IGNORE_TOKENS = ["periode", "etats", "importantes", "sans_etiquette"] as const;
+export type IgnoreToken = (typeof IGNORE_TOKENS)[number] | `e${number}`;
+export const MAX_IGNORE_TOKENS = IGNORE_TOKENS.length + 2 * MAX_FILTER_LABELS;
+export const IgnoreParam = z.string().max(2000).transform((v, ctx) => {
+  const t = v.split(",").filter(Boolean);
+  if (t.length > MAX_IGNORE_TOKENS || !t.every((x) => (IGNORE_TOKENS as readonly string[]).includes(x) || /^e[1-9]\d{0,15}$/.test(x))) {
+    ctx.addIssue({ code: "custom", message: "Critère à ignorer inconnu" });
+    return z.NEVER;
+  }
+  return [...new Set(t)] as IgnoreToken[];
+});

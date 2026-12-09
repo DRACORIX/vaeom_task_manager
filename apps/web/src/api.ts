@@ -50,8 +50,11 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
-/** Liste des tâches (vue=liste) : tri, filtre enregistré, chaque occurrence ; calculés par le serveur. */
-export type ListParams = { vue?: "liste"; tri?: TaskSortId; sens?: "asc" | "desc"; filtre?: number; occurrences?: 1 };
+/**
+ * Liste des tâches (vue=liste) : tri, filtre enregistré, chaque occurrence ; calculés par le serveur. `ignorer` : critères
+ * du filtre retirés pour cette fois (jetons séparés par des virgules, liste fermée vérifiée par le serveur).
+ */
+export type ListParams = { vue?: "liste"; tri?: TaskSortId; sens?: "asc" | "desc"; filtre?: number; occurrences?: 1; ignorer?: string };
 type TaskRange = { from?: string; to?: string; team?: number; owner?: number; ouvertes?: 1 } & ListParams;
 /**
  * Liste de tâches. Sur une période (ou « ouvertes ») : une requête. Sinon le serveur sert des pages (en-tête
@@ -73,7 +76,7 @@ async function taskList(range: TaskRange): Promise<Task[]> {
 }
 
 /** Une page d'occurrences d'une série (dépliage d'une ligne de série) ; `more` : une page suivante existe. */
-async function seriesPage(range: { team?: number; owner?: number; filtre?: number }, serie: number, page: number): Promise<{ items: Task[]; more: boolean }> {
+async function seriesPage(range: { team?: number; owner?: number; filtre?: number; ignorer?: string }, serie: number, page: number): Promise<{ items: Task[]; more: boolean }> {
   const r = await fetch(`/api/tasks?${qs({ ...range, serie, page })}`, { method: "GET", credentials: "same-origin", headers: {} });
   const data: unknown = await r.json().catch(() => ({}));
   if (r.status === 401) unauthorized();

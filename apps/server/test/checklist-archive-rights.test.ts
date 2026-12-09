@@ -249,7 +249,7 @@ describe("notification de changement de droits", () => {
     let n = (await notes(app, alice)).items.filter((x) => x.kind === "droits");
     expect(n).toHaveLength(1);
     expect(n[0]!.text).toBe("Vos droits dans l'équipe Compta ont changé : ajoutés : gérer les étiquettes ; retirés : modifier (par admin)");
-    expect(n[0]!.link).toBe(`/equipes/${team.id}`);
+    expect(n[0]!.link).toBe(`/equipes/${team.id}?onglet=membres`);
     // Mêmes droits renvoyés : rien de nouveau.
     spy.mockClear();
     await call(app, admin, "PUT", `/api/teams/${team.id}/members/${aid}`, { role: "membre", perms: PERM.voir | PERM.ajouter | PERM.etiquettes });

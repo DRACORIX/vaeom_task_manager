@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  MAX_TASK_FILTERS, type TaskFilter, TaskFilterCriteria, TaskFilterInput, TaskFilterPatch, type TaskSort, type TaskSortId, naturalDir,
+  type IgnoreToken, MAX_TASK_FILTERS, type TaskFilter, TaskFilterCriteria, TaskFilterInput, TaskFilterPatch, type TaskSort, type TaskSortId, naturalDir,
 } from "@vaeom/shared";
 import { type Db, now, tx } from "./db.js";
 import { HttpError, IdParam, noContent, parse } from "./http.js";
@@ -9,12 +9,14 @@ import { prefsOf } from "./prefs.js";
 /*
  * Liste des tâches : filtres enregistrés (par compte), tri et compactage des séries, calculés par le serveur.
  * Un filtre ne fait que RESTREINDRE la liste visible (requête SELECT de tasks.ts, ADR-004) : chaque critère est un « ET »
- * ajouté à cette requête, jamais une source de tâches. Les étiquettes et l'équipe qu'il cite sont revérifiées à chaque
- * lecture : supprimées ou devenues invisibles (équipe quittée, droit « voir » retiré), elles sont ignorées et signalées.
+ * ajouté à cette requête, jamais une source de tâches. Chaque filtre appartient à UN environnement (team_id NULL = « Mes
+ * tâches », sinon une équipe) : il ne s'applique qu'à la liste de cet environnement et ne cite que ses étiquettes (jamais
+ * de mélange personnel / équipe). Étiquettes et équipe sont revérifiées à chaque lecture : supprimées ou devenues
+ * invisibles (équipe quittée, droit « voir » retiré), elles sont ignorées et signalées.
  * Tri : liste blanche d'expressions SQL écrites ici ; aucune valeur du client n'est recopiée dans le SQL.
  */
 
-type Row = { id: number; user_id: number; name: string; criteria: string; is_default: number; created_at: string; updated_at: string };
+type Row = { id: number; user_id: number; team_id: number | null; name: string; criteria: string; is_default: number; created_at: string; updated_at: string };
 type Criteria = TaskFilterCriteria;
 /** Critères réellement appliqués (après retrait de ce qui n'est plus visible) et ce qui a été ignoré. */
 export type Effective = { criteria: Criteria; ignored: TaskFilter["ignored"] };
@@ -29,35 +31,50 @@ function criteriaOf(raw: string): Criteria {
   }
 }
 
-/** Étiquettes que uid peut voir : les siennes (personnelles) et celles des équipes où il a « voir ». */
-function visibleLabels(db: Db, uid: number, ids: number[]): Set<number> {
+/** Environnement d'un filtre : null = « Mes tâches » (personnel), sinon l'identifiant de l'équipe. */
+type Env = number | null;
+
+/**
+ * Étiquettes de l'environnement que uid voit : personnel = ses étiquettes personnelles ; équipe = celles de l'équipe, s'il
+ * y a « voir ». Une étiquette d'un autre environnement n'y est jamais, même visible ailleurs.
+ */
+function envLabels(db: Db, uid: number, env: Env, ids: number[]): Set<number> {
   if (!ids.length) return new Set();
-  const rows = db.prepare(`SELECT l.id FROM labels l WHERE l.id IN (SELECT value FROM json_each(?2))
-    AND ((l.team_id IS NULL AND l.owner_id = ?1)
-      OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = l.team_id AND m.user_id = ?1 AND (m.perms & 1) = 1))`).all(uid, JSON.stringify(ids)) as { id: number }[];
+  const rows = (env === null
+    ? db.prepare("SELECT l.id FROM labels l WHERE l.id IN (SELECT value FROM json_each(?2)) AND l.team_id IS NULL AND l.owner_id = ?1").all(uid, JSON.stringify(ids))
+    : db.prepare(`SELECT l.id FROM labels l WHERE l.id IN (SELECT value FROM json_each(?2)) AND l.team_id = ?3
+        AND EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = l.team_id AND m.user_id = ?1 AND (m.perms & 1) = 1)`).all(uid, JSON.stringify(ids), env)) as { id: number }[];
   return new Set(rows.map((r) => r.id));
 }
 const visibleTeam = (db: Db, uid: number, teamId: number) =>
   !!db.prepare("SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ? AND (perms & 1) = 1").get(teamId, uid);
 
-/** Critères ramenés à ce que uid voit maintenant ; ce qui a disparu est compté (signalé à l'interface), jamais appliqué. */
-export function effective(db: Db, uid: number, c: Criteria): Effective {
-  const seen = visibleLabels(db, uid, [...c.hideLabels, ...c.onlyLabels]);
+/**
+ * Critères ramenés à ce que uid voit maintenant dans l'environnement du filtre ; ce qui a disparu est compté (signalé à
+ * l'interface), jamais appliqué. L'ancien critère « équipe » est toujours vidé : l'environnement le remplace.
+ */
+export function effective(db: Db, uid: number, c: Criteria, env: Env): Effective {
+  const seen = envLabels(db, uid, env, [...c.hideLabels, ...c.onlyLabels]);
   const hideLabels = c.hideLabels.filter((l) => seen.has(l));
   const onlyLabels = c.onlyLabels.filter((l) => seen.has(l));
-  const teamOk = c.teamId === null || visibleTeam(db, uid, c.teamId);
   return {
-    // Équipe quittée : le critère tombe, mais la liste ne s'élargit pas pour autant (seule la visibilité de SELECT compte).
-    criteria: { ...c, hideLabels, onlyLabels, teamId: teamOk ? c.teamId : null },
-    ignored: { labels: c.hideLabels.length + c.onlyLabels.length - hideLabels.length - onlyLabels.length, team: !teamOk },
+    // Équipe quittée : le filtre ne s'applique qu'à la liste de cette équipe, que la visibilité de SELECT vide déjà.
+    criteria: { ...c, hideLabels, onlyLabels, teamId: null },
+    ignored: { labels: c.hideLabels.length + c.onlyLabels.length - hideLabels.length - onlyLabels.length, team: env !== null && !visibleTeam(db, uid, env) },
   };
 }
 
-/** À l'enregistrement : tout ce que le filtre cite doit être visible (même message qu'il existe ou non : rien n'est révélé). */
-function checkVisible(db: Db, uid: number, c: Criteria) {
+/**
+ * À l'enregistrement : l'environnement doit être visible (équipe avec « voir ») et tout ce que le filtre cite doit en être
+ * (même message qu'une étiquette existe ou non, ou qu'elle soit d'un autre environnement : rien n'est révélé).
+ */
+function checkEnv(db: Db, uid: number, env: Env, c: Criteria) {
+  if (env !== null && !visibleTeam(db, uid, env)) throw new HttpError(400, "Équipe inconnue : un filtre ne s'enregistre que dans vos équipes");
+  if (c.teamId !== null && c.teamId !== env) throw new HttpError(400, "Équipe refusée : un filtre ne vaut que pour son environnement (Mes tâches ou une équipe)");
   const ids = [...c.hideLabels, ...c.onlyLabels];
-  if (visibleLabels(db, uid, ids).size !== new Set(ids).size) throw new HttpError(400, "Étiquette inconnue : un filtre ne cite que des étiquettes que vous voyez");
-  if (c.teamId !== null && !visibleTeam(db, uid, c.teamId)) throw new HttpError(400, "Équipe inconnue : un filtre ne cite que vos équipes");
+  if (envLabels(db, uid, env, ids).size !== new Set(ids).size) {
+    throw new HttpError(400, "Étiquette refusée : un filtre ne cite que les étiquettes de son environnement (Mes tâches ou l'équipe)");
+  }
 }
 
 /**
@@ -66,15 +83,30 @@ function checkVisible(db: Db, uid: number, c: Criteria) {
  * quittée renvoyé tel quel serait refusé, sans moyen de le retirer depuis l'interface).
  */
 const present = (db: Db, uid: number, r: Row): TaskFilter => {
-  const e = effective(db, uid, criteriaOf(r.criteria));
-  return { id: r.id, name: r.name, criteria: e.criteria, isDefault: !!r.is_default, createdAt: r.created_at, updatedAt: r.updated_at, ignored: e.ignored };
+  const e = effective(db, uid, criteriaOf(r.criteria), r.team_id);
+  return { id: r.id, name: r.name, teamId: r.team_id, criteria: e.criteria, isDefault: !!r.is_default, createdAt: r.created_at, updatedAt: r.updated_at, ignored: e.ignored };
 };
 
-/** Filtre enregistré de uid (jamais celui d'un autre : 404 sans dire s'il existe). */
-export function loadFilter(db: Db, uid: number, id: number): Criteria {
-  const r = db.prepare("SELECT criteria FROM task_filters WHERE id = ? AND user_id = ?").get(id, uid) as { criteria: string } | undefined;
+/** Filtre enregistré de uid et son environnement (jamais celui d'un autre : 404 sans dire s'il existe). */
+export function loadFilter(db: Db, uid: number, id: number): { criteria: Criteria; env: Env } {
+  const r = db.prepare("SELECT criteria, team_id FROM task_filters WHERE id = ? AND user_id = ?").get(id, uid) as { criteria: string; team_id: number | null } | undefined;
   if (!r) throw new HttpError(404, "Filtre introuvable");
-  return criteriaOf(r.criteria);
+  return { criteria: criteriaOf(r.criteria), env: r.team_id };
+}
+
+/** Critères retirés pour cette fois (pastilles de la liste) : le filtre enregistré n'est pas modifié. */
+export function withoutIgnored(c: Criteria, ignore: readonly IgnoreToken[]): Criteria {
+  if (!ignore.length) return c;
+  const has = (t: string) => ignore.includes(t as IgnoreToken);
+  return {
+    ...c,
+    period: has("periode") ? null : c.period,
+    states: has("etats") ? [] : c.states,
+    importantOnly: has("importantes") ? false : c.importantOnly,
+    noLabel: has("sans_etiquette") ? false : c.noLabel,
+    hideLabels: c.hideLabels.filter((l) => !has(`e${l}`)),
+    onlyLabels: c.onlyLabels.filter((l) => !has(`e${l}`)),
+  };
 }
 
 // ── Dates des périodes ───────────────────────────────────────────────
@@ -107,6 +139,7 @@ export function criteriaSql(c: Criteria, b: Bounds, p: (v: string | number) => s
   const labelsIn = (ids: number[]) => `EXISTS (SELECT 1 FROM task_labels tl WHERE tl.task_id = t.id AND tl.label_id IN (SELECT value FROM json_each(${p(JSON.stringify(ids))})))`;
   if (c.hideLabels.length) w.push(`NOT ${labelsIn(c.hideLabels)}`);
   if (c.onlyLabels.length) w.push(labelsIn(c.onlyLabels));
+  if (c.noLabel) w.push("NOT EXISTS (SELECT 1 FROM task_labels tl WHERE tl.task_id = t.id)");
   if (c.states.length) w.push(`(${c.states.map((s) => STATE_SQL[s]).join(" OR ")})`);
   if (c.teamId !== null) w.push(`t.team_id = ${p(c.teamId)}`);
   if (c.importantOnly) w.push("t.important = 1");
@@ -147,8 +180,17 @@ const LABEL_NAME = `(SELECT min(${SORT_KEY_FN}(l.name)) FROM task_labels tl JOIN
 // l'enveloppe de 8 h), sinon le créneau unique, sinon la durée estimée. Même règle que plannedMinutes côté client.
 const DURATION = `coalesce((SELECT sum(julianday(ts.end_at) - julianday(ts.start_at)) * 1440 FROM task_slots ts WHERE ts.task_id = t.id),
   CASE WHEN t.start_at IS NOT NULL AND t.end_at IS NOT NULL THEN (julianday(t.end_at) - julianday(t.start_at)) * 1440 ELSE t.estimate_minutes END)`;
+// Automatique : la date propre à la colonne de la tâche (la liste est affichée en colonnes par état, chacune garde l'ordre
+// du serveur) : annulée → annulation, faite → réalisation, en cours → prise en charge, à faire → ajout. Une date absente
+// (tâche d'avant ces colonnes) se rabat sur la dernière modification.
+const AUTO = `CASE WHEN t.cancelled_at IS NOT NULL THEN t.cancelled_at
+  WHEN t.status = 'fait' THEN coalesce(t.done_at, t.updated_at)
+  WHEN t.status = 'en_cours' THEN coalesce(t.started_at, t.updated_at)
+  ELSE t.created_at END`;
 const SORT_KEYS: Record<TaskSortId, readonly string[]> = {
+  auto: [AUTO],
   ajout: ["t.created_at"],
+  prise_en_charge: ["t.started_at"],
   realisation: ["t.done_at"],
   echeance: ["t.deadline_date", "t.deadline_at", "t.due_date"],
   date: ["t.due_date", "t.start_at"],
@@ -166,7 +208,7 @@ export function orderSql(s: TaskSort): string {
   const parts = keys.map((k) => `(${k}) IS NULL, ${k} ${dir}`);
   // Importance égale : la plus proche d'abord (comme avant) ; puis la plus récente.
   if (s.by === "importance") parts.push("t.due_date IS NULL, t.due_date ASC");
-  return [...parts, `t.id ${s.by === "ajout" ? dir : "DESC"}`].join(", ");
+  return [...parts, `t.id ${s.by === "ajout" || s.by === "auto" ? dir : "DESC"}`].join(", ");
 }
 
 // ── Compactage des séries ────────────────────────────────────────────
@@ -192,15 +234,25 @@ export function compactSql(base: string, order: string, today: string, tail: str
 // ── Paramètres de liste (GET /api/tasks) ─────────────────────────────
 /** Options de liste résolues : critères effectifs, tri, compactage, série dépliée. */
 export type ListOptions = { criteria: Criteria | null; sort: TaskSort; compact: boolean; series: number | null; bounds: Bounds };
-export type ListQuery = { vue?: "liste"; tri?: TaskSortId; sens?: "asc" | "desc"; filtre?: number; occurrences?: boolean; serie?: number };
+export type ListQuery = {
+  vue?: "liste"; tri?: TaskSortId; sens?: "asc" | "desc"; filtre?: number; occurrences?: boolean; serie?: number; ignorer?: IgnoreToken[];
+  owner?: number; team?: number;
+};
 
 /**
  * Tri appliqué : celui demandé (tri, sens), sinon celui du filtre, sinon celui mémorisé par la personne. Série dépliée :
- * par date. null = liste historique (agenda, tableau de bord) : ordre inchangé.
+ * par date. null = liste historique (agenda, tableau de bord) : ordre inchangé. Un filtre ne s'applique qu'à la liste de
+ * son environnement (owner = soi pour « Mes tâches », team = son équipe) : ailleurs, 400.
  */
 export function listOptions(db: Db, uid: number, q: ListQuery, tz: string): ListOptions | null {
   if (!q.vue && !q.tri && !q.filtre && !q.serie) return null;
-  const criteria = q.filtre ? effective(db, uid, loadFilter(db, uid, q.filtre)).criteria : null;
+  let criteria: Criteria | null = null;
+  if (q.filtre) {
+    const f = loadFilter(db, uid, q.filtre);
+    const here = f.env === null ? q.owner === uid && q.team === undefined : q.team === f.env && q.owner === undefined;
+    if (!here) throw new HttpError(400, "Ce filtre appartient à un autre environnement (Mes tâches ou une autre équipe)");
+    criteria = withoutIgnored(effective(db, uid, f.criteria, f.env).criteria, q.ignorer ?? []);
+  }
   const sort: TaskSort = q.serie && !q.tri
     ? { by: "date", dir: "asc" }
     : q.tri ? { by: q.tri, dir: q.sens ?? naturalDir(q.tri) } : (criteria?.sort ?? prefsOf(db, uid).taskSort);
@@ -218,23 +270,29 @@ export async function taskFilterRoutes(app: FastifyInstance, db: Db) {
     if (!r) throw new HttpError(404, "Filtre introuvable");
     return r;
   };
-  const sameName = (uid: number, name: string, except = 0) =>
-    (db.prepare("SELECT name FROM task_filters WHERE user_id = ? AND id <> ?").all(uid, except) as { name: string }[]).some((r) => r.name.toLocaleLowerCase("fr") === name.toLocaleLowerCase("fr"));
+  // Nom unique, plafond et filtre « par défaut » : par environnement (« Mes tâches », chaque équipe).
+  const sameName = (uid: number, env: Env, name: string, except = 0) =>
+    (db.prepare("SELECT name FROM task_filters WHERE user_id = ? AND team_id IS ? AND id <> ?").all(uid, env, except) as { name: string }[])
+      .some((r) => r.name.toLocaleLowerCase("fr") === name.toLocaleLowerCase("fr"));
+  const full = (uid: number, env: Env) =>
+    (db.prepare("SELECT count(*) n FROM task_filters WHERE user_id = ? AND team_id IS ?").get(uid, env) as { n: number }).n >= MAX_TASK_FILTERS;
+  const TOO_MANY = `${MAX_TASK_FILTERS} filtres au plus par environnement : supprimez-en un avant d'en ajouter`;
 
   app.get("/api/task-filters", async (req) => all(req.user!.id).map((r) => present(db, req.user!.id, r)));
 
   app.post("/api/task-filters", async (req, reply) => {
     const uid = req.user!.id;
     const b = parse(TaskFilterInput, req.body);
-    checkVisible(db, uid, b.criteria);
+    // Onglet resté ouvert sur l'ancienne version : l'ancien critère « équipe » donne l'environnement.
+    const env = b.teamId !== undefined ? b.teamId : b.criteria.teamId;
+    checkEnv(db, uid, env, b.criteria);
     const ts = now();
     const id = tx(db, () => {
-      const n = (db.prepare("SELECT count(*) n FROM task_filters WHERE user_id = ?").get(uid) as { n: number }).n;
-      if (n >= MAX_TASK_FILTERS) throw new HttpError(409, `${MAX_TASK_FILTERS} filtres au plus : supprimez-en un avant d'en ajouter`);
-      if (sameName(uid, b.name)) throw new HttpError(409, "Vous avez déjà un filtre de ce nom");
-      if (b.isDefault) db.prepare("UPDATE task_filters SET is_default = 0 WHERE user_id = ?").run(uid);
-      return Number(db.prepare("INSERT INTO task_filters(user_id,name,criteria,is_default,created_at,updated_at) VALUES(?,?,?,?,?,?)")
-        .run(uid, b.name, JSON.stringify(b.criteria), b.isDefault ? 1 : 0, ts, ts).lastInsertRowid);
+      if (full(uid, env)) throw new HttpError(409, TOO_MANY);
+      if (sameName(uid, env, b.name)) throw new HttpError(409, "Vous avez déjà un filtre de ce nom ici");
+      if (b.isDefault) db.prepare("UPDATE task_filters SET is_default = 0 WHERE user_id = ? AND team_id IS ?").run(uid, env);
+      return Number(db.prepare("INSERT INTO task_filters(user_id,team_id,name,criteria,is_default,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+        .run(uid, env, b.name, JSON.stringify({ ...b.criteria, teamId: null }), b.isDefault ? 1 : 0, ts, ts).lastInsertRowid);
     });
     return reply.code(201).send(present(db, uid, one(uid, id)));
   });
@@ -245,12 +303,19 @@ export async function taskFilterRoutes(app: FastifyInstance, db: Db) {
     const p = parse(TaskFilterPatch, req.body);
     if (!Object.keys(p).length) throw new HttpError(400, "Aucune modification demandée");
     const cur = one(uid, id);
-    if (p.criteria) checkVisible(db, uid, p.criteria);
-    if (p.name !== undefined && sameName(uid, p.name, id)) throw new HttpError(409, "Vous avez déjà un filtre de ce nom");
+    const env = p.teamId !== undefined ? p.teamId : cur.team_id;
+    const moved = env !== cur.team_id;
+    // Changement d'environnement sans nouveaux critères : les critères actuels doivent valoir dans le nouveau.
+    const criteria = p.criteria ?? (moved ? effective(db, uid, criteriaOf(cur.criteria), cur.team_id).criteria : null);
+    if (criteria) checkEnv(db, uid, env, criteria);
+    const name = p.name ?? cur.name;
+    if ((p.name !== undefined || moved) && sameName(uid, env, name, id)) throw new HttpError(409, "Vous avez déjà un filtre de ce nom ici");
+    const isDefault = p.isDefault === undefined ? !!cur.is_default : p.isDefault;
     tx(db, () => {
-      if (p.isDefault) db.prepare("UPDATE task_filters SET is_default = 0 WHERE user_id = ? AND id <> ?").run(uid, id);
-      db.prepare("UPDATE task_filters SET name = ?, criteria = ?, is_default = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
-        p.name ?? cur.name, p.criteria ? JSON.stringify(p.criteria) : cur.criteria, p.isDefault === undefined ? cur.is_default : p.isDefault ? 1 : 0, now(), id, uid,
+      if (moved && full(uid, env)) throw new HttpError(409, TOO_MANY);
+      if (isDefault) db.prepare("UPDATE task_filters SET is_default = 0 WHERE user_id = ? AND team_id IS ? AND id <> ?").run(uid, env, id);
+      db.prepare("UPDATE task_filters SET team_id = ?, name = ?, criteria = ?, is_default = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+        env, name, criteria ? JSON.stringify({ ...criteria, teamId: null }) : cur.criteria, isDefault ? 1 : 0, now(), id, uid,
       );
     });
     return present(db, uid, one(uid, id));

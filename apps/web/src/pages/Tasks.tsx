@@ -1,4 +1,4 @@
-import { DEFAULT_TASK_SORT, type Label, type Me, type MyTeam, type Task, type TaskFilter, type TaskFilterCriteria, type TaskSort, formatDuration } from "@vaeom/shared";
+import { DEFAULT_TASK_SORT, type IgnoreToken, type Label, type Me, type MyTeam, type Task, type TaskFilter, type TaskSort, formatDuration } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowLeft, ArrowRight, Ban, Bell, CalendarDays, Check, ChevronDown, ChevronUp, Clock, Flag, Flame, GripVertical, Hourglass, Plus, Repeat, SquareCheckBig, Trash2, UserRound, Users, X } from "lucide-react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -10,8 +10,8 @@ import { Halftone } from "../components/Halftone";
 import { LabelBadge, cardGradient } from "../components/LabelBadge";
 import { AvatarStack } from "../components/Avatar";
 import { type Draft, TaskDialog } from "../components/TaskDialog";
-import { TaskFilters, matchesLabel, matchesSearch } from "../components/TaskFilters";
-import { FilterDialog, SavedFilters, SeriesOccurrences, SortMenu, appliesHere } from "../components/TaskListControls";
+import { TaskFilters, matchesSearch } from "../components/TaskFilters";
+import { FilterDialog, type FilterDraft, SavedFilters, SeriesOccurrences, SortMenu, inEnvironment, pillsOf } from "../components/TaskListControls";
 import { useToast } from "../components/Toast";
 import { usePrefs } from "../lib/prefs";
 import { timesText } from "../lib/planning";
@@ -41,27 +41,43 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   const toast = useToast();
   const { prefs, save: savePrefs } = usePrefs();
   const teams = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
-  // Filtres enregistrés (serveur, par compte) : ceux qui s'appliquent à ce calendrier ; « par défaut » choisi à l'ouverture.
+  // Filtres enregistrés (serveur, par compte) : ceux de cet environnement seulement (« Mes tâches » ou cette équipe, jamais
+  // de mélange) ; « par défaut » choisi à l'ouverture. Étiquettes proposées et nommées : celles de l'environnement.
   const filtersQ = useQuery({ queryKey: ["task-filters"], queryFn: api.taskFilters });
-  const filters = useMemo(() => (Array.isArray(filtersQ.data) ? filtersQ.data : []).filter((f) => f && typeof f.criteria === "object" && appliesHere(f, teamId)), [filtersQ.data, teamId]);
-  const [picked, setPicked] = useState<number | null | undefined>(undefined);
+  const filters = useMemo(() => (Array.isArray(filtersQ.data) ? filtersQ.data : []).filter((f) => f && typeof f.criteria === "object" && inEnvironment(f, teamId)), [filtersQ.data, teamId]);
+  const labelsQ = useQuery({ queryKey: ["labels", teamId ?? "moi"], queryFn: () => api.labels(teamId) });
+  const envLabels = useMemo(() => (Array.isArray(labelsQ.data) ? labelsQ.data : []) as Label[], [labelsQ.data]);
+  const [picked, setPickedRaw] = useState<number | null | undefined>(undefined);
   const activeId = picked === undefined ? (filters.find((f) => f.isDefault)?.id ?? null) : picked;
   const active = filters.find((f) => f.id === activeId) ?? null;
+  // Critères du filtre actif retirés pour cette fois (pastilles) : propres à ce filtre, oubliés quand on en change.
+  const [dropped, setDropped] = useState<{ id: number | null; tokens: IgnoreToken[] }>({ id: null, tokens: [] });
+  const ignore = active && dropped.id === active.id ? dropped.tokens : [];
+  const setPicked = (id: number | null) => { setPickedRaw(id); setDropped({ id: null, tokens: [] }); };
+  const pills = active ? pillsOf(active.criteria, envLabels).filter((p) => !ignore.includes(p.token)) : [];
   // Tri : choisi dans le menu (mémorisé sur le compte), sinon celui du filtre actif, sinon celui mémorisé. Calculé par le serveur.
   const [sortChoice, setSortChoice] = useState<TaskSort | null>(null);
   const sort: TaskSort = sortChoice ?? active?.criteria.sort ?? prefs.taskSort ?? DEFAULT_TASK_SORT;
   const [every, setEvery] = useState(false);
   const everyOn = every || !!active?.criteria.everyOccurrence;
   const range = teamId ? { team: teamId } : { owner: me.id };
-  const listParams = { vue: "liste" as const, tri: sort.by, sens: sort.dir, ...(active ? { filtre: active.id } : {}), ...(every ? { occurrences: 1 as const } : {}) };
+  const filterParams = active ? { filtre: active.id, ...(ignore.length ? { ignorer: ignore.join(",") } : {}) } : {};
+  const listParams = { vue: "liste" as const, tri: sort.by, sens: sort.dir, ...filterParams, ...(every ? { occurrences: 1 as const } : {}) };
   const q = useQuery({ queryKey: ["tasks", "liste", teamId ?? "moi", listParams], queryFn: () => api.tasks({ ...range, ...listParams }), enabled: filtersQ.isFetched });
   const [editing, setEditing] = useState<{ f?: TaskFilter } | null>(null);
+  // Brouillons de la fenêtre de filtre fermée sans enregistrer (clic à côté, Échap), par filtre (ou « nouveau »).
+  const [drafts, setDrafts] = useState<Record<string, FilterDraft>>({});
+  const draftKey = (f?: TaskFilter) => (f ? String(f.id) : "nouveau");
+  const keepDraft = (f: TaskFilter | undefined, d: FilterDraft | null) => setDrafts((all) => {
+    const { [draftKey(f)]: _, ...rest } = all;
+    return d ? { ...rest, [draftKey(f)]: d } : rest;
+  });
   const refreshFilters = () => qc.invalidateQueries({ queryKey: ["task-filters"] });
-  type FilterBody = { name: string; criteria: TaskFilterCriteria; isDefault: boolean };
   const saveFilter = useMutation({
-    mutationFn: ({ f, b }: { f?: TaskFilter; b: FilterBody }) => (f ? api.patchTaskFilter(f.id, b) : api.createTaskFilter(b)),
+    mutationFn: ({ f, b }: { f?: TaskFilter; b: FilterDraft }) => (f ? api.patchTaskFilter(f.id, b) : api.createTaskFilter({ ...b, teamId: teamId ?? null })),
     onSuccess: (saved, { f: before }) => {
       void refreshFilters();
+      keepDraft(before, null);
       setEditing(null);
       setPicked(saved.id);
       setSortChoice(null);
@@ -77,7 +93,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
     if (activeId === f.id) setPicked(null);
     toast({
       message: <>Filtre « {f.name} » supprimé</>,
-      undo: () => api.createTaskFilter({ name: f.name, criteria: f.criteria, isDefault: f.isDefault }).then((n) => { void refreshFilters(); setPicked(n.id); }, (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
+      undo: () => api.createTaskFilter({ name: f.name, teamId: f.teamId ?? null, criteria: f.criteria, isDefault: f.isDefault }).then((n) => { void refreshFilters(); setPicked(n.id); }, (e: Error) => toast({ message: `Retour arrière impossible : ${e.message}` })),
     });
   }, (e: Error) => toast({ message: `Suppression impossible : ${e.message}` }));
   const invalidate = () => qc.invalidateQueries({ queryKey: ["tasks"] });
@@ -94,21 +110,13 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
   const vue = params.get("vue");
   const [seenVue, setSeenVue] = useState(vue);
   if (vue !== seenVue) { setSeenVue(vue); if (vue === "archives") setArchives(true); }
-  // Recherche et catégorie (filtres rapides, mêmes que le tableau de bord) : côté client, sur la liste déjà chargée.
+  // Recherche : côté client, sur la liste déjà chargée. Les étiquettes (dont « Sans étiquette ») sont des critères des
+  // filtres enregistrés, appliqués par le serveur : plus de menu « Catégorie » ici.
   const [search, setSearch] = useState("");
-  const [pickedLabel, setLabel] = useState("toutes");
   const all = useMemo(() => q.data ?? [], [q.data]);
-  // Catégories proposées : les étiquettes présentes sur les tâches de la liste.
-  const labelOptions = useMemo(() => {
-    const m = new Map<number, Label>();
-    for (const t of all) for (const l of t.labels) m.set(l.id, l);
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, "fr"));
-  }, [all]);
-  // Étiquette choisie disparue de la liste (tâche archivée, supprimée…) : retour à « Toutes ».
-  const label = pickedLabel === "sans" || labelOptions.some((l) => String(l.id) === pickedLabel) ? pickedLabel : "toutes";
-  const shown = all.filter((t) => matchesLabel(t, label) && matchesSearch(t, search));
-  const filtering = search.trim() !== "" || label !== "toutes";
-  const resetFilters = () => { setSearch(""); setLabel("toutes"); };
+  const shown = all.filter((t) => matchesSearch(t, search));
+  const filtering = search.trim() !== "";
+  const resetFilters = () => setSearch("");
 
   /**
    * Archivage manuel : seulement si le serveur l'autorise (`canArchive`) ; il revérifie. La tâche quitte la liste
@@ -187,11 +195,11 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
     <>
       <PageHeader title={teamId ? "Tâches de l'équipe" : "Mes tâches"}
         intro={`${teamId ? "Les tâches du calendrier de l'équipe, visibles de ses membres." : "Vos tâches personnelles, privées. Les tâches d'équipe sont dans le menu Équipe."} Glissez une carte d'une colonne à l'autre, ou utilisez les flèches. Les tâches terminées passent ensuite dans les Archives.`} />
-      <SavedFilters filters={filters} active={activeId} teams={(teams.data ?? []) as MyTeam[]} onPick={(id) => { setPicked(id); setSortChoice(null); }}
-        onAdd={() => setEditing({})} onEdit={(f) => setEditing({ f })} onDelete={(f) => void removeFilter(f)} />
+      <SavedFilters filters={filters} active={activeId} labels={envLabels} pills={pills} dropped={ignore.length} onPick={(id) => { setPicked(id); setSortChoice(null); }}
+        onAdd={() => setEditing({})} onEdit={(f) => setEditing({ f })} onDelete={(f) => void removeFilter(f)}
+        onDropPill={(t) => active && setDropped({ id: active.id, tokens: [...ignore, t] })} onRestorePills={() => setDropped({ id: null, tokens: [] })} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <TaskFilters className="min-w-0 flex-1" search={search} onSearch={setSearch} searchLabel={teamId ? "Rechercher dans les tâches de l'équipe" : "Rechercher dans mes tâches"}
-          label={label} onLabel={setLabel} labels={labelOptions}>
+        <TaskFilters className="min-w-0 flex-1" search={search} onSearch={setSearch} searchLabel={teamId ? "Rechercher dans les tâches de l'équipe" : "Rechercher dans mes tâches"}>
           <SortMenu value={sort} onChange={(v) => { setSortChoice(v); savePrefs({ taskSort: v }); }} />
           <label className="flex items-center gap-1.5" title="Sans cette option, une tâche récurrente n'occupe qu'une ligne : sa prochaine occurrence">
             <input type="checkbox" className="size-4 accent-accent" checked={everyOn} disabled={!!active?.criteria.everyOccurrence} onChange={(e) => setEvery(e.target.checked)} />Afficher chaque occurrence
@@ -208,7 +216,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
         {filtering && q.isSuccess && (
           <>
             {shown.length === 0 ? "Aucune tâche ne correspond" : `${shown.length} tâche${shown.length > 1 ? "s" : ""} sur ${all.length}`}
-            <button type="button" className="btn-ghost h-7 px-2 text-sm" onClick={resetFilters}><X aria-hidden />Effacer les filtres</button>
+            <button type="button" className="btn-ghost h-7 px-2 text-sm" onClick={resetFilters}><X aria-hidden />Effacer la recherche</button>
           </>
         )}
       </p>
@@ -232,7 +240,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
               )}
               <ul className="space-y-2.5">
                 {items.map((t) => (
-                  <Card key={t.id} t={t} meId={me.id} range={{ ...range, ...(active ? { filtre: active.id } : {}) }} onOpenTask={(x) => setDialog({ task: x })} team={teams.data?.find((x) => x.id === t.teamId)?.name}
+                  <Card key={t.id} t={t} meId={me.id} range={{ ...range, ...filterParams }} onOpenTask={(x) => setDialog({ task: x })} team={teams.data?.find((x) => x.id === t.teamId)?.name}
                     prev={c.key === "annule" ? { key: t.status, label: `Rétablir dans « ${colLabel(t.status)} »` } : COLS[i - 1]} next={c.key === "annule" || c.key === "fait" ? undefined : COLS[i + 1]} onMove={(to) => request({ task: t, to })} onOpen={() => setDialog({ task: t })}
                     onArchive={() => archive.mutate(t)} archiving={archive.isPending && archive.variables?.id === t.id}
                     confirmDel={confirmDel === t.id} onAskDelete={() => setConfirmDel(t.id)} onCancelDelete={() => setConfirmDel(null)}
@@ -248,7 +256,10 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
           onConfirm={(dontAsk) => { if (dontAsk) savePrefs({ confirmMoves: false }); move(pending); setPending(null); }} />
       )}
       {editing && (
-        <FilterDialog initial={editing.f} teams={(teams.data ?? []) as MyTeam[]} defaultTeam={teamId} onClose={() => { setEditing(null); saveFilter.reset(); }}
+        <FilterDialog key={draftKey(editing.f)} initial={editing.f} labels={envLabels} draft={drafts[draftKey(editing.f)]}
+          envName={teamId ? `équipe « ${teams.data?.find((x) => x.id === teamId)?.name ?? "?"} »` : "Mes tâches"}
+          onDismiss={(d) => { keepDraft(editing.f, d); setEditing(null); saveFilter.reset(); }}
+          onCancel={() => { keepDraft(editing.f, null); setEditing(null); saveFilter.reset(); }}
           onSave={(b) => saveFilter.mutate({ f: editing.f, b })} saving={saveFilter.isPending} error={saveFilter.error} />
       )}
       {dialog && <TaskDialog {...dialog} teams={(teams.data ?? []) as MyTeam[]} meId={me.id} onClose={() => setDialog(null)} />}
@@ -257,7 +268,7 @@ export function Tasks({ me, teamId, canAdd = true }: { me: Me; teamId?: number; 
 }
 
 function Card({ t, meId, team, range, onOpenTask, prev, next, onMove, onOpen, onArchive, archiving, confirmDel, onAskDelete, onCancelDelete, onDelete }: {
-  t: Task; meId: number; team?: string; range: { team?: number; owner?: number; filtre?: number }; onOpenTask: (t: Task) => void; prev?: { key: Col; label: string }; next?: { key: Col; label: string }; onMove: (to: Col) => void; onOpen: () => void;
+  t: Task; meId: number; team?: string; range: { team?: number; owner?: number; filtre?: number; ignorer?: string }; onOpenTask: (t: Task) => void; prev?: { key: Col; label: string }; next?: { key: Col; label: string }; onMove: (to: Col) => void; onOpen: () => void;
   onArchive: () => void; archiving: boolean;
   confirmDel: boolean; onAskDelete: () => void; onCancelDelete: () => void; onDelete: () => void;
 }) {

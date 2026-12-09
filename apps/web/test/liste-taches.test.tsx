@@ -37,7 +37,7 @@ beforeEach(() => {
     if (url.startsWith("/api/labels")) return json([{ id: 5, name: "Réunion", icon: "users", emoji: null, fill: "#E3D7F0", outline: null, pattern: "aucun", patternColor: "#6B4C8F", text: "auto" }]);
     if (url === "/api/task-filters" && method === "GET") return json(filters);
     if (url === "/api/task-filters" && method === "POST") {
-      const f = { id: next++, name: body.name, criteria: body.criteria, isDefault: body.isDefault, createdAt: "", updatedAt: "", ignored: { labels: 0, team: false } } as TaskFilter;
+      const f = { id: next++, name: body.name, teamId: body.teamId ?? null, criteria: body.criteria, isDefault: body.isDefault, createdAt: "", updatedAt: "", ignored: { labels: 0, team: false } } as TaskFilter;
       filters = [...filters, f];
       return json(f);
     }
@@ -63,11 +63,12 @@ const show = () => render(
 const listUrls = () => calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/tasks?") && !c.url.includes("serie=")).map((c) => new URLSearchParams(c.url.split("?")[1]));
 
 describe("liste des tâches", () => {
-  it("demande une liste compactée, triée par date d'ajout (la plus récente en haut) par défaut", async () => {
+  it("demande une liste compactée, triée automatiquement (selon la colonne, la plus récente en haut) par défaut", async () => {
     show();
     await screen.findByText("Seule");
     const p = listUrls().at(-1)!;
-    expect(Object.fromEntries(p)).toMatchObject({ owner: "1", vue: "liste", tri: "ajout", sens: "desc" });
+    expect(Object.fromEntries(p)).toMatchObject({ owner: "1", vue: "liste", tri: "auto", sens: "desc" });
+    expect((screen.getByLabelText("Trier par") as HTMLSelectElement).selectedOptions[0]!.textContent).toBe("Automatique (selon la colonne)");
     expect(p.has("occurrences")).toBe(false);
     fireEvent.click(screen.getByLabelText("Afficher chaque occurrence"));
     await waitFor(() => expect(listUrls().at(-1)!.get("occurrences")).toBe("1"));
@@ -104,10 +105,14 @@ describe("liste des tâches", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ajouter un filtre" }));
     fireEvent.change(screen.getByLabelText("Nom du filtre"), { target: { value: "Sans réunion" } });
     fireEvent.click(screen.getByLabelText("Cette semaine"));
-    fireEvent.change(await screen.findByLabelText("Étiquette « Réunion » (Personnel)"), { target: { value: "masquer" } });
+    const pick = await screen.findByRole("combobox", { name: "Choisir une étiquette" });
+    await waitFor(() => expect((pick as HTMLInputElement).disabled).toBe(false));
+    fireEvent.focus(pick);
+    fireEvent.click(await screen.findByRole("option", { name: "Réunion" }));
+    expect(within(screen.getByRole("radiogroup", { name: "Étiquette « Réunion »" })).getByLabelText("Exclure")).toHaveProperty("checked", true);
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/task-filters")).toBe(true));
-    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ name: "Sans réunion", isDefault: false, criteria: { hideLabels: [5], onlyLabels: [], period: "semaine" } });
+    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ name: "Sans réunion", teamId: null, isDefault: false, criteria: { hideLabels: [5], onlyLabels: [], period: "semaine" } });
     const chip = await screen.findByRole("button", { name: "Sans réunion" });
     await waitFor(() => expect(chip.getAttribute("aria-pressed")).toBe("true"));
     await waitFor(() => expect(listUrls().at(-1)!.get("filtre")).toBe("50"));
@@ -120,11 +125,11 @@ describe("liste des tâches", () => {
     expect(await screen.findByRole("button", { name: "Sans réunion" })).toBeTruthy();
   });
 
-  it("filtre par défaut appliqué à l'ouverture ; un filtre d'une autre équipe n'est pas proposé ici", async () => {
-    const crit = { hideLabels: [], onlyLabels: [], period: null, states: [], teamId: null, importantOnly: false, sort: null, everyOccurrence: false };
+  it("filtre par défaut appliqué à l'ouverture ; un filtre d'une équipe n'est pas proposé dans « Mes tâches »", async () => {
+    const crit = { hideLabels: [], onlyLabels: [], noLabel: false, period: null, states: [], teamId: null, importantOnly: false, sort: null, everyOccurrence: false };
     filters = [
-      { id: 3, name: "Aujourd'hui", criteria: { ...crit, period: "aujourdhui" }, isDefault: true, createdAt: "", updatedAt: "", ignored: { labels: 1, team: false } },
-      { id: 4, name: "Compta", criteria: { ...crit, teamId: 9 }, isDefault: false, createdAt: "", updatedAt: "", ignored: { labels: 0, team: false } },
+      { id: 3, name: "Aujourd'hui", teamId: null, criteria: { ...crit, period: "aujourdhui" }, isDefault: true, createdAt: "", updatedAt: "", ignored: { labels: 1, team: false } },
+      { id: 4, name: "Compta", teamId: 9, criteria: crit, isDefault: false, createdAt: "", updatedAt: "", ignored: { labels: 0, team: false } },
     ];
     show();
     const chip = await screen.findByRole("button", { name: /^Filtre par défaut.*Aujourd'hui$/ });

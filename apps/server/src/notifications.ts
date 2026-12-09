@@ -136,9 +136,9 @@ function text(r: Row) {
   }
 }
 
-// Tâche archivée : elle n'est plus dans l'agenda, le lien mène à la vue Archives de la page Tâches.
+// Droits d'équipe changés : l'onglet « Membres » de l'espace de l'équipe (droits de chacun). Tâche archivée : elle n'est plus dans l'agenda, le lien mène à la vue Archives de la page Tâches.
 const link = (r: Row) =>
-  r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : r.kind === "droits" ? (r.team_id !== null ? `/equipes/${r.team_id}` : "/partages")
+  r.kind === "invitation" ? "/equipes" : r.kind === "partage" ? "/partages" : r.kind === "droits" ? (r.team_id !== null ? `/equipes/${r.team_id}?onglet=membres` : "/partages")
     : r.kind === "archivee" ? "/taches?vue=archives" : `/agenda?tache=${r.task_id}`;
 
 /** Notifications de l'utilisateur courant : seulement celles dont la tâche lui est encore visible. */

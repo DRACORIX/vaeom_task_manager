@@ -102,8 +102,13 @@ function collect(db: Db, userId: number, scope: ExportScope) {
     scope,
     profile: { username: u.username, firstName: u.first_name, lastName: u.last_name, email: u.email, role: roleOf(u), createdAt: u.created_at },
     preferences: prefs ? (JSON.parse(prefs.data) as unknown) : null,
-    // Filtres enregistrés de la liste des tâches (critères tels qu'enregistrés : identifiants d'étiquettes et d'équipe).
-    taskFilters: all<{ name: string; criteria: string; isDefault: number; createdAt: string }>("SELECT name, criteria, is_default isDefault, created_at createdAt FROM task_filters WHERE user_id=? ORDER BY id", userId)
+    // Filtres enregistrés de la liste des tâches (critères tels qu'enregistrés : identifiants d'étiquettes) ; team =
+    // environnement (null : « Mes tâches »). Équipe quittée (ou droit « voir » retiré) : son nom actuel n'est pas donné.
+    taskFilters: all<{ name: string; team: string | null; criteria: string; isDefault: number; createdAt: string }>(
+      `SELECT f.name, CASE WHEN f.team_id IS NULL THEN NULL
+          WHEN EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = f.team_id AND m.user_id = f.user_id AND (m.perms & 1) = 1) THEN tm.name
+          ELSE '(équipe quittée)' END team,
+        f.criteria, f.is_default isDefault, f.created_at createdAt FROM task_filters f LEFT JOIN teams tm ON tm.id = f.team_id WHERE f.user_id=? ORDER BY f.id`, userId)
       .map((f) => ({ ...f, criteria: JSON.parse(f.criteria) as unknown, isDefault: f.isDefault === 1 })),
     labels: all("SELECT name, color, icon, pattern, fill, outline, pattern_color patternColor, text_color text, emoji, created_at createdAt FROM labels WHERE owner_id=? ORDER BY name", userId),
   };

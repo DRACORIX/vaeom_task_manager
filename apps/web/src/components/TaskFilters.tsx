@@ -57,12 +57,13 @@ export function matchesSearch(t: Task, query: string) {
 }
 
 /**
- * Filtres rapides de liste de tâches, partagés par le tableau de bord et les pages de tâches : tri (tableau de bord),
- * catégorie (étiquette) et, si `onSearch` est fourni, une recherche, sur la liste déjà chargée. Les pages de tâches
- * passent leur propre tri, calculé par le serveur, dans `children` (TaskListControls.tsx).
+ * Filtres rapides de liste de tâches, partagés par le tableau de bord et les pages de tâches : tri et catégorie
+ * (étiquette) pour le tableau de bord ; si `onSearch` est fourni, une recherche, sur la liste déjà chargée. Les pages de
+ * tâches n'ont pas de « Catégorie » (« Sans étiquette » et les étiquettes sont des critères de leurs filtres enregistrés)
+ * et passent leur propre tri, calculé par le serveur, dans `children` (TaskListControls.tsx).
  */
-export function TaskFilters({ sort, onSort, label, onLabel, labels, search, onSearch, searchLabel = "Rechercher une tâche", className = "", children }: {
-  sort?: Sort; onSort?: (s: Sort) => void; label: string; onLabel: (l: string) => void; labels: Label[];
+export function TaskFilters({ sort, onSort, label, onLabel, labels = [], search, onSearch, searchLabel = "Rechercher une tâche", className = "", children }: {
+  sort?: Sort; onSort?: (s: Sort) => void; label?: string; onLabel?: (l: string) => void; labels?: Label[];
   search?: string; onSearch?: (q: string) => void; searchLabel?: string; className?: string; children?: ReactNode;
 }) {
   const id = useId();
@@ -88,13 +89,15 @@ export function TaskFilters({ sort, onSort, label, onLabel, labels, search, onSe
           </select>
         </label>
       )}
-      <label className="flex items-center gap-1.5">Catégorie
-        <select className={`input w-auto max-w-44 py-0 text-sm ${onSearch ? "h-9" : "h-7"}`} value={label} onChange={(e) => onLabel(e.target.value)}>
-          <option value="toutes">Toutes</option>
-          {labels.map((l) => <option key={l.id} value={String(l.id)}>{l.name}</option>)}
-          <option value="sans">Sans étiquette</option>
-        </select>
-      </label>
+      {onLabel && (
+        <label className="flex items-center gap-1.5">Catégorie
+          <select className={`input w-auto max-w-44 py-0 text-sm ${onSearch ? "h-9" : "h-7"}`} value={label ?? "toutes"} onChange={(e) => onLabel(e.target.value)}>
+            <option value="toutes">Toutes</option>
+            {labels.map((l) => <option key={l.id} value={String(l.id)}>{l.name}</option>)}
+            <option value="sans">Sans étiquette</option>
+          </select>
+        </label>
+      )}
       {children}
     </div>
   );

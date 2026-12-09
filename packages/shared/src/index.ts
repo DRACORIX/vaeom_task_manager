@@ -245,6 +245,9 @@ export const ARCHIVE_DELAYS = [
   { id: "1mois", label: "Après 1 mois (30 jours)", ms: 30 * 86_400_000 },
 ] as const;
 export type ArchiveDelay = (typeof ARCHIVE_DELAYS)[number]["id"];
+/** Sections repliables de la barre latérale (préférence `navCollapsed` : celles qui sont repliées). */
+export const NAV_SECTIONS = ["personnel", "equipe", "administration", "aide"] as const;
+export type NavSection = (typeof NAV_SECTIONS)[number];
 const prefFields = {
   theme: z.enum(THEME_IDS),
   // Jours non travaillés (ex. samedi-dimanche, ou vendredi-samedi) : au moins un jour travaillé reste.
@@ -263,6 +266,9 @@ const prefFields = {
   introPerso: z.boolean(), // message de première visite de l'agenda personnel lu
   introEquipe: z.boolean(), // message de première visite de l'espace d'équipe lu
   taskSort: TaskSort, // tri de la liste des tâches (mémorisé par compte)
+  // Sections de la barre latérale repliées (vide : tout déplié). Sans doublon, ordre canonique.
+  navCollapsed: z.array(z.enum(NAV_SECTIONS)).max(NAV_SECTIONS.length).refine((a) => new Set(a).size === a.length, "section en double")
+    .transform((a) => NAV_SECTIONS.filter((s) => a.includes(s))),
 };
 export const Preferences = z
   .object(prefFields)
@@ -272,7 +278,7 @@ export type Preferences = z.output<typeof Preferences>;
 export const PreferencesPatch = z.object(prefFields).partial().strict();
 export type PreferencesPatch = z.input<typeof PreferencesPatch>;
 export const DEFAULT_PREFS: Preferences = {
-  theme: "sable", nonWorkingDays: [6, 7], firstDayOfWeek: 1, workdaysOnly: false, archiveAfter: "1sem", weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false, taskSort: DEFAULT_TASK_SORT,
+  theme: "sable", nonWorkingDays: [6, 7], firstDayOfWeek: 1, workdaysOnly: false, archiveAfter: "1sem", weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false, taskSort: DEFAULT_TASK_SORT, navCollapsed: [],
 };
 
 // ── Absences (congés, arrêts, temps bloqué) ──
@@ -960,7 +966,10 @@ export const DEFAULT_LABELS: LabelInput[] = [
 ];
 
 // ── Filtres enregistrés de la liste des tâches (task-list.ts) ────────
-export const TaskFilterInput = z.object({ name: SafeLine(TASK_FILTER_NAME_MAX), criteria: TaskFilterCriteria, isDefault: z.boolean().default(false) }).strict();
+// teamId = environnement du filtre : null pour « Mes tâches », sinon l'équipe (absent à la création : celui de l'ancien
+// critère « équipe », sinon « Mes tâches »). Ses étiquettes sont celles de cet environnement (vérifié par le serveur).
+const FilterEnv = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable();
+export const TaskFilterInput = z.object({ name: SafeLine(TASK_FILTER_NAME_MAX), teamId: FilterEnv.optional(), criteria: TaskFilterCriteria, isDefault: z.boolean().default(false) }).strict();
 export type TaskFilterInput = z.input<typeof TaskFilterInput>;
-export const TaskFilterPatch = z.object({ name: SafeLine(TASK_FILTER_NAME_MAX), criteria: TaskFilterCriteria, isDefault: z.boolean() }).partial().strict();
+export const TaskFilterPatch = z.object({ name: SafeLine(TASK_FILTER_NAME_MAX), teamId: FilterEnv, criteria: TaskFilterCriteria, isDefault: z.boolean() }).partial().strict();
 export type TaskFilterPatch = z.input<typeof TaskFilterPatch>;

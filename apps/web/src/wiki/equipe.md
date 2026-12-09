@@ -4,18 +4,21 @@
 Une **équipe** (un service, un projet) possède un **calendrier partagé**. On vous y **invite** (administrateur ou responsable) : vous recevez une **notification** (cloche, et un message en bas à droite si l'application est ouverte), et l'invitation apparaît en haut du tableau de bord et de **Mes équipes**, avec **Accepter** ou **Refuser**. Rien ne change tant que vous n'avez pas accepté.
 
 ## L'espace de l'équipe
-Le personnel et l'équipe sont **séparés**. Le menu **Équipe** liste **Mes équipes**, puis chaque équipe dont vous êtes membre. Une équipe ouvre son **espace**, avec quatre onglets :
+Le personnel et l'équipe sont **séparés**. Le menu **Équipe** liste **Mes équipes**, puis chaque équipe dont vous êtes membre (sans équipe, il affiche « Vous ne faites partie d'aucune équipe pour l'instant. »). Une équipe ouvre son **espace**, avec quatre onglets :
 - **Tâches** : les tâches de l'équipe, en colonnes (À faire, En cours, Fait, Annulée) ;
 - **Agenda** : le calendrier de l'équipe ; avec **Deux calendriers**, vous pouvez afficher votre agenda personnel (ou un calendrier partagé) à côté ou superposé. Votre agenda n'est montré qu'à vous, même affiché ici ;
 - **Étiquettes** : les étiquettes de l'équipe, communes à ses membres ;
-- **Membres** : membres, responsable et droits de chacun.
+- **Membres** : membres, responsable et droits de chacun. Si vous avez le droit **Gérer les membres** (ou si vous êtes administrateur), c'est ici que vous gérez l'équipe ; sinon, la liste est en lecture seule.
 
 La première visite affiche un encadré : ce qui est partagé avec l'équipe, ce qui reste privé, quels boutons utiliser.
 
 Tout se met à jour **en temps réel** : une tâche ajoutée, déplacée ou archivée par un collègue, un membre ajouté, des droits changés, une absence posée apparaissent sans recharger la page.
 
 ## Mes équipes
-**Équipe → Mes équipes** est toujours là. Il liste les équipes dont vous êtes membre, leurs membres et les droits, avec **Ouvrir l'espace de l'équipe**. Si vous n'êtes que membre, la page est en lecture seule. Sans équipe, la page l'indique : « Vous ne gérez aucune équipe et n'êtes rattaché(e) à aucune équipe ».
+**Équipe → Mes équipes** est toujours là. C'est la liste des équipes dont vous êtes membre : un clic ouvre l'espace de l'équipe. Si vous gérez une équipe, le bouton **Gérer** mène directement à son onglet **Membres**. Vos invitations en attente s'affichent aussi en haut de cette page. Sans équipe, la page l'indique : « Vous ne faites partie d'aucune équipe pour l'instant. »
+
+## Replier les sections du menu
+Chaque section du menu de gauche (**Personnel**, **Équipe**, **Administration**, **Aide**) se replie ou se déplie avec la petite flèche à droite de son titre (au clavier : `Tab` jusqu'au titre, puis `Entrée` ou `Espace`). Votre choix est retenu pour votre compte, sur tous vos appareils. La section qui contient la page affichée s'affiche dépliée quand vous y arrivez, pour ne pas perdre où vous êtes ; si vous la repliez, elle restera repliée une fois que vous l'aurez quittée.
 
 ## Vos droits sur le calendrier de l'équipe
 | Droit | Vous pouvez |
@@ -66,13 +69,13 @@ Chaque personne attribuée peut marquer la tâche **faite**, et cocher les élé
 
 Chaque réponse (acceptée, en attente, autre date proposée, refusée, date acceptée, date changée) est **notifiée à l'autre partie**. Dans l'agenda, une tâche attribuée montre une **icône de personne avec le nom** (« Vous » si c'est vous, puis « +2 » s'il y a d'autres personnes) et « à accepter » tant que ce n'est pas fait ; au survol et dans la fenêtre de la tâche : **attribuée à qui, par qui, et quand**, une ligne par personne.
 
-## Si vous êtes responsable
-Dans **Mes équipes**, vous pouvez :
+## Si vous êtes responsable (ou si vous avez « Gérer les membres »)
+Dans l'espace de l'équipe, onglet **Membres** (depuis **Mes équipes**, bouton **Gérer**), vous pouvez :
 - **inviter** quelqu'un : chercher son prénom ou son nom (3 lettres au moins), **Choisir**, cocher ses droits (par défaut : voir, ajouter des tâches et modifier), puis **Inviter**. Un récapitulatif (personne, rôle, droits) s'affiche avant l'envoi ; rien n'est envoyé avant ce bouton. La personne voit l'invitation aussitôt et l'accepte ou la refuse ; vous pouvez **retirer** une invitation en attente ;
 - **régler ses droits** : cocher ou décocher les cases ne change qu'un **brouillon** (la ligne est marquée « modifié »). **Enregistrer les droits** affiche ce qui est ajouté et retiré pour chaque personne ; **Confirmer et envoyer** l'enregistre, **Revenir** ou **Annuler** n'envoie rien. La personne est prévenue par une notification ;
 - **retirer** un membre : une confirmation s'affiche, et le bouton **Retirer** ne s'active qu'après 5 secondes. Pour revenir, la personne devra être réinvitée.
 
-**Ouvrir l'espace de l'équipe**, en haut à droite, mène à ses onglets. Vous ne pouvez pas donner un droit que vous n'avez pas, ni changer vos propres droits. Nommer d'autres responsables reste réservé aux administrateurs.
+Vous ne pouvez pas donner un droit que vous n'avez pas, ni changer vos propres droits. Nommer d'autres responsables reste réservé aux administrateurs.
 
 ## Ce que l'équipe ne voit pas
 Vos **tâches personnelles**, vos **étiquettes personnelles** et vos **rappels**. Seul le calendrier de l'équipe est partagé.

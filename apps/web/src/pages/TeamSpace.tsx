@@ -1,14 +1,14 @@
 import { type Me, hasPerm, isStaff } from "@vaeom/shared";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ListTodo, Network, Tags, Users } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api } from "../api";
 import { ErrorText } from "../components/Form";
 import { IntroBanner } from "../components/IntroBanner";
 import { Agenda } from "./Agenda";
 import { Labels } from "./Labels";
 import { Tasks } from "./Tasks";
-import { TeamPanel } from "./Teams";
+import { TeamPanel } from "../components/TeamMembers";
 
 const TABS = [
   { id: "taches", label: "Tâches", icon: ListTodo },
@@ -25,6 +25,7 @@ type Tab = (typeof TABS)[number]["id"];
 export function TeamSpace({ me }: { me: Me }) {
   const id = Number(useParams().id);
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const mine = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const team = mine.data?.find((t) => t.id === id);
   const staff = isStaff(me.role);
@@ -63,8 +64,10 @@ export function TeamSpace({ me }: { me: Me }) {
         {team && tab === "taches" && <Tasks key={id} me={me} teamId={id} canAdd={hasPerm(team.perms, "ajouter")} />}
         {team && tab === "agenda" && <Agenda key={id} me={me} base={`equipe:${id}`} />}
         {team && tab === "etiquettes" && <Labels key={id} teamId={id} canManage={hasPerm(team.perms, "etiquettes")} />}
-        {tab === "membres" && (
-          <TeamPanel key={id} id={id} admin={staff} manage={staff || (!!team && hasPerm(team.perms, "gerer"))} chief={me.role === "admin"} meId={me.id} onDeleted={() => history.back()} />
+        {/* Pas avant de connaître mes droits (« Mes équipes ») : sinon la liste en lecture seule s'affiche un instant pour qui
+            gère, et l'onglet Membres se monte (et interroge le serveur) avant de céder la place à l'onglet Tâches. */}
+        {tab === "membres" && !mine.isPending && (
+          <TeamPanel key={id} id={id} admin={staff} manage={staff || (!!team && hasPerm(team.perms, "gerer"))} chief={me.role === "admin"} meId={me.id} onDeleted={() => navigate("/equipes", { replace: true })} />
         )}
       </div>
     </>

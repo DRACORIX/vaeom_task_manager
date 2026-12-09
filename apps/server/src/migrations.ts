@@ -677,6 +677,38 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
       CREATE INDEX task_filters_user ON task_filters(user_id);
       CREATE UNIQUE INDEX task_filters_default ON task_filters(user_id) WHERE is_default = 1;`,
   },
+  {
+    // tasks.started_at : date de prise en charge (passage à « en cours »), posée par le serveur, remise à NULL quand la
+    // tâche revient « à faire » ; tri automatique de la colonne « En cours ». Tâches déjà en cours : leur dernière
+    // modification (meilleure approximation connue).
+    // task_filters.team_id : environnement du filtre (NULL = « Mes tâches », sinon l'équipe) ; il ne s'applique que là et
+    // ne cite que les étiquettes de cet environnement. Reprise : l'ancien critère « équipe » s'il désigne une équipe
+    // existante, sinon « Mes tâches » ; le critère est vidé (l'environnement le remplace) ; les étiquettes d'un autre
+    // environnement (ou supprimées) sont retirées. Un filtre « par défaut » par environnement (index refait).
+    id: 27,
+    name: "prise-en-charge-environnement-filtres",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN started_at TEXT;               -- instant
+      UPDATE tasks SET started_at = updated_at WHERE status = 'en_cours';
+
+      ALTER TABLE task_filters ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE;
+      UPDATE task_filters SET team_id = json_extract(criteria, '$.teamId')
+        WHERE json_type(criteria) = 'object' AND json_type(criteria, '$.teamId') = 'integer'
+          AND EXISTS (SELECT 1 FROM teams WHERE id = json_extract(task_filters.criteria, '$.teamId'));
+      UPDATE task_filters SET criteria = json_set(criteria, '$.teamId', json('null'))
+        WHERE json_type(criteria) = 'object' AND json_type(criteria, '$.teamId') IS NOT NULL;
+      UPDATE task_filters SET criteria = json_set(criteria, '$.hideLabels', json((SELECT json_group_array(j.value) FROM json_each(task_filters.criteria, '$.hideLabels') j
+          WHERE EXISTS (SELECT 1 FROM labels l WHERE l.id = j.value
+            AND ((task_filters.team_id IS NULL AND l.team_id IS NULL AND l.owner_id = task_filters.user_id) OR l.team_id = task_filters.team_id)))))
+        WHERE json_type(criteria) = 'object' AND json_type(criteria, '$.hideLabels') = 'array';
+      UPDATE task_filters SET criteria = json_set(criteria, '$.onlyLabels', json((SELECT json_group_array(j.value) FROM json_each(task_filters.criteria, '$.onlyLabels') j
+          WHERE EXISTS (SELECT 1 FROM labels l WHERE l.id = j.value
+            AND ((task_filters.team_id IS NULL AND l.team_id IS NULL AND l.owner_id = task_filters.user_id) OR l.team_id = task_filters.team_id)))))
+        WHERE json_type(criteria) = 'object' AND json_type(criteria, '$.onlyLabels') = 'array';
+      DROP INDEX task_filters_default;
+      CREATE UNIQUE INDEX task_filters_default ON task_filters(user_id, ifnull(team_id, 0)) WHERE is_default = 1;
+      CREATE INDEX task_filters_team ON task_filters(team_id) WHERE team_id IS NOT NULL;`,
+  },
 ];
 
 export type Migration = (typeof migrations)[number];

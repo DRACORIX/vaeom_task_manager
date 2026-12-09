@@ -56,12 +56,18 @@ Les deux droits portent sur des choses différentes :
 
 Un membre invité reçoit par défaut **Voir**, **Ajouter des tâches** et **Modifier** : il voit le calendrier, y crée des tâches et fait avancer celles des autres (titre, notes, statut, liste, étiquettes posées), mais ne les annule, ne les archive ni ne les supprime, et ne touche pas au jeu d'étiquettes de l'équipe. Donnez **Archiver, restaurer** à qui range le calendrier commun (sans pouvoir rien effacer), **Supprimer, annuler** à qui peut effacer, et **Gérer les étiquettes** à une ou deux personnes qui tiennent le jeu d'étiquettes à jour, pour qu'il reste cohérent.
 
+## Où se gère une équipe
+- **Équipe → Mes équipes** (administration : **Équipe → Équipes**, toutes les équipes) est une simple liste : un clic ouvre l'**espace de l'équipe** ; le bouton **Gérer** (si vous gérez l'équipe) ouvre directement son onglet **Membres**. Vos invitations en attente s'affichent en haut de cette page. Sans équipe : « Vous ne faites partie d'aucune équipe pour l'instant. »
+- Toute la gestion (inviter, invitations en attente, droits, responsables, retrait, suppression de l'équipe) se fait dans l'onglet **Membres** de l'espace de l'équipe (`/equipes/<id>?onglet=membres`). Avec « Gérer les membres » ou l'administration, vous y gérez l'équipe ; sinon, vous y voyez la liste des membres et de leurs droits, en lecture seule (sans case ni bouton).
+- L'administration qui n'est pas membre de l'équipe ne voit que cet onglet : les tâches de l'équipe ne lui sont pas visibles.
+- Le serveur revérifie chaque action : masquer un bouton n'est qu'un confort, jamais la protection.
+
 ## 1. Créer une équipe (administrateur)
-1. **Administration → Équipes → Nouvelle équipe**.
-2. Saisir le nom (« Service juridique »), puis **Créer**.
+1. **Équipe → Équipes → Nouvelle équipe**.
+2. Saisir le nom (« Service juridique »), puis **Créer** : l'équipe s'ouvre sur son onglet **Membres**, prête pour les invitations.
 
 ## 2. Inviter des membres
-1. Sélectionner l'équipe dans la liste de gauche.
+1. Ouvrir l'équipe, onglet **Membres** (bouton **Gérer** dans la liste des équipes).
 2. Dans « Inviter quelqu'un », taper au moins 3 lettres du prénom ou du nom, puis **Choisir** la personne. L'annuaire ne montre que le nom affiché, jamais l'identifiant de connexion (v0.21.0) ; le compte de secours n'y figure pas.
 3. Choisir le rôle (**Membre** ou **Responsable** : administrateur seulement) et cocher les droits. Par défaut : **Voir**, **Ajouter des tâches** et **Modifier**. On ne peut pas donner un droit qu'on n'a pas.
 4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton ; **Annuler** abandonne.
@@ -83,12 +89,12 @@ Exemples :
 ## 4. Responsables
 - **Couronne** sur la ligne d'un membre : le **nommer responsable** ; icône de personne sur la ligne d'un responsable : le **repasser membre** (administrateur seulement).
 - Une **confirmation** s'affiche sous la ligne, avec les droits avant et après ; rien n'est envoyé avant **Nommer responsable** ou **Repasser membre**, **Annuler** (ou `Échap`) abandonne. La personne est prévenue. Un responsable repassé membre reçoit les droits par défaut (Voir, Ajouter des tâches, Modifier), modifiables ensuite.
-- Un responsable voit l'entrée **Mes équipes** dans le menu et gère ses équipes depuis là.
-- **Ouvrir l'espace de l'équipe** (en haut à droite) mène à ses onglets Tâches, Agenda, Étiquettes et Membres.
+- Un responsable gère ses équipes depuis l'onglet **Membres** de leur espace (menu **Équipe**, nom de l'équipe, ou **Mes équipes → Gérer**).
+- La notification « Vos droits dans l'équipe … ont changé » ouvre cet onglet.
 
 ## 5. Retirer un membre, supprimer une équipe
 - **Retirer** (icône sur la ligne) : une confirmation s'affiche ; le bouton **Retirer** ne s'active qu'après un compte à rebours de 5 secondes. La personne n'accède plus au calendrier de l'équipe (pour revenir, il faut une nouvelle invitation). Ses propres tâches ne bougent pas.
-- **Supprimer l'équipe** (administrateur, bouton en bas à droite) : un récapitulatif dit combien de membres perdent l'accès ; le bouton **Supprimer** ne s'active qu'après 5 secondes. Les tâches du calendrier d'équipe **reviennent à leurs auteurs**, en privé. Rien n'est effacé.
+- **Supprimer l'équipe** (administrateur, bouton en bas à droite) : un récapitulatif dit combien de membres perdent l'accès ; le bouton **Supprimer** ne s'active qu'après 5 secondes. Les tâches du calendrier d'équipe **reviennent à leurs auteurs**, en privé. Rien n'est effacé. On revient ensuite à la liste des équipes.
 
 ## Dans l'agenda
 - Créer une tâche d'équipe : depuis l'espace de l'équipe (onglet Tâches ou Agenda, **Nouvelle tâche**), ou **Nouvelle tâche → Calendrier : Équipe X**. Le choix n'apparaît que si vous avez « Ajouter » dans cette équipe.
@@ -172,3 +178,9 @@ Exemples :
 - **Temps réel** : archiver, restaurer et annuler un déplacement passent par `signals.ts` (`tasks` aux personnes qui voient la tâche, avant et après) ; la cloche des personnes attribuées se relit (`notifications`). Rien sur un refus.
 - **Journal** : `tache.restauree`, `tache.deplacement_annule` (identifiant de la tâche seulement).
 - **Vérifier** : `npm run verify` (`archivage-droits.test.ts`, `droits-temps-reel.test.ts`, `checklist-archive-rights.test.ts`, `migrations-robustesse.test.ts`).
+
+## Gestion dans l'onglet « Membres » et menu repliable (notes techniques)
+- **Web** : `pages/Teams.tsx` ne fait plus que lister (liens `/equipes/:id`, et `/equipes/:id?onglet=membres` pour qui gère), créer une équipe (administration) et afficher mes invitations. La gestion (`TeamPanel`, `AddMember`, `RoleConfirm`) est dans `components/TeamMembers.tsx`, rendue par l'onglet « Membres » de `pages/TeamSpace.tsx` ; sans la gestion, une liste en lecture seule (`ReadOnlyMembers`) et aucune requête aux invitations de l'équipe. Aucune route serveur ne change de règle.
+- **Notification `droits`** d'équipe : lien `/equipes/:id?onglet=membres` (calculé à la lecture : vaut aussi pour les notifications déjà enregistrées). L'invitation garde le lien `/equipes`, où se trouvent les invitations en attente.
+- **Menu repliable** : préférence `navCollapsed` (`packages/shared`, `prefFields`) : tableau des sections repliées parmi `personnel`, `equipe`, `administration`, `aide` ; Zod strict, 4 au plus, sans doublon, rangé dans l'ordre canonique ; défaut `[]`. Préférences non chargées : tout déplié. La section de la page affichée (`sectionOf`, `components/NavSection.tsx`) s'affiche dépliée à chaque arrivée sur une page ; la replier l'enregistre aussi comme repliée (elle reste repliée depuis les pages des autres sections). Bouton avec `aria-expanded` et `aria-controls`, contenu replié `inert`, transition coupée par `prefers-reduced-motion`.
+- **Vérifier** : `npm run verify` (`apps/web/test/equipes-nav.test.tsx`, `apps/server/test/prefs-nav.test.ts`, `audit-1b-droits.test.ts`, `checklist-archive-rights.test.ts`).

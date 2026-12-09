@@ -7,29 +7,49 @@
 Bouton **Nouvelle tâche**, tout à droite de la ligne de recherche. La fenêtre s'ouvre sur le **titre** et les **notes** ; le reste s'ajoute à la demande, voir « La fenêtre d'une tâche » ci-dessous. Une tâche sans date est « à planifier » : donnez-lui une date dans la fenêtre ou depuis l'agenda.
 
 ## Rechercher, trier, filtrer
-Au-dessus des colonnes :
+Au-dessus des colonnes, une seule barre :
 - **Rechercher** : cherche dans le titre, les notes et le nom des étiquettes, sans tenir compte des accents ni des majuscules (« ete » trouve « Été »). Avec plusieurs mots, chacun doit apparaître quelque part. `Échap` ou la croix efface la recherche ;
-- **Catégorie** : une étiquette, ou « Sans étiquette » ;
-- **Trier par** : voir ci-dessous ;
-- **Afficher chaque occurrence** : voir « Une ligne par série ».
+- **Afficher chaque occurrence** : voir « Une ligne par série » ;
+- vos **filtres enregistrés** en puces, et **Ajouter un filtre** ;
+- **Trier par**, avec le bouton de sens à côté.
 
-Pendant une recherche ou une catégorie, le nombre de lignes trouvées s'affiche (« 3 tâches sur 12 »), avec **Effacer les filtres**. Le tableau de bord garde sa recherche et son tri propres.
+Pendant une recherche, le nombre de lignes trouvées s'affiche (« 3 tâches sur 12 »), avec **Effacer la recherche**. Il n'y a plus de menu « Catégorie » : une étiquette, ou « Sans étiquette », se choisit dans un filtre. Le tableau de bord garde sa recherche, son tri et sa catégorie propres.
 
 ### Trier
-**Trier par** propose : **date d'ajout** (par défaut, la dernière ajoutée en haut), **date de réalisation** (la dernière faite en haut, les tâches pas encore faites ensuite), **échéance** (la plus proche en haut, les tâches sans échéance à la fin), **jour prévu**, **date de modification**, **titre**, **importance**, **durée** et **étiquette**. Le bouton à côté (flèches) **inverse le sens**. Une valeur absente (pas d'échéance, pas encore faite) reste toujours en fin de liste.
+Par défaut, le tri est **Automatique (selon la colonne)** : chaque colonne est rangée selon sa propre date, la plus récente en haut :
+
+| Colonne | Rangée par |
+|---|---|
+| **À faire** | date d'ajout |
+| **En cours** | date de **prise en charge** (le passage en « En cours ») |
+| **Fait** | date de réalisation |
+| **Annulée** | date d'annulation |
+
+La date de prise en charge est notée par le serveur quand la tâche passe en « En cours » ; elle est effacée si la tâche revient « À faire », et gardée une fois la tâche faite : rouvrir une tâche faite (ou annuler son passage à « Fait ») la remet à sa place dans « En cours ». Pour les tâches déjà en cours avant cette version, c'est leur dernière modification qui sert.
+
+**Trier par** propose aussi : **date d'ajout**, **date de prise en charge**, **date de réalisation** (la dernière faite en haut, les tâches pas encore faites ensuite), **échéance** (la plus proche en haut, les tâches sans échéance à la fin), **jour prévu**, **date de modification**, **titre**, **importance**, **durée** et **étiquette**. Le bouton à côté (flèches) **inverse le sens**. Une valeur absente (pas d'échéance, pas encore faite) reste toujours en fin de liste.
 
 Votre choix est **mémorisé sur votre compte** : il vous suit d'un appareil à l'autre. Le tri est fait par le serveur, sur toute la liste, avant de la découper en pages : la première page contient bien les premières tâches du tri choisi. Dans chaque colonne, les cartes suivent cet ordre.
 
 ### Filtres enregistrés
-Au-dessus de la recherche, vos **filtres enregistrés** s'affichent en puces. **Ajouter un filtre** ouvre une fenêtre où vous composez un filtre et lui donnez un **nom** (60 caractères au plus). Les critères se **cumulent** (une tâche doit les remplir tous) :
+**Ajouter un filtre** ouvre une fenêtre où vous composez un filtre et lui donnez un **nom** (60 caractères au plus). Sur grand écran, elle tient sur deux colonnes ; les boutons **Enregistrer** et **Annuler** restent toujours visibles en bas. Les critères se **cumulent** (une tâche doit les remplir tous) :
 - **Période** : aujourd'hui, cette semaine (du lundi au dimanche), ce mois-ci, échéance avant la fin du mois (en retard compris), en retard (ni faite ni annulée, échéance ou à défaut jour prévu passé), sans date (ni jour prévu ni échéance). Une tâche compte pour une période si son **jour prévu ou son échéance** y tombe ;
 - **État** : à faire, en cours, faite, annulée (aucun coché : tous) ;
-- **Étiquettes** : pour chaque étiquette, **Masquer** (ex. cacher les « Réunion ») ou **Seulement** (ne garder que les tâches portant l'une d'elles). Les étiquettes proposées sont les vôtres et celles de vos équipes ;
-- **Équipe** : le filtre ne sert alors que dans l'espace de cette équipe ;
-- **Importantes seulement**, **Tri appliqué** (sinon votre tri habituel), **Afficher chaque occurrence des séries** ;
-- **Appliquer ce filtre à l'ouverture de la liste** : votre filtre **par défaut** (un seul ; marqué d'une étoile).
+- **Étiquettes** : tapez quelques lettres dans **Choisir une étiquette** (20 suggestions au plus, affinées par la saisie ; flèches `↑` `↓` puis `Entrée`, ou un clic). Pour chaque étiquette choisie : **Exclure** (ex. cacher les « Réunion ») ou **Garder uniquement** (ne garder que les tâches portant l'une d'elles) ; la croix la retire du filtre ;
+- **Sans étiquette** : seulement les tâches qui n'ont aucune étiquette (ne se combine pas avec « Garder uniquement ») ;
+- **Importantes seulement**, **Trier les tâches de ce filtre par** (quand le filtre est actif, la liste prend ce tri ; « Ne pas changer le tri de la liste » garde celui de **Trier par**), **Afficher chaque occurrence des séries** ;
+- **Appliquer ce filtre à l'ouverture de la liste** : votre filtre **par défaut** (un par environnement ; marqué d'une étoile).
 
-Un clic sur une puce applique le filtre, un second le retire. Sur la puce active, le **crayon** le modifie et la **corbeille** le supprime (avec **Annuler l'action**). Vous avez **20 filtres** au plus ; ils sont rangés sur votre compte, personne d'autre ne les voit.
+**Fermer sans perdre** : un clic à côté de la fenêtre ou `Échap` la ferme en gardant votre saisie comme **brouillon** ; à la prochaine ouverture, « Brouillon repris » s'affiche, avec **Repartir de zéro**. **Annuler** abandonne la saisie. Dans le champ des étiquettes, `Échap` ferme d'abord les suggestions.
+
+Un clic sur une puce applique le filtre, un second le retire. Sur la puce active, le **crayon** le modifie, la **corbeille** le supprime (avec **Annuler l'action**) et la **croix** le retire de la liste (il reste enregistré).
+
+**Critères du filtre actif** : sous les puces, chaque critère du filtre actif s'affiche en petite pastille (« Cette semaine », « Sans « Réunion » »…). Sa croix le retire **pour cette fois**, sans modifier le filtre enregistré ; **Rétablir le filtre complet** le remet. Changer de filtre oublie ces retraits.
+
+### Un filtre par environnement
+Chaque filtre appartient à **un environnement** : **Mes tâches** (personnel) ou **une équipe** précise. Il est créé dans la page où vous cliquez sur **Ajouter un filtre**, ne s'affiche que là et ne s'applique que là. Sur **Mes tâches**, la fenêtre ne propose que vos étiquettes personnelles ; dans l'espace d'une équipe, seulement celles de cette équipe : on ne mélange jamais les deux, et le serveur refuse une étiquette d'un autre environnement.
+
+Vous avez **20 filtres** au plus par environnement ; deux filtres d'environnements différents peuvent porter le même nom. Ils sont rangés sur votre compte, personne d'autre ne les voit. À la mise à jour, un filtre existant est rangé dans l'équipe qu'il citait (sinon dans Mes tâches), et les étiquettes d'un autre environnement en sont retirées.
 
 Les dates (aujourd'hui, la semaine, la fin du mois) sont calculées par le serveur, dans le **fuseau horaire de l'installation**, pas selon l'horloge de votre ordinateur. Un filtre ne fait que **réduire** la liste : il ne montre jamais une tâche que vous ne pourriez pas voir. Si une étiquette citée est supprimée, ou si vous quittez l'équipe, le filtre continue de fonctionner sans ce critère ; un **triangle** sur la puce le signale (le survol dit quoi). Modifiez le filtre pour le remettre à jour.
 
@@ -148,4 +168,4 @@ Une tâche **importante** apparaît en rouge hachuré. Pour la marquer, ouvrez-l
 ## Confidentialité
 Vos tâches personnelles ne sont visibles que de vous. Les administrateurs et les responsables d'équipe **ne les voient pas**. Seules les tâches placées dans le calendrier d'une équipe sont visibles par cette équipe, selon les droits de chacun.
 
-La **poignée** (six points, en haut à droite de la carte) indique qu'on peut la glisser vers une autre colonne. L'ordre des cartes dans une colonne suit le tri choisi (**Trier par** ; tri **Importance** pour avoir les tâches importantes en tête).
+La **poignée** (six points, en haut à droite de la carte) indique qu'on peut la glisser vers une autre colonne. L'ordre des cartes dans une colonne suit le tri choisi (**Trier par** : par défaut, la plus récente de la colonne en haut ; tri **Importance** pour avoir les tâches importantes en tête).

@@ -193,7 +193,8 @@ describe("filtres enregistrés", () => {
     const zl = (await call(app, zoe, "GET", "/api/task-filters")).json() as { ignored: { labels: number; team: boolean } }[];
     expect(zl[0]!.ignored).toEqual({ labels: 1, team: true });
     expect(await list(app, zoe, `team=${team.id}&vue=liste&filtre=${zf.id}`)).toEqual([]);
-    expect(await list(app, zoe, `vue=liste&filtre=${zf.id}`)).toEqual([]);
+    // Hors de son environnement (l'équipe) : refusé, jamais appliqué à une autre liste.
+    expect((await call(app, zoe, "GET", `/api/tasks?vue=liste&filtre=${zf.id}`)).statusCode).toBe(400);
     // Étiquette supprimée : ignorée, le filtre ne casse pas (masquer n'a plus d'effet).
     await call(app, alice, "DELETE", `/api/labels/${reunion.id}`);
     expect(((await call(app, alice, "GET", "/api/task-filters")).json() as { id: number; ignored: { labels: number } }[]).find((f) => f.id === hide.id)!.ignored.labels).toBe(1);
@@ -260,7 +261,7 @@ describe("tri de la liste", () => {
 
   it("chaque critère, dans son sens naturel et inversé ; valeurs absentes toujours en dernier", async () => {
     const ctx = await sorted();
-    expect(await order(ctx, "")).toEqual(["cerise", "banane", "Abricot"]); // défaut : date d'ajout, la plus récente en haut
+    expect(await order(ctx, "tri=ajout")).toEqual(["cerise", "banane", "Abricot"]); // date d'ajout, la plus récente en haut
     expect(await order(ctx, "tri=ajout&sens=asc")).toEqual(["Abricot", "banane", "cerise"]);
     expect(await order(ctx, "tri=realisation")).toEqual(["cerise", "Abricot", "banane"]); // la dernière faite en haut, non faite ensuite
     expect(await order(ctx, "tri=realisation&sens=asc")).toEqual(["Abricot", "cerise", "banane"]);
@@ -341,16 +342,15 @@ describe("revue : tri avec accents, durée des créneaux, filtre à remettre à 
     expect((await list(app, alice, `owner=${aliceId}&vue=liste&tri=duree`)).map((t) => t.title)).toEqual(["Quatre heures", "Trois créneaux", "Estimée 2 h"]);
   });
 
-  it("étiquette supprimée ou équipe quittée : le filtre est servi sans elles, et le renvoyer tel quel est accepté", async () => {
-    const { app, admin, alice, team, aliceId } = await setup();
+  it("étiquette supprimée : le filtre est servi sans elle, et le renvoyer tel quel est accepté", async () => {
+    const { app, alice } = await setup();
     const reunion = (await call(app, alice, "POST", "/api/labels", { ...LABEL, name: "Réunion" })).json() as { id: number };
     const perso = (await call(app, alice, "POST", "/api/labels", { ...LABEL, name: "Perso" })).json() as { id: number };
-    const f = (await call(app, alice, "POST", "/api/task-filters", { name: "Mix", criteria: { hideLabels: [reunion.id, perso.id], teamId: team.id } })).json() as { id: number };
+    const f = (await call(app, alice, "POST", "/api/task-filters", { name: "Mix", criteria: { hideLabels: [reunion.id, perso.id] } })).json() as { id: number };
     await call(app, alice, "DELETE", `/api/labels/${reunion.id}`);
-    await call(app, admin, "DELETE", `/api/teams/${team.id}/members/${aliceId}`);
     const got = ((await call(app, alice, "GET", "/api/task-filters")).json() as { id: number; name: string; criteria: Record<string, unknown>; ignored: unknown }[]).find((x) => x.id === f.id)!;
     expect(got.criteria).toMatchObject({ hideLabels: [perso.id], teamId: null });
-    expect(got.ignored).toEqual({ labels: 1, team: true });
+    expect(got.ignored).toEqual({ labels: 1, team: false });
     // Le formulaire renvoie ce qu'il a reçu (renommage) : accepté, et le filtre est remis à jour.
     const r = await call(app, alice, "PATCH", `/api/task-filters/${f.id}`, { name: "Mix 2", criteria: got.criteria, isDefault: false });
     expect(r.statusCode, r.body).toBe(200);

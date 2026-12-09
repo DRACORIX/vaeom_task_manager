@@ -9,6 +9,7 @@ import { ApiError, api } from "../api";
 import { usePrefs } from "../lib/prefs";
 import { applyTheme } from "../lib/theme";
 import { Brand } from "./Halftone";
+import { NavSection, useNavSections } from "./NavSection";
 import { Avatar, useMyPerson } from "./Avatar";
 import { PastTaskPrompt } from "./PastTaskPrompt";
 import { Reminders } from "./Reminders";
@@ -20,15 +21,6 @@ const link = ({ isActive }: { isActive: boolean }) =>
       ? "bg-surface-2 text-ink before:absolute before:top-2 before:bottom-2 before:-left-3 before:w-0.5 before:rounded-full before:bg-accent"
       : "text-ink-2 hover:bg-surface-2/60 hover:text-ink"
   }`;
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div>
-      <p className="mb-1 px-3 text-sm text-ink-3">{title}</p>
-      <div className="space-y-0.5">{children}</div>
-    </div>
-  );
-}
 
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const qc = useQueryClient();
@@ -45,6 +37,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const admin = me.role === "admin";
   const staff = isStaff(me.role);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const nav = useNavSections(pathname);
+  const section = (id: Parameters<typeof nav.isOpen>[0]) => ({ id, open: nav.isOpen(id), onToggle: () => nav.toggle(id) });
   // Thème choisi dans Compte (préférence enregistrée par le serveur).
   const { prefs, ready } = usePrefs();
   useEffect(() => { if (ready) applyTheme(prefs.theme); }, [ready, prefs.theme]);
@@ -85,31 +79,32 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         </div>
         <nav aria-label="Navigation principale" className="flex flex-col gap-5">
           {/* Le personnel et l'équipe sont séparés : chaque équipe a son propre espace (tâches, agenda, étiquettes, membres). */}
-          <Section title="Personnel">
+          <NavSection title="Personnel" {...section("personnel")}>
             <NavLink to="/agenda" className={link}><CalendarDays aria-hidden />Mon agenda</NavLink>
             <NavLink to="/taches" className={link}><ListTodo aria-hidden />Mes tâches</NavLink>
             <NavLink to="/etiquettes" className={link}><Tags aria-hidden />Mes étiquettes</NavLink>
             <NavLink to="/partages" className={link}><Share2 aria-hidden />Partages</NavLink>
-          </Section>
-          <Section title="Équipe">
+          </NavSection>
+          <NavSection title="Équipe" {...section("equipe")}>
             <NavLink to="/equipes" end className={link}><Network aria-hidden />{staff ? "Équipes" : "Mes équipes"}</NavLink>
             {teams.data?.map((t) => (
               <NavLink key={t.id} to={`/equipes/${t.id}`} className={link} title={`Espace de l'équipe ${t.name}`}><Users aria-hidden /><span className="truncate">{t.name}</span></NavLink>
             ))}
-          </Section>
+            {teams.isSuccess && teams.data.length === 0 && <p className="px-3 py-1 text-sm text-ink-3">Vous ne faites partie d'aucune équipe pour l'instant.</p>}
+          </NavSection>
           {staff && (
-            <Section title="Administration">
+            <NavSection title="Administration" {...section("administration")}>
               <NavLink to="/admin/utilisateurs" className={link}><Users aria-hidden />Utilisateurs</NavLink>
               {admin && <NavLink to="/admin/parametres" className={link}><Settings2 aria-hidden />Paramètres</NavLink>}
               <NavLink to="/admin/audit" className={link}><ScrollText aria-hidden />Journal</NavLink>
               {admin && <NavLink to="/admin/mises-a-jour" className={link}><RefreshCw aria-hidden />Mises à jour</NavLink>}
               {admin && <NavLink to="/admin/certificat" className={link}><ShieldCheck aria-hidden />Certificat</NavLink>}
-            </Section>
+            </NavSection>
           )}
-          <Section title="Aide">
+          <NavSection title="Aide" {...section("aide")}>
             <NavLink to="/aide" className={link}><BookOpen aria-hidden />Documentation</NavLink>
             <NavLink to="/support" className={link}><LifeBuoy aria-hidden />Support</NavLink>
-          </Section>
+          </NavSection>
         </nav>
         <div className="mt-auto space-y-2 border-t hairline pt-4">
           <NavLink to="/compte" className={link}>

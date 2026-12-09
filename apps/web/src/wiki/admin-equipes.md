@@ -1,13 +1,13 @@
 <!-- titre: Gérer les équipes et les droits | public: admin | ordre: 11 -->
 # Gérer les équipes et les droits
 
-**Équipe → Équipes** (administrateur et sous-administrateur).
+**Équipe → Équipes** (administrateur et sous-administrateur) liste toutes les équipes. Un clic ouvre l'espace de l'équipe ; tout se gère dans son onglet **Membres** (bouton **Gérer** de la liste). Si vous n'êtes pas membre de l'équipe, seul cet onglet s'affiche : ses tâches ne vous sont pas visibles.
 
 ## Créer une équipe
-**Nouvelle équipe** → nom (« Service juridique ») → **Créer**.
+Sur **Équipe → Équipes** : **Nouvelle équipe** → nom (« Service juridique ») → **Créer**. L'équipe s'ouvre aussitôt sur son onglet **Membres**, pour inviter ses premiers membres.
 
 ## Inviter des membres
-1. Sélectionner l'équipe à gauche.
+1. Ouvrir l'équipe, onglet **Membres** (bouton **Gérer** dans **Équipe → Équipes**).
 2. Taper 3 lettres au moins du prénom ou du nom, puis **Choisir** la personne (l'annuaire ne montre que les noms, jamais les identifiants de connexion).
 3. Choisir son **rôle** (**Membre** ou **Responsable**, qui a tous les droits) et cocher ses **droits** (par défaut : **Voir**, **Ajouter des tâches** et **Modifier**).
 4. Relire le **récapitulatif** (personne, rôle, droits), puis **Inviter**. Rien n'est envoyé avant ce bouton.
@@ -56,12 +56,11 @@ Exemples :
 ## Responsables
 - La **couronne** sur une ligne nomme un responsable ; l'icône de personne, sur la ligne d'un responsable, le repasse membre (il reçoit alors Voir, Ajouter des tâches et Modifier).
 - Chaque fois, une **confirmation** affiche les droits avant et après : rien n'est envoyé avant **Nommer responsable** ou **Repasser membre**. La personne est prévenue.
-- Les responsables gèrent leurs équipes depuis **Mes équipes**, sans pouvoir nommer d'autres responsables.
-- **Ouvrir l'espace de l'équipe** est en haut à droite.
+- Les responsables (et les membres qui ont « Gérer les membres ») gèrent leurs équipes depuis l'onglet **Membres** de l'espace de l'équipe, sans pouvoir nommer d'autres responsables. Les autres membres y voient la liste des membres et de leurs droits, en lecture seule.
 
 ## Retirer, supprimer
 - **Retirer un membre** : confirmation, bouton actif après **5 secondes**. Il perd l'accès au calendrier de l'équipe (pour revenir : nouvelle invitation). Ses tâches personnelles ne bougent pas.
-- **Supprimer l'équipe** (bouton en bas à droite) : un récapitulatif indique combien de membres perdent l'accès ; le bouton **Supprimer** ne s'active qu'après **5 secondes**. Les tâches du calendrier d'équipe **reviennent à leurs auteurs**. Rien n'est effacé.
+- **Supprimer l'équipe** (bouton en bas à droite de l'onglet **Membres**) : un récapitulatif indique combien de membres perdent l'accès ; le bouton **Supprimer** ne s'active qu'après **5 secondes**. Les tâches du calendrier d'équipe **reviennent à leurs auteurs**. Rien n'est effacé. Vous revenez ensuite à la liste des équipes.
 
 `Échap` ou **Annuler** abandonne toujours.
 

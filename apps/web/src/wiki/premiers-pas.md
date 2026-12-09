@@ -27,7 +27,7 @@ Sur la page d'accueil de Vaeom (la seule page de connexion), saisir votre **iden
 ## Se repérer
 | Zone | Contenu |
 |---|---|
-| Menu de gauche | **Tableau de bord** (et la cloche des notifications et rappels), puis **Personnel** (mon agenda, mes tâches, mes étiquettes, partages), **Équipe** (mes équipes et l'espace de chacune), Administration (administrateurs) et Aide |
+| Menu de gauche | **Tableau de bord** (et la cloche des notifications et rappels), puis **Personnel** (mon agenda, mes tâches, mes étiquettes, partages), **Équipe** (mes équipes et l'espace de chacune), Administration (administrateurs) et Aide ; chaque section se replie ou se déplie avec la petite flèche à droite de son titre (choix retenu pour votre compte) |
 | En bas du menu | Votre nom (accès à **Compte**), Déconnexion (en rouge, avec confirmation) |
 | Page principale | Le tableau de bord de la semaine |
 
