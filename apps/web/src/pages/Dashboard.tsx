@@ -19,6 +19,7 @@ import { useTaskHover } from "../components/TaskHover";
 import { useToast } from "../components/Toast";
 import { addDays, addMonths, dayName, dayNum, isOffDay, longDate, minutes, nowTime, periodLabel, range, startOfMonth, startOfWeek, weekDays } from "../lib/dates";
 import { loadLevel } from "../lib/load";
+import { timedSlots, timesText } from "../lib/planning";
 import { usePrefs } from "../lib/prefs";
 
 const live = (t: Task) => !t.cancelled;
@@ -239,12 +240,15 @@ export function Dashboard({ me }: { me: Me }) {
 
 type Hv = { meId: number; teamOf: (t: Task) => string | undefined; onOpen: (t: Task) => void };
 
-const isOngoing = (t: Task, now: string) => !!t.startTime && !!t.endTime && t.startTime <= now && now < t.endTime;
+/** Créneau en cours (plusieurs créneaux : celui qui contient maintenant, pas l'enveloppe ; ADR-011). */
+const slotNow = (t: Task, now: string) => timedSlots(t).find((x) => x.startTime <= now && now < x.endTime!);
+const isOngoing = (t: Task, now: string) => !!slotNow(t, now);
 /** Index de la 1re tâche horodatée qui commence après maintenant (-1 si aucune). */
 const firstAfter = (list: Task[], now: string) => list.findIndex((t) => !!t.startTime && t.startTime > now);
 const progress = (t: Task, now: string) => {
-  const a = minutes(t.startTime!);
-  const b = minutes(t.endTime!);
+  const sl = slotNow(t, now);
+  const a = minutes(sl?.startTime ?? t.startTime!);
+  const b = minutes(sl?.endTime ?? t.endTime!);
   return b > a ? Math.min(1, Math.max(0, (minutes(now) - a) / (b - a))) : 0;
 };
 
@@ -494,7 +498,7 @@ function Today({ tasks, today, now, absent, hv, onToggle, onAdd }: { tasks: Task
               <li key={t.id} className="relative">
                 {i === before && <NowMark now={now} />}
                 <span aria-hidden className={`absolute bottom-[21px] -left-[20px] size-2.5 rounded-full ring-2 ring-surface ${past || t.cancelled ? "bg-control" : "bg-accent"}`} />
-                <TodayItem t={t} when={`${t.startTime}–${t.endTime}`} hv={hv} onToggle={onToggle} past={past} />
+                <TodayItem t={t} when={timesText(t)} hv={hv} onToggle={onToggle} past={past} />
                 {i === ongoing && <InsideNow t={t} now={now} />}
               </li>
             );

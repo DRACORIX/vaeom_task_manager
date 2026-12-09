@@ -1,4 +1,4 @@
-import { type AssignInput, ASSIGN_STATES, type Assignment, type Task } from "@vaeom/shared";
+import { type AssignInput, ASSIGN_STATES, type Assignment, type Task, slotsText, taskSlots } from "@vaeom/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, Hourglass, Send, Undo2, X } from "lucide-react";
 import { useState } from "react";
@@ -7,6 +7,12 @@ import { useToast } from "./Toast";
 
 const when = (date: string, start: string | null, end: string | null) =>
   `${new Date(`${date}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}${start ? ` · ${start}${end ? `–${end}` : ""}` : ""}`;
+
+/** Jour et heures de la tâche : tous ses créneaux s'il en a plusieurs (ADR-011). */
+const taskWhen = (t: Task) => {
+  const list = taskSlots(t);
+  return list.length > 1 ? `${when(t.date!, null, null)} · ${slotsText(list)}` : when(t.date!, t.startTime, t.endTime);
+};
 
 /** « le 22 nov. à 21:30 » : moment de l'attribution (enregistré par le serveur). */
 export const assignedOn = (iso: string | null) =>
@@ -56,7 +62,9 @@ export function AssignBox({ task, a, meId, compact = false }: { task: Task; a: A
   const qc = useQueryClient();
   const toast = useToast();
   const [proposing, setProposing] = useState(false);
-  const [p, setP] = useState({ date: task.date ?? "", startTime: task.startTime ?? "", endTime: task.endTime ?? "" });
+  // Plusieurs créneaux : la proposition reste un seul horaire, l'heure du premier créneau ; tous suivent à l'acceptation.
+  const multi = taskSlots(task).length > 1;
+  const [p, setP] = useState({ date: task.date ?? "", startTime: task.startTime ?? "", endTime: multi ? "" : (task.endTime ?? "") });
   const answer = useMutation({
     mutationFn: (b: AssignInput) => api.assign(task.id, { ...b, assigneeId: a.assigneeId }),
     onSuccess: (r, b) => {
@@ -79,10 +87,10 @@ export function AssignBox({ task, a, meId, compact = false }: { task: Task; a: A
       {a.proposal && (
         <p className="flex items-center gap-1.5"><CalendarClock aria-hidden className="size-4 shrink-0 text-accent" strokeWidth={1.5} />
           {a.proposal.byId === meId ? "Vous proposez" : `${a.proposal.byName} propose`} : <strong className="font-medium">{when(a.proposal.date, a.proposal.startTime, a.proposal.endTime)}</strong>
-          {!compact && task.date && <span className="text-ink-3">(au lieu de {when(task.date, task.startTime, task.endTime)})</span>}
+          {!compact && task.date && <span className="text-ink-3">(au lieu de {taskWhen(task)})</span>}
         </p>
       )}
-      {a.myTurn && !a.proposal && task.date && <p className="text-ink-2">Prévue {when(task.date, task.startTime, task.endTime)}</p>}
+      {a.myTurn && !a.proposal && task.date && <p className="text-ink-2">Prévue {taskWhen(task)}</p>}
       {a.actions.length > 0 && !proposing && (
         <div className="flex flex-wrap gap-1.5">
           {can("accepter") && <button type="button" className="btn-primary h-8 px-3 text-sm" disabled={answer.isPending} onClick={() => answer.mutate({ action: "accepter" })}><Check aria-hidden />{a.proposal ? "Accepter cette date" : "Accepter"}</button>}
@@ -95,9 +103,10 @@ export function AssignBox({ task, a, meId, compact = false }: { task: Task; a: A
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-2">
             <input type="date" className="input h-9" aria-label="Jour proposé" value={p.date} onChange={(e) => setP({ ...p, date: e.target.value })} />
-            <input type="time" step={300} className="input h-9" aria-label="Début proposé (facultatif)" value={p.startTime} onChange={(e) => setP({ ...p, startTime: e.target.value })} />
-            <input type="time" step={300} className="input h-9" aria-label="Fin proposée (facultatif)" value={p.endTime} disabled={!p.startTime} title={!p.startTime ? "Indiquez d'abord l'heure de début" : undefined} onChange={(e) => setP({ ...p, endTime: e.target.value })} />
+            <input type="time" step={300} className="input h-9" aria-label={multi ? "Début du premier créneau proposé (facultatif)" : "Début proposé (facultatif)"} value={p.startTime} onChange={(e) => setP({ ...p, startTime: e.target.value })} />
+            {!multi && <input type="time" step={300} className="input h-9" aria-label="Fin proposée (facultatif)" value={p.endTime} disabled={!p.startTime} title={!p.startTime ? "Indiquez d'abord l'heure de début" : undefined} onChange={(e) => setP({ ...p, endTime: e.target.value })} />}
           </div>
+          {multi && <p className="text-ink-3">La tâche a {taskSlots(task).length} créneaux : acceptée, l'heure proposée devient le début du premier et les autres suivent (durées et écarts conservés).</p>}
           <div className="flex gap-1.5">
             <button type="button" className="btn-primary h-8 px-3 text-sm" disabled={!!timeProblem || answer.isPending} title={timeProblem ?? undefined}
               onClick={() => answer.mutate({ action: "proposer", date: p.date, startTime: p.startTime || null, endTime: p.startTime && p.endTime ? p.endTime : null })}><Send aria-hidden />Proposer</button>

@@ -59,6 +59,10 @@ function collect(db: Db, userId: number, scope: ExportScope) {
   const checklists = groupBy(all<{ task_id: number; text: string; done: number; doneAt: string | null }>(
     `SELECT c.task_id, c.text, c.done, c.done_at doneAt FROM task_checklist_items c JOIN tasks t ON t.id = c.task_id
       WHERE t.owner_id = ?${fullTask} ORDER BY c.task_id, c.position`, userId), "task_id");
+  // Créneaux détaillés (ADR-011) des tâches à plusieurs créneaux ; les autres exportent leur créneau unique (startAt, endAt).
+  const slots = groupBy(all<{ task_id: number; startAt: string; endAt: string }>(
+    `SELECT s.task_id, s.start_at startAt, s.end_at endAt FROM task_slots s JOIN tasks t ON t.id = s.task_id
+      WHERE t.owner_id = ?${fullTask} ORDER BY s.task_id, s.position`, userId), "task_id");
   const taskRows = db.prepare(
     `SELECT t.id, t.team_id, t.title, t.description, t.status, t.important, t.due_date date, t.start_at startAt, t.end_at endAt,
             t.deadline_date deadlineDate, t.deadline_at deadlineAt, t.estimate_minutes estimateMinutes,
@@ -76,6 +80,8 @@ function collect(db: Db, userId: number, scope: ExportScope) {
       yield {
         ...t,
         important: important === 1,
+        // Toujours présent (ajout compatible : les lecteurs d'avant l'ignorent) ; startAt / endAt restent l'enveloppe.
+        slots: slots.get(id) ?? (t.startAt ? [{ startAt: t.startAt, endAt: t.endAt }] : []),
         labels: (labels.get(id) ?? []).map((l) => l.name),
         reminders: reminders.get(id) ?? [],
         checklist: (checklists.get(id) ?? []).map((c) => ({ ...c, done: c.done === 1 })),
@@ -96,6 +102,9 @@ function collect(db: Db, userId: number, scope: ExportScope) {
     scope,
     profile: { username: u.username, firstName: u.first_name, lastName: u.last_name, email: u.email, role: roleOf(u), createdAt: u.created_at },
     preferences: prefs ? (JSON.parse(prefs.data) as unknown) : null,
+    // Filtres enregistrés de la liste des tâches (critères tels qu'enregistrés : identifiants d'étiquettes et d'équipe).
+    taskFilters: all<{ name: string; criteria: string; isDefault: number; createdAt: string }>("SELECT name, criteria, is_default isDefault, created_at createdAt FROM task_filters WHERE user_id=? ORDER BY id", userId)
+      .map((f) => ({ ...f, criteria: JSON.parse(f.criteria) as unknown, isDefault: f.isDefault === 1 })),
     labels: all("SELECT name, color, icon, pattern, fill, outline, pattern_color patternColor, text_color text, emoji, created_at createdAt FROM labels WHERE owner_id=? ORDER BY name", userId),
   };
   const tail = {

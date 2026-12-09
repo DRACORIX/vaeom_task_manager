@@ -71,7 +71,7 @@ Le **(i)** d'une section affiche son aide. Détails, et listes de contrôle : [L
 
 **Annuler** ou `Échap` : rien n'est enregistré.
 
-**Le planning à côté** : à droite de la fenêtre (en dessous sur petit écran, bouton **Voir le planning**), 1, 2 ou 3 jours de votre calendrier ou de celui de l'équipe. Vous y voyez la tâche en pointillés et la charge de chaque journée. Cliquez sur un créneau pour y poser la tâche : jour, début et fin se remplissent tout seuls, la durée est gardée. Les chevauchements, absences et jours fériés sont signalés, sans vous empêcher d'enregistrer.
+**Le planning à côté** : à droite de la fenêtre (en dessous sur petit écran, bouton **Voir le planning**), 1, 2 ou 3 jours de votre calendrier ou de celui de l'équipe. Vous y voyez la tâche en pointillés et la charge de chaque journée. Cliquez sur un créneau pour y poser la tâche : jour, début et fin se remplissent tout seuls, la durée est gardée. Avec plusieurs créneaux, chacun a son bloc en pointillés et le clic décale l'ensemble (le premier commence là). La charge du jour additionne les créneaux. Les chevauchements, absences et jours fériés sont signalés, sans vous empêcher d'enregistrer.
 
 ## Tâches récurrentes
 Une tâche qui se répète porte une petite icône de **répétition** (deux flèches en boucle) ; le survol donne la règle (« Tous les jours ouvrés »). Chaque occurrence se déplace, se termine ou s'annule comme une tâche ordinaire. Voir [Les tâches](taches.md).
@@ -107,7 +107,7 @@ Si vous fermez la fenêtre d'une tâche (Échap, croix, Annuler), changez de pag
 ## Modifier, déplacer, terminer
 Cliquer sur la tâche, changer la date ou les heures, puis **Enregistrer**. Cocher **Faite** quand c'est terminé.
 
-Plus rapide : **glisser la tâche** vers un autre jour, une autre heure ou la ligne « Journée ». Une confirmation montre l'ancienne et la nouvelle place et prévient d'un chevauchement ; **Annuler l'action** la remet en place, et les personnes attribuées retrouvent leur réponse d'avant (acceptée, en attente…) sans qu'on la leur redemande ; la notification du déplacement disparaît de leur cloche. Possible pendant quelques minutes, tant que personne n'a touché à la tâche entre-temps. Il faut le droit de replanifier.
+Plus rapide : **glisser la tâche** vers un autre jour, une autre heure ou la ligne « Journée ». Une confirmation montre l'ancienne et la nouvelle place et prévient d'un chevauchement ; Une tâche à **plusieurs créneaux** a un bloc par créneau dans les vues semaine et jour (« créneau 2/3 »), chacun ouvre la même tâche ; en vue mois, son heure de début est suivie de « +2 ». Glisser l'un de ses blocs déplace **tous** ses créneaux du même écart (durées et intervalles gardés) ; si l'un d'eux passait sur un autre jour, le déplacement est refusé. **Annuler l'action** la remet en place (tous ses créneaux), et les personnes attribuées retrouvent leur réponse d'avant (acceptée, en attente…) sans qu'on la leur redemande ; la notification du déplacement disparaît de leur cloche. Possible pendant quelques minutes, tant que personne n'a touché à la tâche entre-temps. Il faut le droit de replanifier.
 
 ## Absences et temps bloqué
 Bouton **Absence** (ou touche `a`) : choisir le motif (Congé, RTT, Arrêt maladie, Congé maternité, Congé paternité, Formation, Déplacement, Temps bloqué), la durée (**Journée**, **Matin** ou **Après-midi**) et les dates. Une demi-journée porte sur un seul jour ; une période dure un an au plus.

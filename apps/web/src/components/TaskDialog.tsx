@@ -1,11 +1,12 @@
 import type { ChecklistItem, ChecklistItemInput, MyTeam, RecurrenceInput, ReminderInput, Task } from "@vaeom/shared";
-import { MAX_ASSIGNEES, MAX_CHECKLIST, REMINDER_PRESETS, REPEATS, formatDuration, hasPerm, timingProblem } from "@vaeom/shared";
+import { MAX_ASSIGNEES, MAX_CHECKLIST, MAX_SLOTS, REMINDER_PRESETS, REPEATS, SLOTS_ORDER_PROBLEM, formatDuration, hasPerm, slotsProblem, sortSlots, timingProblem } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CalendarRange, Check, ChevronDown, CircleStop, Flag, Flame, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 import { api } from "../api";
 import { Assignments } from "./AssignBox";
+import { hhmm, minutes } from "../lib/dates";
 import type { Slot } from "../lib/planning";
 import { ChecklistCounter, ChecklistEditor, checklistPayload } from "./ChecklistEditor";
 import { DayPlanner } from "./DayPlanner";
@@ -26,6 +27,29 @@ export type Draft = { date: string | null; startTime?: string | null; endTime?: 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 
 const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 480, 960];
+
+/** Ligne de créneau du formulaire (chaînes vides = non renseigné). */
+type SlotRow = { startTime: string; endTime: string };
+
+/**
+ * Créneaux saisis (ADR-011), dans l'ordre des lignes : début manquant, puis les règles communes avec le serveur
+ * (slotsProblem). Les lignes sont triées à l'envoi : l'ordre de saisie n'est pas une erreur.
+ */
+export function slotRowsProblem(date: string, rows: readonly SlotRow[]): string | null {
+  if (rows.length < 2) return null;
+  const i = rows.findIndex((r) => !r.startTime);
+  if (i >= 0) return `Créneau ${i + 1} : indiquez l'heure de début`;
+  const p = slotsProblem(date || null, rows.map((r) => ({ startTime: r.startTime, endTime: r.endTime || null })));
+  return p === SLOTS_ORDER_PROBLEM ? null : p;
+}
+
+/** Ligne ajoutée par « Ajouter un créneau » : une heure après la fin du dernier créneau, 1 h ; vide si la journée est finie. */
+function nextRow(last: SlotRow): SlotRow {
+  const from = last.endTime || (last.startTime ? hhmm(Math.min(minutes(last.startTime) + 60, 24 * 60 - 1)) : "");
+  if (!from) return { startTime: "", endTime: "" };
+  const a = minutes(from) + 60;
+  return a + 60 > 24 * 60 - 1 ? { startTime: "", endTime: "" } : { startTime: hhmm(a), endTime: hhmm(a + 60) };
+}
 
 /** Paramètres facultatifs : chacun s'ajoute par un bouton « + … » et se retire par sa croix (qui vide ses valeurs). */
 type Key = "date" | "echeance" | "etiquettes" | "rappels" | "attribution" | "liste" | "repeter";
@@ -108,13 +132,17 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
   const navigate = useNavigate();
   // Liste telle que chargée à l'ouverture, figée : une coche reçue en temps réel ensuite ne compte pas comme un changement fait ici.
   const [initialChecklist] = useState<ChecklistItem[]>(() => task?.checklist ?? []);
+  // « Ajouter un créneau » : le focus clavier va sur le début de la ligne ajoutée (pas à l'ouverture du formulaire).
+  const [slotAdded, setSlotAdded] = useState(false);
   const [f, setF] = useState(() => ({
     title: task?.title ?? "",
     description: task?.description ?? "",
     important: !!task?.important,
     date: task?.date ?? draft?.date ?? "",
-    startTime: task?.startTime ?? draft?.startTime ?? "",
-    endTime: task?.endTime ?? draft?.endTime ?? "",
+    // Premier créneau ; les suivants (tâche à plusieurs créneaux, ADR-011) dans `extra`.
+    startTime: (task?.slots && task.slots.length > 1 ? task.slots[0]!.startTime : task?.startTime) ?? draft?.startTime ?? "",
+    endTime: (task?.slots && task.slots.length > 1 ? task.slots[0]!.endTime : task?.endTime) ?? draft?.endTime ?? "",
+    extra: (task?.slots && task.slots.length > 1 ? task.slots.slice(1).map((x) => ({ startTime: x.startTime, endTime: x.endTime ?? "" })) : []) as SlotRow[],
     deadlineDate: task?.deadlineDate ?? "",
     deadlineTime: task?.deadlineTime ?? "",
     estimate: task?.estimateMinutes ?? null as number | null,
@@ -174,8 +202,21 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
     qc.invalidateQueries({ queryKey: ["reminders-due"] });
     onClose();
   };
-  const timing = { date: f.date || null, startTime: f.date && f.startTime ? f.startTime : null, endTime: f.date && f.endTime ? f.endTime : null, deadlineDate: f.deadlineDate || null, deadlineTime: f.deadlineDate && f.deadlineTime ? f.deadlineTime : null };
-  const problem = timingProblem(timing)
+  // Plusieurs créneaux : envoyés triés dans `slots` (startTime / endTime = début du premier, fin du dernier). Une tâche
+  // qui en avait plusieurs et revient à un seul envoie aussi `slots` (sinon le serveur décalerait les anciens créneaux).
+  const rows: SlotRow[] = [{ startTime: f.startTime, endTime: f.endTime }, ...f.extra];
+  const multi = f.extra.length > 0;
+  const slotsProblemText = f.date ? slotRowsProblem(f.date, rows) : null;
+  const sorted = multi && f.date && !slotsProblemText ? sortSlots(rows.map((r) => ({ startTime: r.startTime, endTime: r.endTime || null }))) : null;
+  const sendSlots = !!sorted || (task?.slots?.length ?? 0) > 1;
+  const timing = {
+    date: f.date || null,
+    startTime: sorted ? sorted[0]!.startTime : f.date && f.startTime ? f.startTime : null,
+    endTime: sorted ? sorted.at(-1)!.endTime : f.date && f.endTime ? f.endTime : null,
+    deadlineDate: f.deadlineDate || null, deadlineTime: f.deadlineDate && f.deadlineTime ? f.deadlineTime : null,
+    ...(sendSlots ? { slots: sorted ?? (f.date && f.startTime ? [{ startTime: f.startTime, endTime: f.endTime || null }] : []) } : {}),
+  };
+  const problem = slotsProblemText ?? timingProblem(timing)
     ?? (f.reminders.some((r) => r.anchor === "debut") && !f.date ? "Rappel avant le début : ajoutez d'abord une date" : null)
     ?? (f.reminders.some((r) => r.anchor === "echeance") && !f.deadlineDate ? "Rappel avant l'échéance : ajoutez d'abord une échéance" : null)
     ?? (f.reminders.some((r) => r.anchor === "date" && !r.at) ? "Rappel à une date précise : indiquez la date et l'heure" : null)
@@ -285,7 +326,7 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
   // Retirer une section vide ses valeurs : date (avec heures et durée), échéance (avec heure)… timingProblem reste satisfait.
   const remove = (k: Key) => {
     const clear: Record<Key, Partial<typeof f>> = {
-      date: { date: "", startTime: "", endTime: "", estimate: null },
+      date: { date: "", startTime: "", endTime: "", extra: [], estimate: null },
       echeance: { deadlineDate: "", deadlineTime: "" },
       etiquettes: { labelIds: [] },
       rappels: { reminders: [] },
@@ -301,7 +342,11 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
   };
   // Clic dans le planning : jour, début et fin remplis (durée conservée) ; la section Date s'ouvre si elle était masquée.
   const place = (sl: Slot) => {
-    set({ date: sl.date, startTime: sl.startTime ?? "", endTime: sl.endTime ?? "" });
+    // Plusieurs créneaux : tous déplacés ensemble par le planning (sans heure : tous retirés).
+    if (sl.slots) {
+      const [first, ...rest] = sl.slots;
+      set({ date: sl.date, startTime: first?.startTime ?? "", endTime: first?.endTime ?? "", extra: rest.map((x) => ({ startTime: x.startTime, endTime: x.endTime ?? "" })) });
+    } else set({ date: sl.date, startTime: sl.startTime ?? "", endTime: sl.endTime ?? "" });
     setOpen((o) => (o.has("date") ? o : new Set(o).add("date")));
   };
   const removable = (k: Key) => (can[k] ? () => remove(k) : undefined);
@@ -311,11 +356,11 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
 
   const dateSection = shown("date") && (
     <Section title="Date" onRemove={removable("date")} focusOnMount={justOpened === "date"}
-      info={<><p>Sans heure, la tâche occupe la journée. Sans fin, elle dure le temps estimé (30 min par défaut).</p><p>Sans date, elle reste « à planifier » : retirez cette section.</p></>}>
+      info={<><p>Sans heure, la tâche occupe la journée. Sans fin, elle dure le temps estimé (30 min par défaut).</p><p>« Ajouter un créneau » : plusieurs plages le même jour ({MAX_SLOTS} au plus, sans chevauchement). Sur plusieurs jours, utilisez « Répéter ».</p><p>Sans date, elle reste « à planifier » : retirez cette section.</p></>}>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Field label="Jour" type="date" value={f.date} disabled={lockedTime} onChange={(e) => set({ date: e.target.value })} />
         <Field label="Début" type="time" step={300} value={f.startTime} disabled={lockedTime || !f.date} onChange={(e) => set({ startTime: e.target.value })} />
-        <Field label="Fin" hint="(facultatif)" type="time" step={300} value={f.endTime} disabled={lockedTime || !f.date || !f.startTime} onChange={(e) => set({ endTime: e.target.value })} />
+        <Field label="Fin" hint={multi ? undefined : "(facultatif)"} type="time" step={300} value={f.endTime} disabled={lockedTime || !f.date || !f.startTime} onChange={(e) => set({ endTime: e.target.value })} />
         <div>
           <label className="label" htmlFor="est">Durée estimée</label>
           <select id="est" className="input" value={f.estimate ?? ""} disabled={lockedTime} onChange={(e) => set({ estimate: e.target.value ? Number(e.target.value) : null })}>
@@ -324,7 +369,25 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
           </select>
         </div>
       </div>
-      {f.startTime && !f.endTime && <p className="text-sm text-ink-3">Fin calculée : début + {f.estimate ? formatDuration(f.estimate) : "30 min"}.</p>}
+      {f.startTime && !f.endTime && !multi && <p className="text-sm text-ink-3">Fin calculée : début + {f.estimate ? formatDuration(f.estimate) : "30 min"}.</p>}
+      {/* Autres créneaux du même jour (ADR-011) : une ligne début / fin chacun, retirable. */}
+      {f.extra.map((r, i) => (
+        <div key={i} role="group" aria-label={`Créneau ${i + 2}`} className="grid grid-cols-[1fr_1fr_auto] items-end gap-3 sm:w-1/2">
+          <Field label={`Début du créneau ${i + 2}`} type="time" step={300} value={r.startTime} disabled={lockedTime} autoFocus={slotAdded && i === f.extra.length - 1}
+            onChange={(e) => set({ extra: f.extra.map((x, j) => (j === i ? { ...x, startTime: e.target.value } : x)) })} />
+          <Field label={`Fin du créneau ${i + 2}`} type="time" step={300} value={r.endTime} disabled={lockedTime}
+            onChange={(e) => set({ extra: f.extra.map((x, j) => (j === i ? { ...x, endTime: e.target.value } : x)) })} />
+          {!lockedTime && (
+            <button type="button" className="btn-icon mb-1 hover:text-danger" aria-label={`Retirer le créneau ${i + 2}`} title="Retirer ce créneau"
+              onClick={() => set({ extra: f.extra.filter((_, j) => j !== i) })}><Trash2 aria-hidden /></button>
+          )}
+        </div>
+      ))}
+      {!lockedTime && f.date && f.startTime && rows.length < MAX_SLOTS && (
+        <button type="button" className="btn-ghost h-8 px-2 text-sm" onClick={() => { setSlotAdded(true); set({ extra: [...f.extra, nextRow(rows.at(-1)!)] }); }}>
+          <Plus aria-hidden />Ajouter un créneau
+        </button>
+      )}
     </Section>
   );
 
@@ -583,7 +646,7 @@ function TaskDialogForm({ task, draft, teams, meId, onClose }: DialogProps) {
             <ChevronDown aria-hidden className={`transition-transform duration-200 ${showPlan ? "rotate-180" : ""}`} />
           </button>
           <h3 className="mb-2 hidden text-sm font-medium text-ink-2 lg:block">Planning</h3>
-          <DayPlanner value={{ title: f.title, date: f.date, startTime: f.startTime, endTime: f.endTime, estimate: f.estimate }} taskId={task?.id}
+          <DayPlanner value={{ title: f.title, date: f.date, startTime: f.startTime, endTime: f.endTime, estimate: f.estimate, extra: f.extra }} taskId={task?.id}
             teamId={f.teamId} meId={meId} ownerId={task?.ownerId ?? meId} people={f.teamId && f.assigneeIds.length ? f.assigneeIds : undefined}
             readOnly={lockedTime} folded={!showPlan} onPlace={place} />
         </aside>

@@ -1,11 +1,11 @@
-import type { Task } from "@vaeom/shared";
+import { type Task, slotsText } from "@vaeom/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, Plus, Repeat, Search, TriangleAlert, UserRound, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { longDate } from "../lib/dates";
-import type { Slot, Warning } from "../lib/planning";
+import { type Slot, type Warning, sameSlot, slotOf } from "../lib/planning";
 import { ErrorText } from "./Form";
 import { useToast } from "./Toast";
 
@@ -17,8 +17,12 @@ import { useToast } from "./Toast";
 
 /** Jour en toutes lettres, en minuscule dans une phrase : « mardi 1 décembre 2026 ». */
 const dayText = (d: string) => longDate(d).replace(/^./, (c) => c.toLowerCase());
-/** Créneau lisible : « mardi 1 décembre 2026, 09:00–10:00 », « mardi 1 décembre 2026 » (la journée), « sans date ». */
-export const slotText = (s: Slot) => (s.date ? `${dayText(s.date)}${s.startTime ? `, ${s.startTime}${s.endTime ? `–${s.endTime}` : ""}` : ""}` : "sans date");
+/**
+ * Créneau lisible : « mardi 1 décembre 2026, 09:00–10:00 », « mardi 1 décembre 2026 » (la journée), « sans date ».
+ * Plusieurs créneaux : « mardi 1 décembre 2026, 11:00–12:00, 15:00–16:00 ».
+ */
+export const slotText = (s: Slot) =>
+  s.date ? `${dayText(s.date)}${s.slots && s.slots.length > 1 ? `, ${slotsText(s.slots)}` : s.startTime ? `, ${s.startTime}${s.endTime ? `–${s.endTime}` : ""}` : ""}` : "sans date";
 
 /**
  * Menu ancré d'une case vide : deux choix. Focus sur le premier choix à l'ouverture, flèches pour passer de l'un à
@@ -109,7 +113,7 @@ export function PickTask({ cal, calLabel, label, onPick, onClose }: {
         <span className="min-w-0 flex-1 truncate">{t.title}</span>
         {t.seriesId && <Repeat aria-label="tâche récurrente" className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
         {t.assignees.length > 0 && <UserRound aria-hidden className="size-3.5 shrink-0 opacity-70" strokeWidth={1.5} />}
-        <span className="shrink-0 text-xs text-ink-3 tabular-nums">{t.date ? slotText({ date: t.date, startTime: t.startTime, endTime: t.endTime }) : "à planifier"}</span>
+        <span className="shrink-0 text-xs text-ink-3 tabular-nums">{t.date ? slotText(slotOf(t)) : "à planifier"}</span>
       </button>
     </li>
   );
@@ -163,11 +167,12 @@ export function MoveDialog({ task, to, warnings, notes, onClose }: { task: Task;
   const qc = useQueryClient();
   const toast = useToast();
   useEffect(() => ref.current?.showModal?.(), []);
-  const from: Slot = { date: task.date ?? "", startTime: task.startTime, endTime: task.endTime };
+  const from = slotOf(task);
   const refresh = () => qc.invalidateQueries({ queryKey: ["tasks"] });
-  const same = (r: Task, s: Slot) => (r.date ?? "") === s.date && r.startTime === s.startTime && r.endTime === s.endTime;
+  const same = (r: Task, s: Slot) => sameSlot(slotOf(r), s);
   const move = useMutation({
-    mutationFn: () => api.patchTask(task.id, { date: to.date, startTime: to.startTime, endTime: to.endTime }),
+    // Plusieurs créneaux (ADR-011) : tous envoyés, décalés ensemble ; le serveur revérifie (même jour, sans chevauchement).
+    mutationFn: () => api.patchTask(task.id, to.slots ? { date: to.date, slots: to.slots } : { date: to.date, startTime: to.startTime, endTime: to.endTime }),
     onSuccess: (r) => {
       void refresh();
       onClose();

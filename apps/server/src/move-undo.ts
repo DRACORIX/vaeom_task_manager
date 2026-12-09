@@ -1,4 +1,5 @@
 import type { Db } from "./db.js";
+import { type SlotCols, slotRowsOf, writeSlots } from "./slots.js";
 
 /**
  * « Annuler l'action » après un déplacement de tâche (jour, heure) : le serveur garde, au moment du déplacement, une copie
@@ -16,6 +17,7 @@ type AssigneeState = { user_id: number; state: string; state_at: string | null; 
 type Notif = { id: number; user_id: number; kind: string; actor_id: number | null; task_id: number | null; team_id: number | null; detail: string; created_at: string };
 export type MoveBefore = {
   timing: { due_date: string | null; start_at: string | null; end_at: string | null };
+  slots: SlotCols[]; // créneaux détaillés (ADR-011), [] pour un seul créneau
   assignees: AssigneeState[];
   reminders: { id: number; fire_at: string | null; dismissed_at: string | null }[];
   reviews: { user_id: number; dismissed_at: string }[];
@@ -38,6 +40,7 @@ const storeOf = (db: Db) => {
 export function captureBefore(db: Db, taskId: number): MoveBefore {
   return {
     timing: db.prepare("SELECT due_date, start_at, end_at FROM tasks WHERE id=?").get(taskId) as MoveBefore["timing"],
+    slots: slotRowsOf(db, taskId),
     assignees: db.prepare("SELECT user_id, state, state_at, prop_date, prop_start, prop_end, prop_by FROM task_assignees WHERE task_id=?").all(taskId) as AssigneeState[],
     reminders: remindersOf(db, taskId),
     reviews: db.prepare("SELECT user_id, dismissed_at FROM task_reviews WHERE task_id=?").all(taskId) as MoveBefore["reviews"],
@@ -68,7 +71,7 @@ export function takeMove(db: Db, taskId: number, uid: number, at = Date.now()): 
 }
 
 /**
- * Remet ce que le déplacement avait changé (même transaction que l'appelant) : créneau, état et contre-proposition de
+ * Remet ce que le déplacement avait changé (même transaction que l'appelant) : créneau (ou créneaux), état et contre-proposition de
  * chaque attribution encore présente (une personne retirée entre-temps n'est pas réattribuée), rappels, questions « tâche
  * passée », notifications « replanifiée » (celles du déplacement retirées, celles d'avant remises). Aucune notification
  * nouvelle. Renvoie les personnes dont la cloche change (signal à émettre par l'appelant, après la transaction).
@@ -77,6 +80,7 @@ export function takeMove(db: Db, taskId: number, uid: number, at = Date.now()): 
  */
 export function applyUndo(db: Db, taskId: number, s: Snapshot, ts: string): number[] {
   db.prepare("UPDATE tasks SET due_date=?, start_at=?, end_at=?, updated_at=? WHERE id=?").run(s.timing.due_date, s.timing.start_at, s.timing.end_at, ts, taskId);
+  writeSlots(db, taskId, s.slots);
   const state = db.prepare(`UPDATE task_assignees SET state=?1, prop_date=?2, prop_start=?3, prop_end=?4,
     prop_by = CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = ?5) THEN ?5 END WHERE task_id=?6 AND user_id=?7`);
   // Second temps : le déclencheur task_assignees_state_at vient de dater le changement ; on remet la date d'avant.

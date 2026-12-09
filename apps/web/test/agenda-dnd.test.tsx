@@ -98,7 +98,7 @@ describe("déplacer une tâche : créneau d'arrivée", () => {
     expect(moveSlot(reunion, "2026-12-05")).toEqual({ date: "2026-12-05", startTime: "09:00", endTime: "10:00" });
     expect(moveSlot(reunion, "2026-12-05", null)).toEqual({ date: "2026-12-05", startTime: null, endTime: null });
     expect(moveSlot(reunion, "2026-12-05", "14:15")).toEqual({ date: "2026-12-05", startTime: "14:15", endTime: "15:15" });
-    expect(sameSlot(moveSlot(reunion, "2026-12-01"), { date: "2026-12-01", startTime: "09:00", endTime: "10:00" })).toBe(true);
+    expect(sameSlot(moveSlot(reunion, "2026-12-01")!, { date: "2026-12-01", startTime: "09:00", endTime: "10:00" })).toBe(true);
   });
 });
 

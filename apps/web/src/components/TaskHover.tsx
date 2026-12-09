@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { api } from "../api";
 import { assignedOn } from "./AssignBox";
 import { longDate } from "../lib/dates";
+import { timedSlots, timesText } from "../lib/planning";
 import { ErrorText } from "./Form";
 import { Avatar } from "./Avatar";
 import { LabelBadge, labelStyle } from "./LabelBadge";
@@ -130,7 +131,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
         <div className="flex items-center gap-2">
           <p className="flex min-w-0 items-center gap-1.5 text-xs opacity-70">
             <CalendarDays aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span className="whitespace-nowrap">{t.date ? longDate(t.date) : "À planifier"}{t.startTime && <span className="tabular-nums"> · {t.startTime}–{t.endTime}</span>}</span>
+            <span className="whitespace-nowrap">{t.date ? longDate(t.date) : "À planifier"}{t.startTime && <span className="tabular-nums"> · {timesText(t)}</span>}</span>
           </p>
           <button className={`ml-auto h-7 shrink-0 px-2 text-xs ${t.labels[0] ? "btn text-current hover:bg-current/15" : "btn-ghost"}`} onClick={onOpen} title="Ouvrir la tâche"><SquareArrowOutUpRight aria-hidden />Ouvrir</button>
         </div>
@@ -174,7 +175,7 @@ function Detail({ task: t, team, meId, onOpen, onDone, extra }: { task: Task; te
               </button>
               <button className="btn-ghost h-8 px-2 text-sm" onClick={() => setMoving(false)}><X aria-hidden />Annuler</button>
             </div>
-            <p className="text-xs text-ink-3">La durée est conservée.</p>
+            <p className="text-xs text-ink-3">{timedSlots(t).length > 1 ? "Tous les créneaux suivent : durées et écarts conservés." : "La durée est conservée."}</p>
           </div>
         )}
         {cancelAsk && (

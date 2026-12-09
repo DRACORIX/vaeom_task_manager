@@ -9,10 +9,34 @@ Bouton **Nouvelle tâche**, tout à droite de la ligne de recherche. La fenêtre
 ## Rechercher, trier, filtrer
 Au-dessus des colonnes :
 - **Rechercher** : cherche dans le titre, les notes et le nom des étiquettes, sans tenir compte des accents ni des majuscules (« ete » trouve « Été »). Avec plusieurs mots, chacun doit apparaître quelque part. `Échap` ou la croix efface la recherche ;
-- **Trier par** : importance, date, durée ou étiquette (choix mémorisé dans ce navigateur) ;
-- **Catégorie** : une étiquette, ou « Sans étiquette ».
+- **Catégorie** : une étiquette, ou « Sans étiquette » ;
+- **Trier par** : voir ci-dessous ;
+- **Afficher chaque occurrence** : voir « Une ligne par série ».
 
-Pendant une recherche ou un filtre, le nombre de tâches trouvées s'affiche (« 3 tâches sur 12 »), avec **Effacer les filtres**. Les mêmes tri et catégorie existent sur le tableau de bord.
+Pendant une recherche ou une catégorie, le nombre de lignes trouvées s'affiche (« 3 tâches sur 12 »), avec **Effacer les filtres**. Le tableau de bord garde sa recherche et son tri propres.
+
+### Trier
+**Trier par** propose : **date d'ajout** (par défaut, la dernière ajoutée en haut), **date de réalisation** (la dernière faite en haut, les tâches pas encore faites ensuite), **échéance** (la plus proche en haut, les tâches sans échéance à la fin), **jour prévu**, **date de modification**, **titre**, **importance**, **durée** et **étiquette**. Le bouton à côté (flèches) **inverse le sens**. Une valeur absente (pas d'échéance, pas encore faite) reste toujours en fin de liste.
+
+Votre choix est **mémorisé sur votre compte** : il vous suit d'un appareil à l'autre. Le tri est fait par le serveur, sur toute la liste, avant de la découper en pages : la première page contient bien les premières tâches du tri choisi. Dans chaque colonne, les cartes suivent cet ordre.
+
+### Filtres enregistrés
+Au-dessus de la recherche, vos **filtres enregistrés** s'affichent en puces. **Ajouter un filtre** ouvre une fenêtre où vous composez un filtre et lui donnez un **nom** (60 caractères au plus). Les critères se **cumulent** (une tâche doit les remplir tous) :
+- **Période** : aujourd'hui, cette semaine (du lundi au dimanche), ce mois-ci, échéance avant la fin du mois (en retard compris), en retard (ni faite ni annulée, échéance ou à défaut jour prévu passé), sans date (ni jour prévu ni échéance). Une tâche compte pour une période si son **jour prévu ou son échéance** y tombe ;
+- **État** : à faire, en cours, faite, annulée (aucun coché : tous) ;
+- **Étiquettes** : pour chaque étiquette, **Masquer** (ex. cacher les « Réunion ») ou **Seulement** (ne garder que les tâches portant l'une d'elles). Les étiquettes proposées sont les vôtres et celles de vos équipes ;
+- **Équipe** : le filtre ne sert alors que dans l'espace de cette équipe ;
+- **Importantes seulement**, **Tri appliqué** (sinon votre tri habituel), **Afficher chaque occurrence des séries** ;
+- **Appliquer ce filtre à l'ouverture de la liste** : votre filtre **par défaut** (un seul ; marqué d'une étoile).
+
+Un clic sur une puce applique le filtre, un second le retire. Sur la puce active, le **crayon** le modifie et la **corbeille** le supprime (avec **Annuler l'action**). Vous avez **20 filtres** au plus ; ils sont rangés sur votre compte, personne d'autre ne les voit.
+
+Les dates (aujourd'hui, la semaine, la fin du mois) sont calculées par le serveur, dans le **fuseau horaire de l'installation**, pas selon l'horloge de votre ordinateur. Un filtre ne fait que **réduire** la liste : il ne montre jamais une tâche que vous ne pourriez pas voir. Si une étiquette citée est supprimée, ou si vous quittez l'équipe, le filtre continue de fonctionner sans ce critère ; un **triangle** sur la puce le signale (le survol dit quoi). Modifiez le filtre pour le remettre à jour.
+
+### Une ligne par série
+Dans **Mes tâches** et les tâches d'une équipe, une **tâche récurrente** n'occupe qu'**une ligne** : sa **prochaine occurrence** non terminée (ou la dernière, si toutes sont faites), avec « Série : tous les jours » et le **nombre d'occurrences à venir**. **Voir les occurrences** déplie la liste des dates (par 50, **Afficher plus** pour la suite) ; un clic sur une date ouvre cette occurrence. Quand vous terminez l'occurrence affichée, la ligne passe à la suivante.
+
+Les compteurs et le dépliage tiennent compte du filtre actif. Une occurrence **sortie de sa série** (passée dans un autre calendrier) redevient une tâche ordinaire, sur sa propre ligne. Cochez **Afficher chaque occurrence** pour revenir à une carte par occurrence. L'agenda, le planning et le tableau de bord montrent toujours chaque occurrence.
 
 À droite de cette ligne : **Archives** (voir plus bas) puis **Nouvelle tâche**. Sur un écran étroit, les deux boutons passent ensemble à la ligne.
 
@@ -21,7 +45,7 @@ En haut : le **titre**, puis les **notes** (facultatives) et, si vous pouvez cho
 
 | Bouton | Ajoute |
 |---|---|
-| **+ Date** | le jour, le début, la fin et la durée estimée |
+| **+ Date** | le jour, le début, la fin et la durée estimée ; **Ajouter un créneau** pour plusieurs plages le même jour |
 | **+ Échéance** | une date limite (heure facultative) |
 | **+ Étiquettes** | le choix des étiquettes du calendrier |
 | **+ Rappel** | un ou plusieurs rappels (voir [Étiquettes et rappels](etiquettes-rappels.md)) |
@@ -30,6 +54,14 @@ En haut : le **titre**, puis les **notes** (facultatives) et, si vous pouvez cho
 | **+ Répéter** | une répétition : tous les jours, certains jours de la semaine, tous les mois… (voir « Tâches récurrentes ») |
 
 La **croix** d'une section la retire et **vide ses valeurs** (par exemple, retirer la date rend la tâche « à planifier »). Un trait sépare chaque catégorie. Le petit **(i)** à côté d'un titre de section affiche une aide. Quand vous rouvrez une tâche, les sections déjà remplies sont ouvertes d'office. En bas : **Importante** et, pour une tâche existante, **Faite**.
+
+## Plusieurs créneaux le même jour
+Une tâche peut occuper plusieurs plages d'une même journée, par exemple 11:00-12:00, 15:00-16:00 et 18:00-19:00. Dans la section **Date**, après le début et la fin, **Ajouter un créneau** ajoute une ligne début / fin (une heure après le dernier créneau, modifiable) ; la corbeille d'une ligne la retire.
+- **8 créneaux** au plus, tous sur le jour de la tâche ; chacun a un début et une fin (la fin n'est facultative que pour un créneau seul).
+- Les créneaux ne se chevauchent pas (« Les créneaux 1 et 2 se chevauchent ») ; deux créneaux qui se suivent (11:00-12:00 puis 12:00-13:00) sont permis. Vous pouvez les saisir dans n'importe quel ordre : ils sont rangés par heure à l'enregistrement.
+- Partout, les heures s'affichent toutes : « mar. 9 déc. · 11:00–12:00, 15:00–16:00, 18:00–19:00 ». La **charge** d'une journée compte la somme des créneaux (3 h ici), pas la plage de 11 h à 19 h.
+- Des plages sur **des jours différents** ne sont pas des créneaux : utilisez **+ Répéter** (voir « Tâches récurrentes »). Une tâche récurrente peut avoir plusieurs créneaux : chaque occurrence les reçoit sur sa date, et vous pouvez ensuite changer ceux d'une seule occurrence (jour 1 de 15 h à 16 h, jour 2 de 14 h à 15 h).
+- Modifier les créneaux demande le même droit que modifier la date (« Replanifier » dans une équipe).
 
 À côté du formulaire, un **planning** de 1 à 3 jours montre la journée où la tâche est posée (ou aujourd'hui) et sa charge ; un clic sur un créneau y pose la tâche. Voir [L'agenda](agenda.md).
 
@@ -73,7 +105,7 @@ Une tâche existante ne peut pas (encore) devenir récurrente : la répétition 
 
 ## Ce que montre une carte
 - le titre, et le début des **notes** ;
-- la date, les **horaires**, l'**échéance**, la **durée estimée**, le nombre de **rappels**, la progression de la **liste** (« 3/5 »), l'**équipe**, l'icône de **répétition** d'une tâche récurrente ;
+- la date, les **horaires**, l'**échéance**, la **durée estimée**, le nombre de **rappels**, la progression de la **liste** (« 3/5 »), l'**équipe**, l'icône de **répétition** d'une tâche récurrente (ligne de série : sa règle, le nombre d'occurrences à venir et **Voir les occurrences**) ;
 - toutes les **étiquettes**, et un léger dégradé de la couleur de la première ;
 - en bas : **qui a créé la tâche**, et les actions.
 
@@ -116,4 +148,4 @@ Une tâche **importante** apparaît en rouge hachuré. Pour la marquer, ouvrez-l
 ## Confidentialité
 Vos tâches personnelles ne sont visibles que de vous. Les administrateurs et les responsables d'équipe **ne les voient pas**. Seules les tâches placées dans le calendrier d'une équipe sont visibles par cette équipe, selon les droits de chacun.
 
-La **poignée** (six points, en haut à droite de la carte) indique qu'on peut la glisser vers une autre colonne. Les tâches importantes sont en tête de colonne.
+La **poignée** (six points, en haut à droite de la carte) indique qu'on peut la glisser vers une autre colonne. L'ordre des cartes dans une colonne suit le tri choisi (**Trier par** ; tri **Importance** pour avoir les tâches importantes en tête).

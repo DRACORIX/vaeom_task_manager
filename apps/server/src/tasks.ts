@@ -2,7 +2,8 @@ import { sweepAssignments } from "./assignments.js";
 import { markRead, notify, whenText } from "./notifications.js";
 import type { FastifyInstance } from "fastify";
 import {
-  ALL_PERMS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  ALL_PERMS, SERIES_PAGE, TASK_SORT_IDS, type ArchivePage, type AssignAction, AssignInput, type Assignment, type ChecklistItem, ChecklistItemInput, ChecklistToggle, CivilDate, MAX_ASSIGNEES, MAX_CHECKLIST, type Reminder, type WeekSummary, type ReminderData, type Task, TaskInput, TaskPatch, type TeamPermId, hasPerm, timingProblem,
+  type TimeSlot, slotsInputProblem, slotsStartingAt,
 } from "@vaeom/shared";
 import { z } from "zod";
 import { type Db, now, tx } from "./db.js";
@@ -19,13 +20,16 @@ import { prefsOf } from "./prefs.js";
 import { publish } from "./events.js";
 import { ARCHIVE_DENIED, STRONG_DENIED, canArchiveOf, canCancelOf, canCheckOf, canDeleteOf, canRestoreOf, flagsOf, notArchived, permsOf, purgeReminders } from "./task-rights.js";
 import { applyUndo, captureBefore, rememberMove, takeMove } from "./move-undo.js";
+import { type ListOptions, compactSql, criteriaSql, listOptions, orderSql } from "./task-filters.js";
 import { acceptFollowing, guardNewSeries, prepareSeries, rememberSkip, seriesSummaries, startSeries } from "./recurrence.js";
+import { type SlotCols, sameSlotCols, slotColsProblem, slotRowsOf, slotsByTask, writeSlots } from "./slots.js";
 
 type Row = {
   id: number; owner_id: number; team_id: number | null; title: string; description: string; status: Task["status"]; important: number;
   due_date: string | null; start_at: string | null; end_at: string | null; deadline_date: string | null; deadline_at: string | null;
   estimate_minutes: number | null; done_at: string | null; cancelled_at: string | null; archived_at: string | null; created_at: string; updated_at: string;
   series_id: number | null; archived_by: number | null;
+  series_total?: number | null; series_upcoming?: number | null; // liste compactée seulement (compactSql)
   username: string; first_name: string; last_name: string; perms: number | null;
 };
 /** Une attribution (table task_assignees), avec les noms de la personne attribuée et de celle qui a attribué (à défaut, l'auteur). */
@@ -86,7 +90,7 @@ export const DESCRIPTION_EXCERPT = 500;
  * et garde tous ses filtres (visibilité, archives, calendrier) : mêmes résultats qu'un filtre direct, sans balayer tasks.
  * Paramètres numérotés : ?1 moi, puis ?2… dans l'ordre d'ajout.
  */
-export function taskListSql(q: TaskRange, uid: number) {
+export function taskListSql(q: TaskRange, uid: number, list: ListOptions | null = null) {
   const args: (string | number)[] = [uid];
   const p = (v: string | number) => `?${args.push(v)}`;
   const period = q.from && q.to ? { from: p(q.from), to: p(q.to) } : null;
@@ -111,6 +115,16 @@ export function taskListSql(q: TaskRange, uid: number) {
   if (owner) sql += ` AND t.owner_id = ${owner} AND t.team_id IS NULL`;
   // Par défaut : mes calendriers (le mien et mes équipes), sans les calendriers partagés (pas dans ma charge).
   else sql += " AND (t.owner_id = ?1 OR t.team_id IS NOT NULL)";
+  // Liste des tâches (task-filters.ts) : critères du filtre (des ET sur la liste visible), série dépliée, tri choisi et
+  // compactage des séries, tous AVANT la limite. Pages de TASK_PAGE (série dépliée : SERIES_PAGE).
+  if (list) {
+    if (list.series) sql += ` AND t.series_id = ${p(list.series)}`;
+    if (list.criteria) sql += criteriaSql(list.criteria, list.bounds, p);
+    const size = list.series ? SERIES_PAGE : TASK_PAGE;
+    const tail = ` LIMIT ${size + 1} OFFSET ${(q.page ?? 0) * size}`;
+    const order = orderSql(list.sort);
+    return { sql: list.compact ? compactSql(sql, order, list.bounds.today, tail, p) : `${sql} ORDER BY ${order}${tail}`, args };
+  }
   // « ouvertes » (liste « Caler une tâche » de l'agenda) : ni faites ni annulées, celles à planifier (sans date) d'abord,
   // 500 au plus : les tâches sans date ne sont jamais évincées par les tâches datées.
   if (q.ouvertes) {
@@ -193,18 +207,69 @@ const addMin = (t: string, m: number) => {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 };
 
-type Timing = { date: string | null; startTime: string | null; endTime: string | null; deadlineDate: string | null; deadlineTime: string | null; estimateMinutes: number | null };
+/**
+ * Horaires d'une tâche. `slots` (ADR-011) : créneaux de la journée, déjà vérifiés ; donné, il fait foi (startTime et
+ * endTime sont alors ignorés) ; absent, la forme d'avant (un seul créneau startTime-endTime).
+ */
+type Timing = {
+  date: string | null; startTime: string | null; endTime: string | null; deadlineDate: string | null; deadlineTime: string | null; estimateMinutes: number | null;
+  slots?: readonly TimeSlot[] | null;
+};
 
-/** Colonnes temporelles à stocker : instants UTC pour les heures, dates civiles sinon (ADR-005). */
+/** Créneau unique ou aucun : startTime / endTime ; plusieurs : enveloppe (début du premier, fin du dernier) et détail. */
+function hoursOf(t: Timing): { startTime: string | null; endTime: string | null; multi: readonly TimeSlot[] | null } {
+  if (!t.slots) return { startTime: t.startTime, endTime: t.endTime, multi: null };
+  if (t.slots.length > 1) return { startTime: t.slots[0]!.startTime, endTime: t.slots.at(-1)!.endTime, multi: t.slots };
+  return { startTime: t.slots[0]?.startTime ?? null, endTime: t.slots[0]?.endTime ?? null, multi: null };
+}
+
+/**
+ * Colonnes temporelles à stocker : instants UTC pour les heures, dates civiles sinon (ADR-005). `slots` : créneaux à
+ * écrire dans task_slots (vide pour un seul créneau) ; start_at / end_at = enveloppe.
+ */
 export function columns(t: Timing, tz: string) {
-  const end = t.startTime && !t.endTime ? addMin(t.startTime, t.estimateMinutes ?? 30) : t.endTime;
+  const h = hoursOf(t);
+  const end = h.startTime && !h.endTime ? addMin(h.startTime, t.estimateMinutes ?? 30) : h.endTime;
+  const date = t.date;
   return {
-    due_date: t.date,
-    start_at: t.date && t.startTime ? toInstant(t.date, t.startTime, tz) : null,
-    end_at: t.date && t.startTime && end ? toInstant(t.date, end, tz) : null,
+    due_date: date,
+    start_at: date && h.startTime ? toInstant(date, h.startTime, tz) : null,
+    end_at: date && h.startTime && end ? toInstant(date, end, tz) : null,
     deadline_date: t.deadlineDate,
     deadline_at: t.deadlineDate && t.deadlineTime ? toInstant(t.deadlineDate, t.deadlineTime, tz) : null,
+    slots: (date && h.multi ? h.multi.map((s) => ({ start_at: toInstant(date, s.startTime, tz), end_at: toInstant(date, s.endTime!, tz) })) : []) as SlotCols[],
   };
+}
+
+/** columns() pour une saisie (création, modification, proposition acceptée) : créneaux dans l'heure sautée refusés (400). */
+function inputColumns(t: Timing, tz: string) {
+  const c = columns(t, tz);
+  const bad = slotColsProblem(c.slots);
+  if (bad) throw new HttpError(400, bad);
+  return c;
+}
+
+/**
+ * Créneaux voulus par un PATCH (ADR-011), ou null : forme d'avant (startTime / endTime, un seul créneau).
+ * - `slots` donné : il fait foi ; startTime / endTime du corps, s'ils sont donnés, doivent concorder (400 sinon).
+ * - `slots` absent sur une tâche à plusieurs créneaux : startTime null = heures retirées ; date ou début changés = tous
+ *   les créneaux décalés du même écart (déplacement, glisser-déposer, ancien formulaire), refusé s'ils débordent du
+ *   jour ; endTime donné doit être la fin du dernier créneau après décalage, sinon 409 (un onglet qui ne connaît pas les
+ *   créneaux les écraserait sans les avoir vus).
+ */
+function slotsOfPatch(p: z.output<typeof TaskPatch>, curStart: string | null, cur: readonly TimeSlot[], date: string | null): TimeSlot[] | null {
+  if (p.slots !== undefined) {
+    const bad = slotsInputProblem({ date, startTime: p.startTime, endTime: p.endTime, slots: p.slots });
+    if (bad) throw new HttpError(400, bad);
+    return p.slots;
+  }
+  if (cur.length < 2) return null;
+  if (p.startTime === null) return [];
+  if (p.startTime === undefined && p.endTime === undefined) return [...cur];
+  const shifted = slotsStartingAt(cur, p.startTime ?? curStart!);
+  if (!shifted) throw new HttpError(400, "Ce déplacement ferait déborder un créneau sur un autre jour");
+  if (p.endTime !== undefined && p.endTime !== shifted.at(-1)!.endTime) throw new HttpError(409, "Cette tâche a plusieurs créneaux : rechargez la page pour la modifier");
+  return shifted;
 }
 
 /** Instant de déclenchement d'un rappel, ou null si son ancre (début, échéance) n'existe pas. */
@@ -249,7 +314,11 @@ const NoBody = z.object({}).strict();
 const CHECK_DENIED = "Droit insuffisant : cocher la liste demande le droit « Modifier » ou d'être attribué à la tâche";
 
 const Range = z.object({ from: CivilDate.optional(), to: CivilDate.optional(), team: z.coerce.number().int().positive().optional(), owner: z.coerce.number().int().positive().optional(),
-  ouvertes: z.enum(["1"]).optional().transform((v) => v === "1"), page: z.coerce.number().int().min(0).max(199).optional() });
+  ouvertes: z.enum(["1"]).optional().transform((v) => v === "1"), page: z.coerce.number().int().min(0).max(199).optional(),
+  // Liste des tâches (task-filters.ts) : vue compactée, tri (liste fermée), filtre enregistré, chaque occurrence, série dépliée.
+  vue: z.enum(["liste"]).optional(), tri: z.enum(TASK_SORT_IDS).optional(), sens: z.enum(["asc", "desc"]).optional(),
+  filtre: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(), occurrences: z.enum(["1"]).optional().transform((v) => v === "1"),
+  serie: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() });
 
 /**
  * Lectures coûteuses (listes de tâches, archives) : limite de débit propre, plus stricte que la limite générale (300 par
@@ -316,7 +385,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     ids.length ? (db.prepare(`${ENTRIES} WHERE x.task_id IN (SELECT value FROM json_each(?)) ORDER BY x.assigned_at, x.user_id`).all(JSON.stringify(ids)) as Entry[]) : [];
   const whenOf = (taskId: number, tz: string) => {
     const t = db.prepare("SELECT due_date, start_at, end_at FROM tasks WHERE id=?").get(taskId) as { due_date: string | null; start_at: string | null; end_at: string | null };
-    return whenText(t.due_date, t.start_at ? toLocal(t.start_at, tz).time : null, t.end_at ? toLocal(t.end_at, tz).time : null);
+    return whenText(t.due_date, t.start_at ? toLocal(t.start_at, tz).time : null, t.end_at ? toLocal(t.end_at, tz).time : null, slotsByTask(db, [taskId], tz).get(taskId));
   };
   /**
    * Remplace la liste des personnes attribuées : celles qui restent gardent leur état et leur réponse ; les nouvelles
@@ -434,14 +503,18 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     // Listes de contrôle de toutes les tâches en une requête, regroupées par tâche.
     const checks = new Map<number, ChecklistItem[]>();
     const series = seriesSummaries(db, rows);
+    // Créneaux détaillés (tâches à 2 créneaux ou plus) de toutes les tâches en une requête.
+    const slots = slotsByTask(db, ids, tz);
     for (const c of checklistsOf(ids)) checks.set(c.task_id, [...(checks.get(c.task_id) ?? []), { id: c.id, text: c.text, done: !!c.done }]);
     return rows.map((r) => {
       const assignees = (byTask.get(r.id) ?? []).map((e) => assignmentOf(e, r, uid));
       const start = r.start_at ? toLocal(r.start_at, tz) : null;
+      const endTime = r.end_at ? toLocal(r.end_at, tz).time : null;
       const dl = r.deadline_at ? toLocal(r.deadline_at, tz) : null;
       return {
         id: r.id, title: r.title, ...descriptionOf(r.description, full), status: r.status, important: !!r.important,
-        date: start?.date ?? r.due_date, startTime: start?.time ?? null, endTime: r.end_at ? toLocal(r.end_at, tz).time : null,
+        date: start?.date ?? r.due_date, startTime: start?.time ?? null, endTime,
+        slots: slots.get(r.id) ?? (start ? [{ startTime: start.time, endTime }] : []),
         deadlineDate: dl?.date ?? r.deadline_date, deadlineTime: dl?.time ?? null, estimateMinutes: r.estimate_minutes,
         teamId: r.team_id, ownerId: r.owner_id, ownerName: displayName(r),
         // Étiquettes d'une tâche d'équipe : montrées aux seuls membres actuels ayant « voir » (pas à un ancien membre auteur).
@@ -474,13 +547,20 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const uid = req.user!.id;
     const q = parse(Range, req.query);
     if (q.from && q.to && (Date.parse(q.to) - Date.parse(q.from)) / 864e5 > MAX_PERIOD_DAYS) throw new HttpError(400, `Période de ${MAX_PERIOD_DAYS} jours au plus`);
-    const { sql, args } = taskListSql(q, uid);
+    if ((q.vue || q.tri || q.sens || q.filtre || q.serie || q.occurrences) && (q.from || q.to || q.ouvertes)) throw new HttpError(400, "Tri et filtres de la liste : sans période ni « ouvertes »");
+    const tz = timezone(db);
+    const list = listOptions(db, uid, q, tz);
+    const { sql, args } = taskListSql(q, uid, list);
     let rows = db.prepare(sql).all(...args) as Row[];
-    if (!(q.from && q.to) && !q.ouvertes && rows.length > TASK_PAGE) {
-      rows = rows.slice(0, TASK_PAGE);
+    const size = list?.series ? SERIES_PAGE : TASK_PAGE;
+    if (!(q.from && q.to) && !q.ouvertes && rows.length > size) {
+      rows = rows.slice(0, size);
       reply.header("x-vaeom-suite", "1");
     }
-    return present(rows, uid, timezone(db));
+    const out = present(rows, uid, tz);
+    // Ligne de série compactée : occurrences retenues et à venir (le client déplie avec ?serie=).
+    if (list?.compact) rows.forEach((r, i) => { out[i]!.seriesGroup = r.series_id ? { total: r.series_total ?? 1, upcoming: r.series_upcoming ?? 0 } : null; });
+    return out;
   });
 
   // Détail d'une tâche visible (description complète) ; 404 sinon, sans dire si elle existe.
@@ -504,7 +584,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       prepareSeries(db, b, uid);
     }
     const tz = timezone(db);
-    const c = columns(b, tz);
+    const c = inputColumns(b, tz);
     const reminders = normalize(b.reminders, tz);
     checkReminders(c, reminders);
     planChecklist([], b.checklist); // nouvelle tâche : aucun identifiant d'élément n'est valable
@@ -517,6 +597,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         ).run(uid, b.teamId, b.title, b.description, b.status, b.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at, b.estimateMinutes, b.status === "fait" ? ts : null, b.cancelled ? ts : null, ts, ts).lastInsertRowid,
       );
+      writeSlots(db, id, c.slots);
       setLabels(id, b.labelIds);
       setReminders(id, uid, reminders, c, tz);
       setAssignees(id, assignees, uid, []);
@@ -560,7 +641,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       need(r, uid, "modifier");
       assignable(nextTeam, wanted);
     }
-    const timingKeys = ["date", "startTime", "endTime", "deadlineDate", "deadlineTime", "estimateMinutes"];
+    // Créneaux (ADR-011) : même droit que les dates.
+    const timingKeys = ["date", "startTime", "endTime", "deadlineDate", "deadlineTime", "estimateMinutes", "slots"];
     const timingChanged = timingKeys.some((k) => k in p);
     if (timingChanged) need(r, uid, "replanifier");
     if ("teamId" in p && p.teamId !== r.team_id) {
@@ -573,13 +655,21 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         guardVolume(null, p.teamId);
       }
     }
-    const pick = <K extends keyof Timing>(k: K): Timing[K] => (p[k] !== undefined ? (p[k] as Timing[K]) : cur[k]);
+    const pick = <K extends Exclude<keyof Timing, "slots">>(k: K): Timing[K] => (p[k] !== undefined ? (p[k] as Timing[K]) : cur[k]);
+    const curSlots = cur.slots ?? [];
+    const nextSlots = slotsOfPatch(p, cur.startTime, curSlots, pick("date"));
     // Changer de jour ou de début sans donner la fin : la fin est recalculée (durée conservée).
-    const keepDuration = ("date" in p || "startTime" in p) && !("endTime" in p) && cur.startTime && cur.endTime;
+    const keepDuration = !nextSlots && ("date" in p || "startTime" in p) && !("endTime" in p) && cur.startTime && cur.endTime;
     const next: Timing = {
       date: pick("date"), startTime: pick("startTime"), endTime: keepDuration ? null : pick("endTime"),
       deadlineDate: pick("deadlineDate"), deadlineTime: pick("deadlineTime"), estimateMinutes: pick("estimateMinutes"),
     };
+    if (nextSlots) {
+      // Les créneaux font foi : startTime / endTime en sont tirés (vérifiés avant contre ceux du corps, slotsOfPatch).
+      next.slots = nextSlots;
+      next.startTime = nextSlots[0]?.startTime ?? null;
+      next.endTime = nextSlots.length > 1 ? nextSlots.at(-1)!.endTime : (nextSlots[0]?.endTime ?? null);
+    }
     if (keepDuration && next.startTime) {
       const dur = (Date.parse(`1970-01-01T${cur.endTime}:00Z`) - Date.parse(`1970-01-01T${cur.startTime}:00Z`)) / 60e3;
       next.endTime = addMin(next.startTime, dur);
@@ -587,7 +677,8 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const problem = timingProblem(next);
     if (problem) throw new HttpError(400, problem);
     // Replanification réelle (une valeur change), pas seulement un formulaire renvoyé tel quel.
-    const moved = (["date", "startTime", "endTime"] as const).some((k) => next[k] !== cur[k]);
+    const slotsMoved = nextSlots !== null && JSON.stringify(nextSlots.length > 1 ? nextSlots : []) !== JSON.stringify(curSlots.length > 1 ? curSlots : []);
+    const moved = (["date", "startTime", "endTime"] as const).some((k) => next[k] !== cur[k]) || slotsMoved;
     // Étiquettes : celles du calendrier (après un éventuel changement). Calendrier personnel d'un autre : celles de son
     // propriétaire, qu'on ne change pas (renvoyer les mêmes est accepté).
     let labelIds = p.labelIds;
@@ -597,21 +688,24 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       labelIds = undefined;
     }
     if (labelIds) checkLabels(nextTeam, r.owner_id, labelIds, uid);
-    const c = columns(next, tz);
+    const c = inputColumns(next, tz);
     const reminders = p.reminders ? normalize(p.reminders, tz) : null;
     if (reminders) checkReminders(c, reminders);
     const status = p.status ?? r.status;
     const ts = now();
     // Valeurs à enregistrer (horodatages décidés par le serveur, jamais fournis par le client).
+    const { slots: slotCols, ...cols } = c;
     const row = {
       title: p.title ?? r.title, description: p.description ?? r.description, status, important: (p.important ?? !!r.important) ? 1 : 0,
-      team_id: nextTeam, ...c, estimate_minutes: next.estimateMinutes,
+      team_id: nextTeam, ...cols, estimate_minutes: next.estimateMinutes,
       done_at: status === "fait" ? (r.done_at ?? ts) : null,
       cancelled_at: p.cancelled === undefined ? r.cancelled_at : p.cancelled ? (r.cancelled_at ?? ts) : null,
     };
     // N'écrire que ce qui change réellement (S-28) : un PATCH vide de sens (valeurs identiques, rappels seuls) ne date pas
     // la tâche (updated_at), ne signale rien à l'équipe et ne casse ni le retour arrière d'un autre ni le suivi des séries.
-    const rowChanged = (Object.keys(row) as (keyof typeof row)[]).some((k) => row[k] !== r[k]);
+    // Créneaux détaillés : comparés aux instants stockés (un créneau du milieu peut changer sans toucher à l'enveloppe).
+    const slotsChanged = !sameSlotCols(slotCols, slotRowsOf(db, id));
+    const rowChanged = (Object.keys(row) as (keyof typeof row)[]).some((k) => row[k] !== r[k]) || slotsChanged;
     const datesChanged = (["due_date", "start_at", "end_at", "deadline_date", "deadline_at"] as const).some((k) => row[k] !== r[k]);
     const currentLabels = (db.prepare("SELECT label_id FROM task_labels WHERE task_id=?").all(id) as { label_id: number }[]).map((x) => x.label_id);
     const labelsChanged = !!labelIds && (new Set(labelIds).size !== currentLabels.length || labelIds.some((l) => !currentLabels.includes(l)));
@@ -623,7 +717,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     // la personne qui agit (archived_by, droit de restaurer) que si elle est l'auteur ou a le droit « Archiver » (S-61).
     const mayArchive = r.owner_id === uid || canArchiveOf(r, uid);
     // Déplacement seul (jour, heures) : le serveur garde de quoi l'annuler exactement (move-undo.ts).
-    const pureMove = moved && Object.keys(p).every((k) => k === "date" || k === "startTime" || k === "endTime");
+    const pureMove = moved && Object.keys(p).every((k) => k === "date" || k === "startTime" || k === "endTime" || k === "slots");
     // Lu juste avant la transaction : rien ne s'intercale (traitement synchrone, une seule connexion).
     const undoCopy = pureMove && taskChanged ? captureBefore(db, id) : null;
     tx(db, () => {
@@ -640,6 +734,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         row.title, row.description, row.status, row.important, row.team_id, row.due_date, row.start_at, row.end_at, row.deadline_date, row.deadline_at,
         row.estimate_minutes, row.done_at, row.cancelled_at, ts, id,
       );
+      if (slotsChanged) writeSlots(db, id, slotCols);
       // Terminée (faite ou annulée) : le délai d'archivage commence ; rouverte : elle sort des archives.
       archiveTransition(db, { taskId: id, ownerId: r.owner_id, by: uid, mayArchive }, r.status === "fait" || !!r.cancelled_at, status === "fait" || !!row.cancelled_at, ts);
       if (labelsChanged) setLabels(id, labelIds!);
@@ -655,7 +750,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       // Changement de calendrier : une attribution ne suit que si la personne est membre active du nouveau calendrier avec « voir ».
       sweepAssignments(db, { taskId: id });
       // Replanifiée : la nouvelle date est proposée à chaque personne attribuée, sauf à qui replanifie et aux nouvelles (déjà prévenues).
-      if (moved) repropose(id, [uid, ...added], uid, whenText(next.date, next.startTime, next.endTime) || "sans date");
+      if (moved) repropose(id, [uid, ...added], uid, whenText(next.date, next.startTime, next.endTime, next.slots) || "sans date");
       if (status === "fait" && isAssignee) {
         db.prepare("UPDATE task_assignees SET state='acceptee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL WHERE task_id=? AND user_id=? AND state <> 'acceptee'").run(id, uid);
       }
@@ -722,7 +817,7 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
     const one = "WHERE task_id=? AND user_id=?";
     tx(db, () => {
       markRead(db, uid, { taskId: id });
-      if (b.action === "accepter") notify(db, other, e.prop_date ? "date_acceptee" : "acceptee", { actor: uid, taskId: id, detail: e.prop_date ? whenText(e.prop_date, e.prop_start, e.prop_end) : "" });
+      if (b.action === "accepter") { if (!e.prop_date) notify(db, other, "acceptee", { actor: uid, taskId: id, detail: "" }); } // date acceptée : prévenue plus bas
       else if (b.action === "attente") notify(db, other, "attente", { actor: uid, taskId: id });
       else if (b.action === "refuser") notify(db, other, "refusee", { actor: uid, taskId: id });
       else notify(db, other, "proposition", { actor: uid, taskId: id, detail: whenText(b.date, b.startTime ?? null, b.endTime ?? null) });
@@ -732,13 +827,27 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
         const dur = cur.startTime && cur.endTime ? (Date.parse(`1970-01-01T${cur.endTime}:00Z`) - Date.parse(`1970-01-01T${cur.startTime}:00Z`)) / 60e3 : null;
         const end = e.prop_end ?? (e.prop_start && dur ? addMin(e.prop_start, dur) : null);
         const next: Timing = { date: e.prop_date, startTime: e.prop_start, endTime: end, deadlineDate: cur.deadlineDate, deadlineTime: cur.deadlineTime, estimateMinutes: cur.estimateMinutes };
+        // Plusieurs créneaux (ADR-011) : une proposition reste un seul horaire. Tous les créneaux sont décalés pour que le
+        // premier commence à l'heure proposée (durées et écarts gardés, fin proposée ignorée) ; sans heure proposée, ils
+        // gardent leurs heures sur la date proposée. Refusé si un créneau sortait de la journée.
+        const curSlots = cur.slots ?? [];
+        if (curSlots.length > 1) {
+          const moved = e.prop_start ? slotsStartingAt(curSlots, e.prop_start) : curSlots;
+          if (!moved) throw new HttpError(400, "Cette heure ferait déborder un créneau de la tâche sur un autre jour : proposez une heure plus tôt");
+          next.slots = moved;
+          next.startTime = moved[0]!.startTime;
+          next.endTime = moved.at(-1)!.endTime;
+        }
         const problem = timingProblem(next);
         if (problem) throw new HttpError(400, problem);
-        const c = columns(next, tz);
+        const c = inputColumns(next, tz);
         db.prepare("UPDATE tasks SET due_date=?, start_at=?, end_at=?, updated_at=? WHERE id=?").run(c.due_date, c.start_at, c.end_at, now(), id);
+        writeSlots(db, id, c.slots);
         recompute(id, c, tz);
+        // Prévenue de l'horaire réellement retenu (créneaux décalés compris), pas de la fin proposée qui a pu être ignorée.
+        notify(db, other, "date_acceptee", { actor: uid, taskId: id, detail: whenText(next.date, next.startTime, next.endTime, next.slots) });
         // Les autres personnes attribuées doivent revoir la nouvelle date.
-        if ((["date", "startTime", "endTime"] as const).some((k) => next[k] !== cur[k])) repropose(id, [e.user_id, uid], uid, whenText(next.date, next.startTime, next.endTime));
+        if ((["date", "startTime", "endTime"] as const).some((k) => next[k] !== cur[k])) repropose(id, [e.user_id, uid], uid, whenText(next.date, next.startTime, next.endTime, next.slots));
       }
       if (b.action === "accepter") db.prepare(`UPDATE task_assignees SET state='acceptee', prop_date=NULL, prop_start=NULL, prop_end=NULL, prop_by=NULL ${one}`).run(id, e.user_id);
       else if (b.action === "attente") db.prepare(`UPDATE task_assignees SET state='en_attente' ${one}`).run(id, e.user_id);
@@ -746,6 +855,9 @@ export async function taskRoutes(app: FastifyInstance, db: Db) {
       else {
         const problem = timingProblem({ date: b.date, startTime: b.startTime ?? null, endTime: b.endTime ?? null });
         if (problem) throw new HttpError(400, problem);
+        // Tâche à plusieurs créneaux : l'heure proposée sera le début du premier ; refusée tout de suite si l'ensemble débordait du jour.
+        const many = slotRowsOf(db, id).map((s) => ({ startTime: toLocal(s.start_at, tz).time, endTime: toLocal(s.end_at, tz).time }));
+        if (many.length > 1 && b.startTime && !slotsStartingAt(many, b.startTime)) throw new HttpError(400, "Cette heure ferait déborder un créneau de la tâche sur un autre jour : proposez une heure plus tôt");
         db.prepare(`UPDATE task_assignees SET state='proposee', prop_date=?, prop_start=?, prop_end=?, prop_by=? ${one}`).run(b.date, b.startTime ?? null, b.endTime ?? null, uid, id, e.user_id);
       }
       if (b.action === "accepter" && r.series_id) acceptFollowing(db, id, e.user_id); // une réponse vaut pour les occurrences suivantes

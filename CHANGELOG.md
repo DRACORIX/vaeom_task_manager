@@ -2,6 +2,25 @@
 
 Format : `vX.Y.Z` + type (`f` fonctionnalité, `b` correctif, `s` sécurité, `d` documentation). `X` changement profond, `Y` lot de fonctionnalités, `Z` correctif. Le tag Git porte `vX.Y.Z` sans suffixe.
 
+## v0.22.0f (2026-12-09)
+Liste des tâches et créneaux horaires (demande du 2026-12-09). Migrations 25 (créneaux) et 26 (filtres enregistrés). Pas de relance d'`install.sh` (`deploy/` inchangé depuis la v0.21.0).
+
+**Ce qui change pour les utilisateurs**
+- **Plusieurs créneaux le même jour** pour une tâche (par exemple 11:00-12:00, 15:00-16:00 et 18:00-19:00) : bouton **Ajouter un créneau** dans le formulaire, 8 créneaux au plus, sans chevauchement (« Les créneaux 1 et 2 se chevauchent »). Sur plusieurs jours, on utilise **Répéter** (chaque occurrence peut ensuite avoir ses propres heures). [ADR-011](docs/adr/011-creneaux-multiples.md).
+  - Agenda et planning : un bloc par créneau (« créneau 2/3 ») ; glisser un bloc déplace toute la tâche, refusé si un créneau passait au jour suivant ; **Annuler l'action** remet tous les créneaux.
+  - Charge du planning et tri par durée : somme des créneaux (3 h pour l'exemple ci-dessus, pas 8 h).
+  - Séries : chaque occurrence reçoit les créneaux ; **Cette occurrence et les suivantes** les propage.
+  - Proposition d'une autre date par une personne attribuée : un seul horaire ; acceptée, tous les créneaux sont décalés pour que le premier commence à l'heure proposée, et la personne est prévenue des heures retenues.
+  - Passage à l'heure d'été : des créneaux dans l'heure qui n'existe pas ce jour-là sont refusés avec un message clair ; une occurrence de série tombant ce jour-là garde seulement l'enveloppe (du début du premier créneau à la fin du dernier).
+  - Le rappel « avant le début » se déclenche avant le premier créneau. L'export de ses données contient les créneaux.
+- **Une ligne par série** dans la liste des tâches : une tâche récurrente n'occupe plus qu'une ligne (prochaine occurrence, règle, nombre d'occurrences à venir), dépliable avec **Voir les occurrences**. Option **Afficher chaque occurrence** dans un filtre. L'agenda et le planning montrent toujours chaque occurrence. Le nombre affiché en tête de liste compte une série pour une ligne.
+- **Filtres enregistrés** sur son compte (**Ajouter un filtre**) : masquer des étiquettes (par exemple « Réunion ») ou n'en garder que certaines, aujourd'hui, cette semaine, ce mois, échéance avant la fin du mois, en retard, sans date, état, équipe, importantes ; critères combinés. 20 filtres au plus, un « par défaut » appliqué à l'ouverture ; puces cliquables en tête de liste. Dates calculées par le serveur (fuseau de l'installation, semaine du lundi). Une étiquette supprimée ou une équipe quittée est ignorée et signalée, le filtre reste modifiable. L'export de ses données contient les filtres.
+- **Tri au choix**, mémorisé sur le compte : date d'ajout par défaut (la dernière ajoutée en haut), date de réalisation (la dernière faite en haut), échéance, jour prévu, modification, titre (accents pris en compte), importance, durée, étiquette ; sens inversible ; enregistrable dans un filtre. Le tri est fait par le serveur, avant le découpage en pages.
+
+**Sécurité** (deux revues indépendantes)
+- Un filtre ne fait que réduire ce qu'on voit : compteurs de série et dépliage calculés après les droits ; filtre d'un autre compte introuvable (404) ; étiquette ou équipe invisible refusée avec le même message qu'une inexistante ; tri en liste fermée (aucune valeur envoyée par le navigateur dans la requête SQL).
+- Modifier les créneaux demande le droit **Replanifier**, comme les dates ; un ancien onglet qui ne connaît pas les créneaux ne peut pas les écraser (409, « rechargez la page »).
+
 ## v0.21.0s (2026-12-03)
 Correction de l'audit de sécurité interne du 2026-12-03 (constats S-01 à S-66 et T-01 à T-08). Migration 24 (double authentification, index des sessions).
 

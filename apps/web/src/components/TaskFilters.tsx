@@ -1,10 +1,10 @@
 import type { Label, Task } from "@vaeom/shared";
 import { Search, X } from "lucide-react";
-import { useId } from "react";
-import { minutes } from "../lib/dates";
+import { type ReactNode, useId } from "react";
+import { plannedMinutes } from "../lib/planning";
 
-/** Durée d'une tâche : son créneau s'il en a un, sinon sa durée estimée (0 si rien). */
-export const durationOf = (t: Task) => (t.startTime && t.endTime ? minutes(t.endTime) - minutes(t.startTime) : (t.estimateMinutes ?? 0));
+/** Durée d'une tâche : ses créneaux s'il en a (la somme, pas l'enveloppe : ADR-011), sinon sa durée estimée (0 si rien). */
+export const durationOf = (t: Task) => plannedMinutes(t);
 
 const SORTS = [
   { id: "importance", label: "Importance" },
@@ -57,12 +57,13 @@ export function matchesSearch(t: Task, query: string) {
 }
 
 /**
- * Filtres de liste de tâches, partagés par le tableau de bord et les pages de tâches : tri, catégorie (étiquette)
- * et, si `onSearch` est fourni, une recherche. Le filtrage se fait côté client, sur la liste déjà chargée.
+ * Filtres rapides de liste de tâches, partagés par le tableau de bord et les pages de tâches : tri (tableau de bord),
+ * catégorie (étiquette) et, si `onSearch` est fourni, une recherche, sur la liste déjà chargée. Les pages de tâches
+ * passent leur propre tri, calculé par le serveur, dans `children` (TaskListControls.tsx).
  */
-export function TaskFilters({ sort, onSort, label, onLabel, labels, search, onSearch, searchLabel = "Rechercher une tâche", className = "" }: {
-  sort: Sort; onSort: (s: Sort) => void; label: string; onLabel: (l: string) => void; labels: Label[];
-  search?: string; onSearch?: (q: string) => void; searchLabel?: string; className?: string;
+export function TaskFilters({ sort, onSort, label, onLabel, labels, search, onSearch, searchLabel = "Rechercher une tâche", className = "", children }: {
+  sort?: Sort; onSort?: (s: Sort) => void; label: string; onLabel: (l: string) => void; labels: Label[];
+  search?: string; onSearch?: (q: string) => void; searchLabel?: string; className?: string; children?: ReactNode;
 }) {
   const id = useId();
   return (
@@ -80,11 +81,13 @@ export function TaskFilters({ sort, onSort, label, onLabel, labels, search, onSe
           )}
         </div>
       )}
-      <label className="flex items-center gap-1.5">Trier par
-        <select className={`input w-auto py-0 text-sm ${onSearch ? "h-9" : "h-7"}`} value={sort} onChange={(e) => onSort(e.target.value as Sort)}>
-          {SORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-        </select>
-      </label>
+      {sort && onSort && (
+        <label className="flex items-center gap-1.5">Trier par
+          <select className={`input w-auto py-0 text-sm ${onSearch ? "h-9" : "h-7"}`} value={sort} onChange={(e) => onSort(e.target.value as Sort)}>
+            {SORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </select>
+        </label>
+      )}
       <label className="flex items-center gap-1.5">Catégorie
         <select className={`input w-auto max-w-44 py-0 text-sm ${onSearch ? "h-9" : "h-7"}`} value={label} onChange={(e) => onLabel(e.target.value)}>
           <option value="toutes">Toutes</option>
@@ -92,6 +95,7 @@ export function TaskFilters({ sort, onSort, label, onLabel, labels, search, onSe
           <option value="sans">Sans étiquette</option>
         </select>
       </label>
+      {children}
     </div>
   );
 }

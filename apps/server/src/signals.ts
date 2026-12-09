@@ -205,6 +205,8 @@ function planFor(db: Db, req: FastifyRequest): Plan | null {
     };
   }
   if (url === "/api/auth/preferences") return { before: {}, after: () => ({ compte: [uid] }) };
+  // Filtres enregistrés de la liste des tâches : propres au compte (ses autres onglets et appareils).
+  if (url.startsWith("/api/task-filters")) return { before: {}, after: () => ({ compte: [uid] }) };
   // Notifications lues : la cloche de ses autres onglets et appareils se met à jour.
   if (url === "/api/notifications/lu" || url === "/api/notifications/:id/lu") return { before: {}, after: () => ({ notifications: [uid] }) };
 

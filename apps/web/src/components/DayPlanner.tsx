@@ -1,11 +1,11 @@
 import type { Absence, Holiday, Task } from "@vaeom/shared";
-import { formatDuration } from "@vaeom/shared";
+import { formatDuration, slotsStartingAt, slotsText, sortSlots } from "@vaeom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Lock, TriangleAlert } from "lucide-react";
 import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { addDays, dayName, dayNum, hhmm, isOffDay, lanes, longDate, minutes, range } from "../lib/dates";
-import { type Slot, placeAt, snap, warningsFor } from "../lib/planning";
+import { type Slot, placeAt, plannedMinutes, snap, timedSlots, warningsFor } from "../lib/planning";
 import { usePrefs } from "../lib/prefs";
 import { taskSurface } from "./LabelBadge";
 
@@ -16,8 +16,11 @@ import { taskSurface } from "./LabelBadge";
  * serveur revérifie droits et valeurs à l'enregistrement.
  */
 
-/** Valeurs du formulaire utiles au planning (chaînes vides = non renseigné, comme dans TaskDialog). */
-export type PlannerValue = { title?: string; date: string; startTime: string; endTime: string; estimate: number | null };
+/**
+ * Valeurs du formulaire utiles au planning (chaînes vides = non renseigné, comme dans TaskDialog). `extra` : créneaux
+ * suivants du même jour (ADR-011), le premier étant startTime / endTime.
+ */
+export type PlannerValue = { title?: string; date: string; startTime: string; endTime: string; estimate: number | null; extra?: readonly { startTime: string; endTime: string }[] };
 
 const HOUR_PX = 40;
 const DAY_END = 24 * 60 - 1;
@@ -65,6 +68,12 @@ function useCalendar(from: string, to: string, cal: Cal, enabled = true) {
 export function ghostOf(v: PlannerValue): Slot | null {
   if (!v.date) return null;
   if (!v.startTime) return { date: v.date, startTime: null, endTime: null };
+  // Plusieurs créneaux : ceux qui sont complets (début avant fin), dans l'ordre des heures ; l'enveloppe en startTime / endTime.
+  if (v.extra?.length) {
+    const list = sortSlots([{ startTime: v.startTime, endTime: v.endTime }, ...v.extra]
+      .filter((x) => x.startTime && x.endTime && minutes(x.endTime) > minutes(x.startTime)));
+    if (list.length > 1) return { date: v.date, startTime: list[0]!.startTime, endTime: list.at(-1)!.endTime, slots: list };
+  }
   const s = minutes(v.startTime);
   const end = v.endTime && minutes(v.endTime) > s ? v.endTime : hhmm(Math.min(DAY_END, s + (v.estimate ?? 30)));
   return { date: v.date, startTime: v.startTime, endTime: end };
@@ -120,13 +129,21 @@ export function DayPlanner({ value, taskId, teamId, meId, ownerId = meId, people
   const work: [number, number] = [minutes(prefs.dayStart), minutes(prefs.dayEnd)];
   const others = view.tasks.filter((t) => t.id !== taskId);
   const timedOf = (x: string) => others.filter((t) => t.date === x && t.startTime && t.endTime);
+  // Un bloc par créneau (ADR-011) : les autres tâches comme la saisie.
+  const blocksOf = (x: string) => timedOf(x).flatMap((t) => {
+    const list = timedSlots(t);
+    return list.map((sl, i) => ({ t, sl, rank: list.length > 1 ? `${i + 1}/${list.length}` : null, start: minutes(sl.startTime), end: minutes(sl.endTime!) }));
+  });
   const untimedOf = (x: string) => others.filter((t) => t.date === x && !t.startTime);
-  const ghostTimed = ghost?.startTime ? [minutes(ghost.startTime), minutes(ghost.endTime!)] as const : null;
+  const ghostSpans = ghost?.startTime
+    ? (ghost.slots && ghost.slots.length > 1 ? ghost.slots : [{ startTime: ghost.startTime, endTime: ghost.endTime }]).map((g) => [minutes(g.startTime), minutes(g.endTime!)] as const)
+    : null;
+  const ghostTimed = ghostSpans ? [ghostSpans[0]![0], ghostSpans.at(-1)![1]] as const : null;
   // Grille : heures de travail, élargies à ce qui en déborde (rien n'est caché) ; ou la journée complète.
   let h0 = 0;
   let h1 = 24;
   if (!fullDay) {
-    const all = days.flatMap(timedOf).map((t) => [minutes(t.startTime!), minutes(t.endTime!)] as const);
+    const all = days.flatMap(blocksOf).map((b) => [b.start, b.end] as const);
     if (ghostTimed && days.includes(ghost!.date)) all.push(ghostTimed);
     h0 = Math.floor(Math.min(work[0], ...all.map((x) => x[0])) / 60);
     h1 = Math.min(24, Math.ceil(Math.max(work[1], ...all.map((x) => x[1])) / 60));
@@ -152,6 +169,13 @@ export function DayPlanner({ value, taskId, teamId, meId, ownerId = meId, people
     if (readOnly) return;
     setSeen(x); // la vue ne saute pas sur le jour cliqué : elle reste où elle est
     setNav(first);
+    // Plusieurs créneaux : tous décalés pour que le premier commence là (rien si l'un sortait de la journée).
+    if (ghost?.slots && ghost.slots.length > 1) {
+      if (start === null) return onPlace({ date: x, startTime: null, endTime: null, slots: [] });
+      const moved = slotsStartingAt(ghost.slots, start);
+      if (moved) onPlace({ date: x, startTime: moved[0]!.startTime, endTime: moved.at(-1)!.endTime, slots: moved });
+      return;
+    }
     onPlace(placeAt(x, start, keep));
   };
   const pick = (x: string, hr: number) => (e: MouseEvent<HTMLButtonElement>) => {
@@ -172,9 +196,10 @@ export function DayPlanner({ value, taskId, teamId, meId, ownerId = meId, people
   }) : [];
   const holidayOf = (x: string) => view.holidays.find((h: Holiday) => h.date === x);
   const absOf = (x: string) => view.absences.filter((a) => x >= a.startDate && x <= a.endDate && (!people || people.includes(a.userId)));
-  // Charge du jour : créneaux minutés non faits (et la tâche saisie si elle est posée ce jour-là), face aux heures de travail.
-  const loadOf = (x: string) => timedOf(x).filter(live).reduce((s, t) => s + minutes(t.endTime!) - minutes(t.startTime!), 0)
-    + (ghostTimed && ghost!.date === x ? ghostTimed[1] - ghostTimed[0] : 0);
+  // Charge du jour : créneaux minutés non faits (et la tâche saisie si elle est posée ce jour-là), face aux heures de
+  // travail. Plusieurs créneaux : la somme de leurs durées, jamais l'enveloppe du premier au dernier.
+  const loadOf = (x: string) => timedOf(x).filter(live).reduce((s, t) => s + plannedMinutes(t), 0)
+    + (ghostSpans && ghost!.date === x ? ghostSpans.reduce((s, g) => s + g[1] - g[0], 0) : 0);
   const capacity = work[1] - work[0];
   const cols = { gridTemplateColumns: `2.5rem repeat(${n}, minmax(0,1fr))` };
 
@@ -275,18 +300,18 @@ export function DayPlanner({ value, taskId, teamId, meId, ownerId = meId, people
                   const [s, e] = span(a, work);
                   return <div key={a.id} aria-hidden className="absence-hatch pointer-events-none absolute inset-x-0 z-[1]" style={{ top: y(s), height: Math.max(0, y(e) - y(s)) }} />;
                 })}
-                {lanes(timedOf(x).map((t) => ({ t, start: minutes(t.startTime!), end: minutes(t.endTime!) }))).map(({ t, start, end, lane, lanes: k }) => (
-                  <div key={t.id} data-task={t.id} title={`${t.startTime}–${t.endTime} ${t.title}`} style={{ top: y(start), height: Math.max(18, ((end - start) / 60) * HOUR_PX - 2), left: `calc(${(lane / k) * 100}% + 2px)`, width: `calc(${100 / k}% - 4px)`, ...taskSurface(t.labels) }}
+                {lanes(blocksOf(x)).map(({ t, sl, rank, start, end, lane, lanes: k }) => (
+                  <div key={`${t.id}-${sl.startTime}`} data-task={t.id} data-creneau={rank ?? undefined} title={`${sl.startTime}–${sl.endTime} ${t.title}${rank ? ` (créneau ${rank})` : ""}`} style={{ top: y(start), height: Math.max(18, ((end - start) / 60) * HOUR_PX - 2), left: `calc(${(lane / k) * 100}% + 2px)`, width: `calc(${100 / k}% - 4px)`, ...taskSurface(t.labels) }}
                     className={`legible pointer-events-none absolute z-[2] overflow-hidden rounded border hairline px-1 text-[0.6875rem] leading-tight ${t.labels.length ? "" : "bg-surface text-ink"} ${live(t) ? "" : "line-through opacity-60"}`}>
-                    <span className="tabular-nums opacity-80">{t.startTime}</span> {t.title}
+                    <span className="tabular-nums opacity-80">{sl.startTime}</span> {t.title}{rank && <span className="tabular-nums opacity-80"> {rank}</span>}
                   </div>
                 ))}
-                {ghostTimed && ghost!.date === x && (
-                  <div data-ghost aria-hidden style={{ top: y(ghostTimed[0]), height: Math.max(18, ((ghostTimed[1] - ghostTimed[0]) / 60) * HOUR_PX - 2) }}
+                {ghostSpans && ghost!.date === x && ghostSpans.map(([a, b], i) => (
+                  <div key={i} data-ghost aria-hidden style={{ top: y(a), height: Math.max(18, ((b - a) / 60) * HOUR_PX - 2) }}
                     className="pointer-events-none absolute inset-x-1 z-[3] overflow-hidden rounded border-2 border-dashed border-accent bg-accent-soft/70 px-1 text-[0.6875rem] leading-tight text-ink shadow-sm">
-                    <span className="tabular-nums">{ghost!.startTime}–{ghost!.endTime}</span> {value.title || "Cette tâche"}
+                    <span className="tabular-nums">{hhmm(a)}–{hhmm(b)}</span> {value.title || "Cette tâche"}{ghostSpans.length > 1 && <span className="tabular-nums"> {i + 1}/{ghostSpans.length}</span>}
                   </div>
-                )}
+                ))}
               </div>
             ))}
           </div>
@@ -299,7 +324,7 @@ export function DayPlanner({ value, taskId, teamId, meId, ownerId = meId, people
         {ghost ? (
           <>
             <p className="text-ink-2">
-              Posée le {longDate(ghost.date)}{ghost.startTime ? `, ${ghost.startTime}–${ghost.endTime}` : ", sans heure"}.
+              Posée le {longDate(ghost.date)}{ghost.slots && ghost.slots.length > 1 ? `, ${slotsText(ghost.slots)}` : ghost.startTime ? `, ${ghost.startTime}–${ghost.endTime}` : ", sans heure"}.
               {outside && <> <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => go(ghost.date)}>Y aller</button></>}
             </p>
             {warnings.map((w, i) => (

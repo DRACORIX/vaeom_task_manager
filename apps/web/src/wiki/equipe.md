@@ -57,7 +57,7 @@ Dans une tâche d'équipe, **Attribuer à** : cochez **un ou plusieurs membres**
 Chaque personne reçoit une **notification** (« Julien vous a attribué « … » », avec la date prévue) et voit la tâche dans **À décider** sur son tableau de bord. Chacune répond **pour elle-même** :
 - **Accepter** : la tâche entre dans sa charge de travail ;
 - **En attente** : ni oui ni non pour l'instant ;
-- **Proposer une autre date** : jour, et heures si besoin. Rien ne change tant que la personne qui a attribué n'a pas **accepté cette date** ; elle peut aussi en proposer une autre à son tour. Une date acceptée devient celle de la tâche : les autres personnes attribuées doivent alors la revoir ;
+- **Proposer une autre date** : jour, et heures si besoin. Rien ne change tant que la personne qui a attribué n'a pas **accepté cette date** ; elle peut aussi en proposer une autre à son tour. Une date acceptée devient celle de la tâche : les autres personnes attribuées doivent alors la revoir. Pour une tâche à plusieurs créneaux, on propose un seul horaire, celui du premier créneau : acceptée, tous les créneaux suivent (durées et écarts gardés), et une heure qui ferait passer un créneau au jour suivant est refusée ;
 - **Refuser** : la tâche ne lui est plus attribuée ; elle reste dans l'équipe, et les autres personnes gardent leur attribution.
 
 Chaque personne attribuée peut marquer la tâche **faite**, et cocher les éléments de sa **liste**, même sans le droit « Modifier ». Si quelqu'un replanifie la tâche, la nouvelle date est reproposée à chaque personne attribuée (sauf à celle qui a replanifié). Changer la liste des personnes demande le droit « Modifier » : celles qui restent gardent leur réponse.

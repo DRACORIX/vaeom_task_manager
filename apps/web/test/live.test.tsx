@@ -395,7 +395,7 @@ describe("temps réel complet (v0.19.1b)", () => {
     expect(keysFor('{"type":"shares"}')).toEqual([["shares"]]);
     expect(keysFor('{"type":"calendrier"}')).toEqual(expect.arrayContaining([["holidays"], ["calendar-context"]]));
     expect(keysFor('{"type":"support"}')).toEqual([["tickets"], ["ticket"]]);
-    expect(keysFor('{"type":"compte"}')).toEqual([["me"], ["personne"], ["profile"], ["prefs"]]);
+    expect(keysFor('{"type":"compte"}')).toEqual([["me"], ["personne"], ["profile"], ["prefs"], ["task-filters"]]); // et les filtres enregistrés de la liste des tâches
     expect(keysFor('{"type":"tasks"}')).toEqual(expect.arrayContaining([["reminders-upcoming"], ["serie"]]));
     expect(keysFor('{"type":"teams"}')).toContainEqual(["team-invitations"]);
     expect(versionOf('{"version":"0.19.1"}')).toBe("0.19.1");

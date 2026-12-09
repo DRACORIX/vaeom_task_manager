@@ -639,6 +639,44 @@ export const migrations: { id: number; name: string; sql: string; fkOff?: boolea
       ) WITHOUT ROWID;
       CREATE INDEX sessions_expires ON sessions(expires_at);`,
   },
+  {
+    // Plusieurs créneaux horaires le même jour pour une tâche (ADR-011). tasks.start_at / tasks.end_at restent
+    // l'enveloppe (début du premier créneau, fin du dernier) : tri, rappels et « récemment terminées » inchangés.
+    // Le détail n'est stocké qu'à partir de 2 créneaux ; une tâche à un seul créneau n'a aucune ligne ici.
+    // start_at, end_at : instants UTC (ADR-005), calculés par le serveur avec le fuseau de l'installation.
+    // position : rang du créneau (0 = le premier), dans l'ordre des heures.
+    id: 25,
+    name: "creneaux-multiples",
+    sql: `
+      CREATE TABLE task_slots(
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 7),
+        start_at TEXT NOT NULL,                                -- instant
+        end_at TEXT NOT NULL,                                  -- instant
+        PRIMARY KEY(task_id, position)
+      ) WITHOUT ROWID;`,
+  },
+  {
+    // Filtres enregistrés de la liste des tâches, propres à chaque compte (task-filters.ts) : nom (60 caractères au plus),
+    // critères JSON revalidés par le serveur à chaque lecture (schéma TaskFilterCriteria), un seul filtre « par défaut »
+    // par compte (index unique partiel). Au plus 20 par compte (vérifié par le serveur). Le tri choisi est mémorisé dans
+    // user_prefs (taskSort) : aucune colonne à ajouter. Pas d'index de tri sur tasks : la liste est relevée par calendrier
+    // (index existants) puis triée en mémoire, bornée par les plafonds de volume.
+    id: 26,
+    name: "filtres-enregistres",
+    sql: `
+      CREATE TABLE task_filters(
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 60),
+        criteria TEXT NOT NULL CHECK(json_valid(criteria) AND length(criteria) <= 4000),
+        is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)),
+        created_at TEXT NOT NULL,                              -- instant
+        updated_at TEXT NOT NULL                               -- instant
+      );
+      CREATE INDEX task_filters_user ON task_filters(user_id);
+      CREATE UNIQUE INDEX task_filters_default ON task_filters(user_id) WHERE is_default = 1;`,
+  },
 ];
 
 export type Migration = (typeof migrations)[number];

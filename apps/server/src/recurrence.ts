@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
-  MAX_ASSIGNEES, type OffDay, Recurrence, SERIES_MAX_DATE, SeriesEdit, type SeriesInfo, type SeriesPreview, SeriesPreviewInput, type TaskInput,
-  dayNumber, fromDayNumber, hasPerm, holidaysBetween, isoWeekday, recurrenceDates, recurrenceProblem, recurrenceSummary, seriesUntil,
+  MAX_ASSIGNEES, type OffDay, Recurrence, SERIES_MAX_DATE, SeriesEdit, type SeriesInfo, type SeriesPreview, SeriesPreviewInput, type TaskInput, type TimeSlot, TimeSlots,
+  dayNumber, fromDayNumber, hasPerm, holidaysBetween, isoWeekday, recurrenceDates, recurrenceProblem, recurrenceSummary, seriesUntil, slotsProblem,
 } from "@vaeom/shared";
 import type { z } from "zod";
 import { concernedBy, signalTasks } from "./archive.js";
@@ -12,6 +12,7 @@ import { HttpError, IdParam, noContent, parse } from "./http.js";
 import { prefsOf } from "./prefs.js";
 import { holidayConfig, timezone } from "./settings.js";
 import { columns, fireAt } from "./tasks.js";
+import { slotColsProblem, writeSlots } from "./slots.js";
 import { seriesRightsOf } from "./task-rights.js";
 import { memberOf } from "./teams.js";
 import { toLocal } from "./time.js";
@@ -46,6 +47,8 @@ type TplReminder = { userId: number; anchor: "debut" | "echeance"; offsetMinutes
 type Template = {
   title: string; description: string; important: boolean;
   startTime: string | null; endTime: string | null; estimateMinutes: number | null;
+  /** Plusieurs créneaux le même jour (ADR-011) : reproduits sur la date de chaque occurrence ; absent = un seul créneau. */
+  slots?: TimeSlot[];
   deadlineOffset: number | null; deadlineTime: string | null; // échéance = date de l'occurrence + deadlineOffset jours
   labelIds: number[]; checklist: string[]; assigneeIds: number[]; reminders: TplReminder[];
 };
@@ -69,7 +72,14 @@ function ruleOf(s: Pick<SeriesRow, "rule">): Recurrence | null {
 function templateOfRow(s: Pick<SeriesRow, "template">): Template | null {
   try {
     const t = JSON.parse(s.template) as Template;
-    return t && typeof t.title === "string" && Array.isArray(t.labelIds) && Array.isArray(t.checklist) && Array.isArray(t.assigneeIds) && Array.isArray(t.reminders) ? t : null;
+    if (!(t && typeof t.title === "string" && Array.isArray(t.labelIds) && Array.isArray(t.checklist) && Array.isArray(t.assigneeIds) && Array.isArray(t.reminders))) return null;
+    // Créneaux du modèle : revérifiés comme une saisie (une donnée illisible arrête la série au lieu de produire des tâches fausses).
+    if (t.slots !== undefined) {
+      const slots = TimeSlots.safeParse(t.slots);
+      if (!slots.success || slots.data.length < 2 || slotsProblem("2000-01-01", slots.data)) return null;
+      t.slots = slots.data;
+    }
+    return t;
   } catch {
     return null;
   }
@@ -99,7 +109,11 @@ function templateOf(b: In, uid: number, keep: TplReminder[] = []): Template {
   if (offset !== null && Math.abs(offset) > 366) throw new HttpError(400, "Tâche récurrente : l'échéance est à un an au plus de la date");
   return {
     title: b.title, description: b.description, important: b.important,
-    startTime: b.startTime, endTime: b.endTime, estimateMinutes: b.estimateMinutes,
+    // Créneaux : la saisie a été vérifiée (slots fait foi quand il est donné, startTime / endTime concordent).
+    startTime: b.slots ? (b.slots[0]?.startTime ?? null) : b.startTime,
+    endTime: b.slots ? (b.slots.length > 1 ? b.slots.at(-1)!.endTime : (b.slots[0]?.endTime ?? null)) : b.endTime,
+    ...(b.slots && b.slots.length > 1 ? { slots: b.slots } : {}),
+    estimateMinutes: b.estimateMinutes,
     deadlineOffset: offset, deadlineTime: offset === null ? null : b.deadlineTime,
     labelIds: [...new Set(b.labelIds)],
     checklist: b.checklist.map((c) => c.text),
@@ -242,11 +256,15 @@ function extendSeries(db: Db, s: SeriesRow, tz: string, today: string, ts = now(
     const remUsers = new Set(tpl.reminders.map((r) => r.userId).filter((u) => u === s.owner_id || (s.team_id && hasPerm(memberOf(db, s.team_id, u)?.perms ?? 0, "voir"))));
     for (const date of todo) {
       const c = columns({
-        date, startTime: tpl.startTime, endTime: tpl.endTime, estimateMinutes: tpl.estimateMinutes,
+        date, startTime: tpl.startTime, endTime: tpl.endTime, estimateMinutes: tpl.estimateMinutes, slots: tpl.slots ?? null,
         deadlineDate: tpl.deadlineOffset === null ? null : addDays(date, tpl.deadlineOffset), deadlineTime: tpl.deadlineTime,
       }, tz);
       const id = Number(insTask.run(s.owner_id, s.team_id, tpl.title, tpl.description, tpl.important ? 1 : 0, c.due_date, c.start_at, c.end_at, c.deadline_date, c.deadline_at,
         tpl.estimateMinutes, ts, ts, s.id, date).lastInsertRowid);
+      // Jour du passage à l'heure d'été : des créneaux dans l'heure sautée ne sont plus dans l'ordre une fois convertis.
+      // L'occurrence garde alors seulement l'enveloppe (un créneau du début du premier à la fin du dernier) plutôt que
+      // des créneaux qui se chevauchent et bloqueraient toute modification ; elle se corrige dans le formulaire.
+      writeSlots(db, id, slotColsProblem(c.slots) ? [] : c.slots);
       for (const l of ctx.labels) insLabel.run(id, l);
       tpl.checklist.slice(0, 50).forEach((text, i) => insItem.run(id, i, text));
       for (const p of ctx.people) insWho.run(id, p.id, s.owner_id, p.state, ts, ts);

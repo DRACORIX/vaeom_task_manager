@@ -10,12 +10,12 @@ export const LIVE_KEYS: Record<LiveType, string[][]> = {
   invitations: [["my-invitations"], ["my-teams"]],
   // Listes de tâches, agenda (["tasks", du, au, calendrier]), tableau de bord, archives, rappels liés aux tâches, séries.
   tasks: [["tasks"], ["a-decider"], ["semaine"], ["archives"], ["reminders-due"], ["reminders-today"], ["reminders-upcoming"], ["serie"]],
-  teams: [["my-teams"], ["team"], ["teams"], ["labels"], ["team-invitations"]], // membres, droits, étiquettes, invitations en attente
+  teams: [["my-teams"], ["team"], ["teams"], ["labels"], ["team-invitations"], ["task-filters"]], // membres, droits, étiquettes, invitations en attente (filtres : critères ignorés)
   absences: [["absences"]],
   shares: [["shares"]],
   calendrier: [["holidays"], ["calendar-context"], ["holiday-config"]], // jours fériés et fuseau de l'instance
   support: [["tickets"], ["ticket"]],
-  compte: [["me"], ["personne"], ["profile"], ["prefs"]], // rôle, profil, photo, préférences (ses autres appareils)
+  compte: [["me"], ["personne"], ["profile"], ["prefs"], ["task-filters"]], // rôle, profil, photo, préférences et filtres enregistrés (ses autres appareils)
   certificat: [["certificat"]], // administrateurs : demande déposée depuis un autre onglet ou par un autre administrateur
 };
 

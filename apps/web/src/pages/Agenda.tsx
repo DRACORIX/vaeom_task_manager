@@ -1,4 +1,4 @@
-import type { Absence, Holiday, Me, MyTeam, Task } from "@vaeom/shared";
+import { type Absence, type Holiday, type Me, type MyTeam, type Task, slotsText } from "@vaeom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bell, CalendarDays, CalendarOff, Check, ChevronLeft, ChevronRight, Columns2, Flag, Flame, Layers, Plus, Repeat, SquareSplitHorizontal, UserRound, Users, X } from "lucide-react";
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -20,7 +20,7 @@ import {
   type View, addDays, addMonths, dayName, dayNum, hhmm, isOffDay, isShown, lanes, longDate, minutes, monthGrid, monthTitle, monthsOf, nowTime, periodLabel, shift,
   startOfMonth, visibleDays, spanLabel, weekDays,
 } from "../lib/dates";
-import { type Slot, type Warning, durationOf, moveSlot, placeAt, sameSlot, snap, warningsFor } from "../lib/planning";
+import { type Slot, type Warning, durationOf, moveSlot, placeAt, sameSlot, slotOf, snap, timedSlots, warningsFor } from "../lib/planning";
 import { usePrefs } from "../lib/prefs";
 
 const VIEWS: { id: View; label: string; key: string }[] = [
@@ -50,8 +50,11 @@ function save(k: string, v: unknown) {
 
 /** Source d'un élément quand deux calendriers sont affichés : 0 = calendrier A, 1 = calendrier B. */
 type Src = 0 | 1;
-/** Une entrée d'un jour : la tâche prévue ce jour, ou son échéance (marqueur distinct). */
-type Entry = { task: Task; kind: "prevue" | "echeance"; src: Src };
+/**
+ * Une entrée d'un jour : la tâche prévue ce jour, ou son échéance (marqueur distinct). `slot` : rang du créneau affiché
+ * (vues semaine et jour) quand la tâche en a plusieurs (ADR-011) ; chaque créneau est un bloc qui ouvre la même tâche.
+ */
+type Entry = { task: Task; kind: "prevue" | "echeance"; src: Src; slot?: number };
 type Abs = Absence & { src: Src };
 /** `cals` : noms des deux calendriers affichés (vide en vue seule) ; chaque tâche porte alors le repère de son calendrier. */
 type Ctx = {
@@ -231,9 +234,14 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
    * Demande de déplacement (dépôt ou « caler ») : créneau d'arrivée, avertissements indicatifs et remarques, puis
    * confirmation. Même place : rien (renvoie false). `from` : calendrier d'où vient la tâche (repère affiché).
    */
-  const requestMove = (task: Task, t: Target, from: Src) => {
-    const to = moveSlot(task, t.date, t.start);
-    if (sameSlot(to, { date: task.date ?? "", startTime: task.startTime, endTime: task.endTime })) return false;
+  const requestMove = (task: Task, t: Target, from: Src, slot?: number) => {
+    // Plusieurs créneaux : le bloc déplacé entraîne les autres du même écart ; refusé s'ils débordent du jour.
+    const to = moveSlot(task, t.date, t.start, slot);
+    if (!to) {
+      toast({ message: <>« {task.title} » n'a pas été déplacée : un de ses créneaux déborderait sur un autre jour</> });
+      return true;
+    }
+    if (sameSlot(to, slotOf(task))) return false;
     const seen = new Set<number>();
     const shownTasks = [...(tasksA.data ?? []), ...(dual ? (tasksB.data ?? []) : [])].filter((x) => !seen.has(x.id) && !!seen.add(x.id));
     const people = task.assignees.length ? task.assignees.map((a) => a.assigneeId) : task.teamId ? undefined : [task.ownerId];
@@ -287,7 +295,7 @@ export function Agenda({ me, base }: { me: Me; base?: string }) {
         const d = dragged(ev);
         const target = at(ev);
         endDrag();
-        if (d?.e.task.canReschedule && d.e.kind === "prevue") requestMove(d.e.task, target, d.e.src);
+        if (d?.e.task.canReschedule && d.e.kind === "prevue") requestMove(d.e.task, target, d.e.src, d.e.slot);
       },
     }),
   };
@@ -465,6 +473,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
   // Seule la tâche prévue se déplace (pas son marqueur d'échéance), avec le droit « replanifier » (revérifié par le serveur).
   const movable = !dl && t.canReschedule && !t.archivedAt;
   const lifted = c.dnd.active?.task.id === t.id && c.dnd.active.src === e.src && !dl;
+  const multi = timedSlots(t).length > 1;
   return (
     <>
         <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }}
@@ -477,7 +486,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
             c.dnd.begin(e, 0);
           } : undefined}
           onDragEnd={movable ? () => c.dnd.end() : undefined}
-          aria-label={`${dl ? "Échéance : " : ""}${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+          aria-label={`${dl ? "Échéance : " : ""}${t.title}${!dl && multi ? `, ${timedSlots(t).length} créneaux : ${slotsText(timedSlots(t))}` : ""}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
           style={dl ? undefined : taskSurface(t.labels)}
           className={`legible flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.8125rem] transition-[filter,opacity] duration-200 hover:brightness-95
             ${dl ? "border border-dashed border-ink-3 bg-surface text-ink" : t.labels.length ? "" : "bg-surface-2/70 text-ink"}
@@ -486,6 +495,7 @@ function Chip({ e, c, compact = false }: { e: Entry; c: Ctx; compact?: boolean }
           {dl && <Flag aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
           {t.status === "fait" && <Check aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />}
           {!dl && t.startTime && <span className="shrink-0 tabular-nums opacity-80">{t.startTime}</span>}
+          {!dl && multi && <span title={slotsText(timedSlots(t))} className="shrink-0 text-xs tabular-nums opacity-80">+{timedSlots(t).length - 1}</span>}
           {dl && t.deadlineTime && <span className="shrink-0 tabular-nums opacity-80">{t.deadlineTime}</span>}
           <span className="min-w-[2.5rem] flex-1 truncate">{t.title}</span>
           {!compact && t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}
@@ -674,12 +684,21 @@ function TimeGrid({ days, today, tz, d, c, onDay, hours, work }: {
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => nowTime(tz));
-  const timedOf = (x: string) => (d.byDay.get(x) ?? []).filter((e) => e.kind === "prevue" && e.task.startTime && e.task.endTime);
+  // Un bloc par créneau (ADR-011) : une tâche à plusieurs créneaux donne une entrée par créneau (rang dans `slot`).
+  const timedOf = (x: string) => (d.byDay.get(x) ?? []).filter((e) => e.kind === "prevue" && e.task.startTime && e.task.endTime)
+    .flatMap((e) => {
+      const list = timedSlots(e.task);
+      return list.length > 1 ? list.map((_, i) => ({ ...e, slot: i })) : [e];
+    });
+  const spanOf = (e: Entry) => {
+    const sl = e.slot === undefined ? null : timedSlots(e.task)[e.slot];
+    return sl ? [minutes(sl.startTime), minutes(sl.endTime!)] as const : [minutes(e.task.startTime!), minutes(e.task.endTime!)] as const;
+  };
   // Heures habituelles : la grille se limite à la journée de travail, élargie si une tâche en déborde (rien n'est caché).
   let h0 = 0;
   let h1 = 24;
   if (hours) {
-    const all = days.flatMap(timedOf).map((e) => [minutes(e.task.startTime!), minutes(e.task.endTime!)] as const);
+    const all = days.flatMap(timedOf).map(spanOf);
     h0 = Math.floor(Math.min(minutes(hours[0]), ...all.map((x) => x[0])) / 60);
     h1 = Math.ceil(Math.max(minutes(hours[1]), ...all.map((x) => x[1])) / 60);
   }
@@ -722,7 +741,8 @@ function TimeGrid({ days, today, tz, d, c, onDay, hours, work }: {
     const m = Math.min(h1 * 60 - 15, Math.max(h0 * 60, snap(h0 * 60 + (dy / px) * 60 - c.dnd.offset())));
     return { date: x, start: hhmm(m), src: halfOf(ev, d.split) };
   };
-  const ghostMin = c.dnd.active ? durationOf(c.dnd.active.task) : 60;
+  const active = c.dnd.active;
+  const ghostMin = active ? (active.slot === undefined ? durationOf(active.task) : spanOf(active)[1] - spanOf(active)[0]) : 60;
   // Côte à côte : chaque colonne de jour est coupée en deux moitiés (A, B) ; superposé : une seule.
   const halves: Src[] = d.split ? [0, 1] : [0];
   const half = (src: Src) => (d.split ? { left: `${src * 50}%`, width: "50%" } : { left: 0, width: "100%" });
@@ -787,8 +807,8 @@ function TimeGrid({ days, today, tz, d, c, onDay, hours, work }: {
                 {x < today && <div aria-hidden className="past-hatch pointer-events-none absolute inset-0 z-[1]" />}
                 {isToday && nowMin > h0 * 60 && <div aria-hidden className="past-hatch pointer-events-none absolute inset-x-0 top-0 z-[1]" style={{ height: Math.min(y(nowMin), n * px) }} />}
                 {halves.map((s) =>
-                  lanes(timedOf(x).filter((e) => !d.split || e.src === s).map((e) => ({ e, start: minutes(e.task.startTime!), end: minutes(e.task.endTime!) })))
-                    .map(({ e, start, end, lane, lanes: k }) => <Timed key={`${e.src}-${e.task.id}`} e={e} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} split={d.split} />),
+                  lanes(timedOf(x).filter((e) => !d.split || e.src === s).map((e) => ({ e, start: spanOf(e)[0], end: spanOf(e)[1] })))
+                    .map(({ e, start, end, lane, lanes: k }) => <Timed key={`${e.src}-${e.task.id}-${e.slot ?? 0}`} e={e} c={c} top={y(start)} px={px} minutes={end - start} lane={lane} lanes={k} split={d.split} />),
                 )}
                 {/* Emplacement d'arrivée pendant un glisser : créneau arrondi à 15 min, durée de la tâche conservée. */}
                 {hit?.start && (
@@ -824,9 +844,15 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
   const dot: ReactNode = c.cals && <Mark src={e.src} label={c.cals[e.src]} />;
   const movable = t.canReschedule && !t.archivedAt;
   const lifted = c.dnd.active?.task.id === t.id && c.dnd.active.src === e.src;
+  // Créneau affiché (tâche à plusieurs créneaux) : ses heures, et « créneau 2/3 ».
+  const all = timedSlots(t);
+  const sl = e.slot === undefined ? null : all[e.slot];
+  const [from, to] = sl ? [sl.startTime, sl.endTime] : [t.startTime, t.endTime];
+  const rank = sl ? `créneau ${e.slot! + 1}/${all.length}` : null;
   return (
     <>
-      <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }} aria-label={`${t.startTime}–${t.endTime} ${t.title}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+      <button {...hover.bind} onClick={(ev) => { ev.stopPropagation(); c.onOpen(t); }} aria-label={`${from}–${to} ${t.title}${rank ? `, ${rank.replace("/", " sur ")}` : ""}${t.seriesId ? ", tâche récurrente" : ""}${c.cals ? ` (${calName(e.src, c.cals[e.src])})` : ""}`}
+        data-creneau={rank ?? undefined}
         draggable={movable}
         onDragStart={movable ? (ev) => {
           ev.stopPropagation();
@@ -842,10 +868,10 @@ function Timed({ e, c, top, px, minutes: dur, lane, lanes: k, split }: { e: Entr
         className={`legible absolute z-[3] flex flex-col justify-start overflow-hidden rounded-md border hairline px-2 py-0.5 text-left text-[0.8125rem] shadow-sm transition-[filter,opacity] duration-200 hover:z-20 hover:brightness-95
           ${t.labels.length ? "" : "bg-surface text-ink"} ${t.important ? "important" : ""} ${off ? "line-through opacity-60" : ""} ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${lifted ? "opacity-40" : ""}`}>
         {h < 40 ? (
-          <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{t.startTime}</span> <span className="truncate">{t.title}</span>{t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}</span>
+          <span className="flex min-w-0 items-center gap-1">{dot}<span className="tabular-nums opacity-80">{from}</span> <span className="truncate">{t.title}</span>{rank && <span className="shrink-0 text-xs tabular-nums opacity-80">{e.slot! + 1}/{all.length}</span>}{t.assignees.length > 0 && <Assignee t={t} meId={c.meId} short />}</span>
         ) : (
           <>
-            <span className="flex items-center gap-1 overflow-hidden whitespace-nowrap tabular-nums opacity-80">{dot}{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.seriesId && <span title={t.recurrenceSummary ?? "Tâche récurrente"}><Repeat aria-hidden className="size-3.5" strokeWidth={1.5} /></span>}{t.startTime}–{t.endTime}</span>
+            <span className="flex items-center gap-1 overflow-hidden whitespace-nowrap tabular-nums opacity-80">{dot}{t.status === "fait" && <Check aria-hidden className="size-3.5" strokeWidth={2} />}{t.seriesId && <span title={t.recurrenceSummary ?? "Tâche récurrente"}><Repeat aria-hidden className="size-3.5" strokeWidth={1.5} /></span>}{from}–{to}{rank && <span className="ml-1">· {rank}</span>}</span>
             <span className="block truncate">{t.title}</span>
             {t.assignees.length > 0 && <Assignee t={t} meId={c.meId} />}
             {team && h > 52 && <span className="block truncate text-xs opacity-80">Équipe {team}</span>}

@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { Recurrence } from "./recurrence.js";
+import { type TimeSlot, TimeSlots, slotsInputProblem } from "./slots.js";
+import { DEFAULT_TASK_SORT, type SeriesGroup, TASK_FILTER_NAME_MAX, TaskFilterCriteria, TaskSort } from "./task-list.js";
 
 export * from "./recurrence.js";
+export * from "./slots.js";
+export * from "./task-list.js";
 
 // ── Textes saisis (noms, titres, libellés) ───────────────────────────
 // Normalisation NFC (une même lettre accentuée a une seule écriture), puis refus des caractères de contrôle (NUL, CR, LF
@@ -258,6 +262,7 @@ const prefFields = {
   onboarded: z.boolean(),
   introPerso: z.boolean(), // message de première visite de l'agenda personnel lu
   introEquipe: z.boolean(), // message de première visite de l'espace d'équipe lu
+  taskSort: TaskSort, // tri de la liste des tâches (mémorisé par compte)
 };
 export const Preferences = z
   .object(prefFields)
@@ -267,7 +272,7 @@ export type Preferences = z.output<typeof Preferences>;
 export const PreferencesPatch = z.object(prefFields).partial().strict();
 export type PreferencesPatch = z.input<typeof PreferencesPatch>;
 export const DEFAULT_PREFS: Preferences = {
-  theme: "sable", nonWorkingDays: [6, 7], firstDayOfWeek: 1, workdaysOnly: false, archiveAfter: "1sem", weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false,
+  theme: "sable", nonWorkingDays: [6, 7], firstDayOfWeek: 1, workdaysOnly: false, archiveAfter: "1sem", weekStart: "lundi", todayIndex: 0, workHoursOnly: false, dayStart: "08:00", dayEnd: "18:00", confirmMoves: true, savedColors: [], onboarded: false, introPerso: false, introEquipe: false, taskSort: DEFAULT_TASK_SORT,
 };
 
 // ── Absences (congés, arrêts, temps bloqué) ──
@@ -421,15 +426,24 @@ const taskFields = {
   assigneeIds: z.array(z.number().int().positive()).max(MAX_ASSIGNEES).refine((a) => new Set(a).size === a.length, "Une même personne est indiquée deux fois"),
   /** Liste de contrôle complète (remplace l'existante). Une tâche peut n'être qu'une liste (sans date). */
   checklist: z.array(ChecklistItemInput).max(MAX_CHECKLIST),
+  /**
+   * Créneaux horaires sur la date de la tâche (ADR-011), triés, sans chevauchement, MAX_SLOTS au plus. Remplace
+   * startTime / endTime quand il est donné ; ceux-ci, s'ils sont donnés aussi, valent le début du premier créneau et la
+   * fin du dernier. Absent : les heures de startTime / endTime (un seul créneau, forme d'avant).
+   */
+  slots: TimeSlots,
 };
-type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null };
+type Timing = { date?: string | null; startTime?: string | null; endTime?: string | null; deadlineDate?: string | null; deadlineTime?: string | null; slots?: readonly TimeSlot[] | null };
 /**
  * Règles de cohérence (messages clairs côté formulaire et serveur) :
  * - une heure exige une date ; la fin exige un début et doit être après lui (même journée) ;
- * - une heure d'échéance exige un jour d'échéance.
- * Un début sans fin est accepté : la fin vaut début + durée estimée (ou 30 min).
+ * - une heure d'échéance exige un jour d'échéance ;
+ * - créneaux (slots) : voir slotsProblem et slotsInputProblem (slots.ts).
+ * Un début sans fin est accepté (créneau seul) : la fin vaut début + durée estimée (ou 30 min).
  */
 export function timingProblem(t: Timing): string | null {
+  const slots = slotsInputProblem(t);
+  if (slots) return slots;
   if ((t.startTime || t.endTime) && !t.date) return "Une heure demande une date";
   if (t.endTime && !t.startTime) return "Indiquez l'heure de début";
   if (t.startTime && t.endTime && t.endTime <= t.startTime) return "La fin doit être après le début";
@@ -462,6 +476,7 @@ export const TaskInput = z
     assigneeId: taskFields.assigneeId.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
     checklist: taskFields.checklist.default([]),
+    slots: taskFields.slots.optional(),
     /** Tâche récurrente (ADR-009) : crée la série et ses premières occurrences ; exige une date. */
     recurrence: Recurrence.optional(),
   })
@@ -544,8 +559,15 @@ export type Task = {
   status: z.infer<typeof TaskStatus>;
   important: boolean;
   date: string | null;
+  /** Début du premier créneau (heure murale), null sans heure. */
   startTime: string | null;
+  /** Fin du dernier créneau : avec plusieurs créneaux, startTime-endTime est l'enveloppe, pas une durée de travail. */
   endTime: string | null;
+  /**
+   * Créneaux sur `date`, triés (ADR-011) : [] sans heure, un seul pour une tâche classique, 2 à MAX_SLOTS sinon.
+   * Toujours servi par le serveur ; facultatif dans le type pour les réponses d'avant les créneaux multiples (lire avec taskSlots()).
+   */
+  slots?: TimeSlot[];
   deadlineDate: string | null;
   deadlineTime: string | null;
   estimateMinutes: number | null;
@@ -592,6 +614,8 @@ export type Task = {
   seriesId: number | null;
   /** Résumé de la règle de la série (« Toutes les semaines le mardi »), null hors série. */
   recurrenceSummary: string | null;
+  /** Liste des tâches compactée (vue=liste) : cette ligne représente sa série ; absent ailleurs. */
+  seriesGroup?: SeriesGroup | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -934,3 +958,9 @@ export const DEFAULT_LABELS: LabelInput[] = [
   { name: "Idée", icon: "lightbulb", emoji: null, fill: "#EFE3C8", outline: null, pattern: "aucun", patternColor: "#8A6A2E", text: "auto" },
   { name: "Suivi", icon: "target", emoji: null, fill: "#D6E4E8", outline: null, pattern: "aucun", patternColor: "#2F6170", text: "auto" },
 ];
+
+// ── Filtres enregistrés de la liste des tâches (task-list.ts) ────────
+export const TaskFilterInput = z.object({ name: SafeLine(TASK_FILTER_NAME_MAX), criteria: TaskFilterCriteria, isDefault: z.boolean().default(false) }).strict();
+export type TaskFilterInput = z.input<typeof TaskFilterInput>;
+export const TaskFilterPatch = z.object({ name: SafeLine(TASK_FILTER_NAME_MAX), criteria: TaskFilterCriteria, isDefault: z.boolean() }).partial().strict();
+export type TaskFilterPatch = z.input<typeof TaskFilterPatch>;

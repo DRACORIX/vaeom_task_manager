@@ -19,6 +19,7 @@ import { calendarRoutes } from "./calendar.js";
 import { labelRoutes } from "./labels.js";
 import { supportRoutes } from "./support.js";
 import { prefsRoutes } from "./prefs.js";
+import { taskFilterRoutes } from "./task-filters.js";
 import { absenceRoutes } from "./absences.js";
 import { notificationRoutes } from "./notifications.js";
 import { shareRoutes } from "./shares.js";
@@ -120,6 +121,7 @@ export async function buildApp(cfg: Config, db: Db, journal?: Journal) {
   await labelRoutes(app, db);
   await supportRoutes(app, db);
   await prefsRoutes(app, db);
+  await taskFilterRoutes(app, db);
   await absenceRoutes(app, db);
   await notificationRoutes(app, db);
   await avatarRoutes(app, db);

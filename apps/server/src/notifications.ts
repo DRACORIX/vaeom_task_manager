@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { ALL_PERMS, type AppNotification, type NotifKind, type NotificationList, TEAM_PERMS } from "@vaeom/shared";
+import { ALL_PERMS, type AppNotification, type NotifKind, type NotificationList, TEAM_PERMS, type TimeSlot, slotsText } from "@vaeom/shared";
 import { type Db, now } from "./db.js";
 import { HttpError, IdParam, noContent } from "./http.js";
 import { publish } from "./events.js";
@@ -16,9 +16,13 @@ export const RIGHTS_MAX = 20;
  */
 export const MEMBER_ADDED = "+membre:";
 
-/** « lun. 23 nov. · 10:00–11:00 » (date civile et heures murales déjà dans le fuseau de l'instance). */
-export const whenText = (date: string | null, start: string | null, end: string | null) =>
-  !date ? "" : `${new Date(`${date}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}${start ? ` · ${start}${end ? `–${end}` : ""}` : ""}`;
+/**
+ * « lun. 23 nov. · 10:00–11:00 » (date civile et heures murales déjà dans le fuseau de l'instance). Plusieurs créneaux
+ * (ADR-011) : « lun. 23 nov. · 11:00–12:00, 15:00–16:00 ».
+ */
+export const whenText = (date: string | null, start: string | null, end: string | null, slots?: readonly TimeSlot[] | null) =>
+  !date ? "" : `${new Date(`${date}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}${
+    slots && slots.length > 1 ? ` · ${slotsText(slots)}` : start ? ` · ${start}${end ? `–${end}` : ""}` : ""}`;
 
 /**
  * Enregistre une notification pour `userId` (jamais pour soi-même). Le texte final est rédigé à la lecture,
