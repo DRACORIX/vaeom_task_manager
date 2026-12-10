@@ -7,5 +7,5 @@
 # puis retirer l'ancienne ligne dans une version suivante.
 # Ce fichier est recopié À L'IDENTIQUE dans deploy/install.sh (fonction signataires_embarques ; test signataires.test.ts),
 # qui le pose dans /etc/vaeom/signataires-autorises (root:root 0644). L'updater ne lit QUE cette copie.
-# AUCUNE CLÉ pour l'instant : à remplir avant la première publication signée (la CI d'un tag échoue sans clé).
+# AUCUNE CLÉ pour l'instant : signature des versions non exigée. Inscrire une clé la rend obligatoire partout.
 # CLÉ À AJOUTER ICI (une ligne, sans « # » devant) :

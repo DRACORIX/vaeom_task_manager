@@ -20,14 +20,14 @@ developpement ─CI─▶ production ─▶ tag signé vX.Y.Z ─▶ release.yml
 1. **`developpement`** : branche de travail. Chaque envoi lance `ci.yml` (tests, lint, types, audit npm, gitleaks, CodeQL, Semgrep, shellcheck, format des clés de signature, application native démarrée sur 127.0.0.1, ZAP).
 2. **`production`** (branche par défaut) : avance **uniquement en avance rapide** depuis `developpement`, à une version finale **auditée** dont la CI est verte.
 3. **Recette locale** : le responsable teste la version sur son poste (`npm run dev`, ou le serveur compilé) comme un utilisateur indépendant. **Aucun tag tant qu'elle n'est pas validée** : `production` peut avancer sans rien publier, seul le tag déclenche la publication sur le dépôt public.
-4. **Tag `vX.Y.Z` signé** (section 5) sur le commit de `production`, après validation de la recette (validation humaine). `release.yml` :
-   - `signature` : **en premier**. Tag léger, non signé, signé par une clé absente de `deploy/signataires-autorises`, ou fichier sans clé = arrêt, rien n'est publié. Vérifie aussi `deploy/install.sh.sig` (obligatoire : absente, d'une clé non autorisée ou qui ne correspond plus à `install.sh` = arrêt) ;
+4. **Tag `vX.Y.Z` annoté** (signé si une clé est inscrite, section 5) sur le commit de `production`, après validation de la recette (validation humaine). `release.yml` :
+   - `signature` : **en premier**. Tag léger, ou nom inscrit différent = arrêt. Si `deploy/signataires-autorises` contient une clé : tag non signé ou signé par une clé absente, `deploy/install.sh.sig` absente ou ne correspondant plus = arrêt. Sans clé : signature non exigée ([ADR-012](adr/012-signature-facultative.md)) ;
    - `verify` : CI complète rejouée sur le commit tagué ;
    - `sbom` (lecture seule) : tag = `package.json`, SBOM CycloneDX générée par un outil verrouillé (`.github/sbom/package-lock.json`) ;
    - `sbom-signature` : SBOM signée par Sigstore (identité du workflow, sans clé à garder), sans checkout ni npm ;
    - `github-release` : release du dépôt privé (notes, `install.sh`, SBOM et sa signature).
-5. **Job `miroir`** (environnement `miroir`) : vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur, voir section 3), obtient un **jeton éphémère** de la GitHub App du miroir (dépôt miroir seul, `contents: write`, révoqué en fin de job), pousse `production` et le tag vers `DRACORIX/vaeom_task_manager` en HTTPS en une seule opération (`--atomic`, jamais `--force` ni refspec `+`), puis crée la release du miroir (`install.sh`, sa signature, SBOM signée). Sans npm, sans cache.
-6. **Serveurs** : `install.sh` et l'updater récupèrent `https://github.com/DRACORIX/vaeom_task_manager.git` (environnement git fermé, aucun identifiant), **vérifient la signature du tag** avec leur propre fichier de clés (posé par `install.sh`, propriété de root), puis compilent, basculent, contrôlent la santé, reviennent en arrière si besoin. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
+5. **Job `miroir`** : vérifie que le commit du tag est sur `production` (garde-fou contre l'erreur, voir section 3), puis pousse `production` et le tag vers `DRACORIX/vaeom_task_manager` en SSH avec la clé de déploiement `MIROIR_CLE` (clés d'hôte de GitHub épinglées, effacée en fin de job), en une seule opération (`--atomic`, jamais `--force` ni refspec `+`). Sans npm, sans cache. La SBOM signée reste dans la release du dépôt privé.
+6. **Serveurs** : `install.sh` et l'updater récupèrent `https://github.com/DRACORIX/vaeom_task_manager.git` (environnement git fermé, aucun identifiant), **vérifient le tag** (annoté, sur `production`, jamais déplacé ; signature exigée si leur fichier de clés, posé par `install.sh` et propriété de root, en contient une), puis compilent, basculent, contrôlent la santé, reviennent en arrière si besoin. Détails : [MISE-A-JOUR.md](MISE-A-JOUR.md).
 
 Commandes du développeur, dans Git Bash (après `npm run verify` vert et CHANGELOG à jour ; configuration de la signature : section 5) :
 ```bash
@@ -53,8 +53,8 @@ curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/produc
 | Qui / quoi | Droit | Où |
 |---|---|---|
 | Développeur (`DRACORIX`) | Seul compte en écriture sur le dépôt privé (propriétaire, aucun collaborateur), double authentification. Sur le poste : jeton `gh` **à portée fine** (dépôt privé seul, sans Administration, section 7) | Dépôt privé |
-| Clé de signature des versions | Clé SSH **sur clé matérielle FIDO2** (code PIN et contact exigés), hors de GitHub ; sa partie publique dans `deploy/signataires-autorises` | Poste du développeur, clé physique |
-| CI (job `miroir`) | **Seule à écrire sur le miroir** : GitHub App `vaeom-miroir-publication`, installée sur le seul miroir, droit `Contents: Read and write` ; jeton éphémère par publication. Secrets `MIROIR_APP_ID` (Client ID) et `MIROIR_APP_CLE` (clé privée) dans l'environnement `miroir` | App : Developer settings ; privé : Settings → Environments |
+| Clé de signature des versions | **Aucune pour l'instant** (ADR-012). Si elle est créée : clé SSH **sur clé matérielle FIDO2** (code PIN et contact exigés), hors de GitHub ; sa partie publique dans `deploy/signataires-autorises` | Poste du développeur, clé physique |
+| CI (job `miroir`) | **Seule à écrire sur le miroir** : clé de déploiement du miroir (écriture), partie privée dans le secret `MIROIR_CLE` du dépôt privé | Miroir : Settings → Deploy keys ; privé : Settings → Secrets |
 | CI (job `sbom-signature`) | Jeton OIDC (`id-token: write`) pour la signature Sigstore de la SBOM, sans checkout ni npm | aucun secret |
 | Serveurs Vaeom | Lecture anonyme du miroir en HTTPS ; **aucun secret** ; fichier de clés autorisées propriété de root | aucun |
 | Workflows GitHub Actions | `GITHUB_TOKEN` en **lecture seule** par défaut ; seul `github-release` a `contents: write` ; `miroir` n'a que `contents: read` (checkout du dépôt privé) | Settings → Actions → General |
@@ -84,6 +84,8 @@ Seule la CI publie donc sur le miroir. Un second jeu de règles, **sans aucun co
 - Compromission supposée de la clé de signature : retirer sa ligne de `deploy/signataires-autorises` et publier une version signée par la clé de secours ; sur chaque serveur, `sudo bash install.sh` (retéléchargé) met à jour le fichier de root.
 
 ## 5. Versions signées (clé SSH sur clé FIDO2)
+
+> **État au 2026-12-10 ([ADR-012](adr/012-signature-facultative.md))** : aucune clé n'est inscrite dans `deploy/signataires-autorises`, la signature des versions n'est donc **pas exigée** (tag annoté sur `production` suffit) et le miroir est écrit par la clé de déploiement `MIROIR_CLE`. Ce qui suit décrit le fonctionnement dès qu'une clé est inscrite.
 
 Une version n'est installée par un serveur que si son tag est **annoté et signé** par une clé de `deploy/signataires-autorises` (format `allowed_signers` d'OpenSSH). La CI refuse un tag sur lequel ce fichier est vide, et n'admet que des clés FIDO2 (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`).
 
@@ -125,6 +127,8 @@ Le namespace `vaeom-install` sépare cette signature de celle des tags (`git`) :
 **Rotation** : ajouter la nouvelle clé au fichier dans une version signée par l'ancienne ; signer les versions suivantes avec la nouvelle ; retirer l'ancienne dans une version ultérieure. Les serveurs reçoivent le nouveau fichier par `sudo bash install.sh`.
 
 ## 6. GitHub App du miroir (à faire par le responsable, dans cet ordre)
+
+> **Non utilisée au 2026-12-10** ([ADR-012](adr/012-signature-facultative.md)) : le job `miroir` écrit avec `MIROIR_CLE`. Procédure gardée pour un retour à l'App.
 
 L'App remplace la clé de déploiement `MIROIR_CLE` : plus de clé d'écriture permanente utilisable de partout, mais un jeton valable une heure au plus, limité au miroir et au droit d'écrire son contenu, révoqué en fin de job.
 

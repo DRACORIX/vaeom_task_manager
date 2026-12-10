@@ -28,9 +28,9 @@ updater (vaeom-maj ; socket /run/vaeom-maj/updater.sock et 127.0.0.1:8081 ; prê
               un tag refusé est signalé et sauté ; cible du bouton = plus haute version vérifiée ;
               cible automatique = plus haute version vérifiée publiée depuis 72 h
   vérification d'un tag (S-01, S-42), AVANT toute extraction, refaite au moment d'appliquer :
-      /etc/vaeom/signataires-autorises : fichier ordinaire de root, non modifiable par un autre compte, au moins une clé
+      /etc/vaeom/signataires-autorises : fichier ordinaire de root, non modifiable par un autre compte
       (sinon : « relancez sudo bash install.sh ») ─► tag ANNOTÉ (un tag léger est refusé)
-      ─► git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/etc/vaeom/signataires-autorises -c gpg.ssh.program=ssh-keygen
+      ─► si le fichier contient au moins une clé (sinon signature non exigée, ADR-012) : git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/etc/vaeom/signataires-autorises -c gpg.ssh.program=ssh-keygen
          -c gpg.minTrustLevel=fully verify-tag <objet du tag>
       ─► nom signé dans le tag == vX.Y.Z ; commit du tag == commit désigné ; commit ancêtre de origin/production
          (merge-base --is-ancestor) ─► objet du tag == celui mémorisé à sa première vérification (etat.json, « tags »)
@@ -161,6 +161,8 @@ Une version qui les modifie le signale aussi en gras, en tête de ses notes de v
 13. **Toujours retélécharger `install.sh`** avant de le relancer, dans la documentation comme dans les messages (commande `curl -fsSLO …` donnée en entier).
 
 ## Signature des versions (S-01)
+> **État au 2026-12-10 ([ADR-012](adr/012-signature-facultative.md))** : aucune clé n'est inscrite dans `deploy/signataires-autorises`, la signature des versions n'est donc **pas exigée** (tag annoté sur `production` suffit) et le miroir est écrit par la clé de déploiement `MIROIR_CLE`. Ce qui suit décrit le fonctionnement dès qu'une clé est inscrite.
+
 Un tag `vX.Y.Z` n'est installé (par l'updater comme par `install.sh`) que s'il est **annoté, signé par une clé SSH autorisée, sur la branche `production`**, et vérifié **avant** toute extraction ou compilation. Échec = refus, jamais un avertissement. Compromettre GitHub (compte, jeton, secret du miroir, interception TLS) ne suffit plus : il faut aussi la clé matérielle.
 
 **Clés autorisées** : `deploy/signataires-autorises` (format `allowed_signers` d'OpenSSH, `namespaces="git,vaeom-install"` : tags et signature d'`install.sh`, une ligne par clé, plusieurs lignes possibles pour la rotation). `install.sh` en embarque une copie exacte (fonction `signataires_embarques`, test `apps/updater/test/signataires.test.ts`) et la pose dans `/etc/vaeom/signataires-autorises` (root:root 0644). L'updater ne lit **que** cette copie, jamais celle du dépôt téléchargé. Fichier absent ou sans clé : l'updater refuse tout (« relancez sudo bash install.sh ») ; `install.sh` refuse de s'exécuter (copie de développement).
@@ -187,10 +189,13 @@ Un tag `vX.Y.Z` n'est installé (par l'updater comme par `install.sh`) que s'il 
    git tag -s vX.Y.Z -m "Vaeom X.Y.Z" origin/production
    git -c gpg.ssh.allowedSignersFile=deploy/signataires-autorises -c gpg.minTrustLevel=fully verify-tag vX.Y.Z
    ```
-   `deploy/install.sh.sig` est exclu de l'empreinte de `deploy/` (`deploy-version.test.ts`) : le re-signer n'oblige pas à relancer `install.sh`. La CI d'un tag échoue si `deploy/signataires-autorises` ne contient aucune clé (`signataires.test.ts`, `GITHUB_REF_TYPE=tag` ; en local : `VAEOM_PUBLICATION=1 npx vitest run apps/updater/test/signataires.test.ts`).
+   `deploy/install.sh.sig` est exclu de l'empreinte de `deploy/` (`deploy-version.test.ts`) : le re-signer n'oblige pas à relancer `install.sh`.
 5. **Rotation** : ajouter la nouvelle clé (nouvelle ligne), publier une version signée par l'ANCIENNE, faire relancer `install.sh` partout (la page *Mises à jour* le demande : `DEPLOY_VERSION`), puis signer avec la nouvelle et retirer l'ancienne ligne dans une version suivante. **Clé perdue ou compromise** : retirer sa ligne, publier une version signée par une autre clé autorisée, faire relancer `install.sh` ; sans autre clé, chaque serveur doit recevoir un `install.sh` vérifié par un autre moyen. D'où l'intérêt de deux clés matérielles enregistrées (l'une au coffre).
 
 ### Côté administrateur : vérifier install.sh
+
+Tant qu'aucune clé n'est inscrite (ADR-012), il n'y a pas de `install.sh.sig` : télécharger `install.sh` puis `sudo bash install.sh`. La procédure ci-dessous s'applique dès qu'une clé est inscrite.
+
 `install.sh` est la racine de confiance du serveur (il pose la liste des clés lue ensuite par l'updater) : le vérifier **avant** de le lancer.
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/DRACORIX/vaeom_task_manager/production/deploy/install.sh

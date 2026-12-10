@@ -28,16 +28,21 @@ describe("fichier des signataires (format allowed_signers)", () => {
     expect(countSignerKeys("n'importe quoi\n")).toBe(0);
   });
 
-  it("absent, vide, sans clé, dossier ou lien : refus avec consigne (relancer install.sh)", () => {
+  it("absent, dossier ou lien : refus avec consigne (relancer install.sh) ; vide ou sans clé : 0 (signature facultative)", () => {
     const d = mkdtempSync(join(tmpdir(), "sig-"));
     const f = (name: string, content: string) => {
       writeFileSync(join(d, name), content);
       return join(d, name);
     };
-    for (const file of [join(d, "absent"), f("vide", ""), f("commentaires", "# aucune clé\n"), d]) {
+    for (const file of [join(d, "absent"), d]) {
       expect(() => checkSigners({ allowedSignersFile: file })).toThrow(SignersError);
       expect(() => checkSigners({ allowedSignersFile: file })).toThrow("install.sh");
     }
+    expect(checkSigners({ allowedSignersFile: f("vide", "") })).toBe(0);
+    expect(checkSigners({ allowedSignersFile: f("commentaires", "# aucune clé\n  # indenté\n\n") })).toBe(0);
+    // Ligne indentée ou illisible : comptée, la signature reste exigée (jamais désactivée par une erreur de saisie).
+    expect(checkSigners({ allowedSignersFile: f("indentee", '  a@b namespaces="git,vaeom-install" sk-ssh-ed25519@openssh.com AAAA\n') })).toBe(1);
+    expect(checkSigners({ allowedSignersFile: f("illisible", "n'importe quoi\n") })).toBe(1);
     const ok = f("ok", 'a@b namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK\n');
     expect(checkSigners({ allowedSignersFile: ok })).toBe(1);
     if (process.platform !== "win32") {
@@ -76,11 +81,6 @@ describe("deploy/signataires-autorises : fichier versionné et copie embarquée 
     }
   });
 
-  // Publication (CI d'un tag : release.yml appelle ci.yml, GITHUB_REF_TYPE=tag ; ou VAEOM_PUBLICATION=1 en local) :
-  // sans clé, aucun serveur ne pourrait installer la version. Échec volontaire.
-  it.runIf(process.env.GITHUB_REF_TYPE === "tag" || process.env.VAEOM_PUBLICATION === "1")("publication : au moins une clé autorisée", () => {
-    expect(countSignerKeys(file), "deploy/signataires-autorises ne contient aucune clé : publication impossible (docs/MISE-A-JOUR.md)").toBeGreaterThan(0);
-  });
 });
 
 describe.skipIf(!hasTools)("vérification réelle d'un tag signé (git verify-tag + ssh-keygen)", { timeout: 60_000 }, () => {
@@ -137,9 +137,17 @@ describe.skipIf(!hasTools)("vérification réelle d'un tag signé (git verify-ta
   it("tag signé republié sous un autre nom : refusé", async () => {
     await expect(g.verify("1.5.0")).rejects.toThrow("nom signé « v1.0.0 »");
   });
-  it("fichier des signataires sans clé : rien n'est vérifié", async () => {
+  it("fichier des signataires sans clé : signature non exigée, mais tag annoté, nom et branche production toujours contrôlés", async () => {
     const empty = join(d, "vide");
     writeFileSync(empty, "# aucune\n");
-    await expect(gitRepo(repo, URL, { allowedSignersFile: fwd(empty) }).verify("1.0.0")).rejects.toThrow(SignersError);
+    const sans = gitRepo(repo, URL, { allowedSignersFile: fwd(empty) });
+    expect((await sans.verify("1.3.0")).commit).toBe(main);
+    expect((await sans.verify("1.1.0")).commit).toBe(main);
+    await expect(sans.verify("1.2.0")).rejects.toThrow("léger");
+    await expect(sans.verify("1.4.0")).rejects.toThrow("pas sur la branche production");
+    await expect(sans.verify("1.5.0")).rejects.toThrow("nom signé « v1.0.0 »");
+  });
+  it("fichier des signataires absent : rien n'est installé", async () => {
+    await expect(gitRepo(repo, URL, { allowedSignersFile: fwd(join(d, "absent")) }).verify("1.0.0")).rejects.toThrow(SignersError);
   });
 });

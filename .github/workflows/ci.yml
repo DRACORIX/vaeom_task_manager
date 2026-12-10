@@ -88,13 +88,10 @@ jobs:
           bash -n deploy/vaeom
           shellcheck --version
           shellcheck -x deploy/install.sh deploy/vaeom .github/scripts/signataires.sh
-      # Clés autorisées à signer les versions (S-01) : format contrôlé à chaque envoi (clés FIDO2 seulement) ;
-      # au moins une clé exigée sur un tag, sinon la version ne serait vérifiable par aucun serveur.
+      # Clés autorisées à signer les versions (S-01) : format contrôlé à chaque envoi (clés FIDO2 seulement).
+      # Aucune clé = signature des versions non exigée (choix du 2026-12-10).
       - name: Clés autorisées à signer les versions (deploy/signataires-autorises)
         run: bash .github/scripts/signataires.sh deploy/signataires-autorises
-      - name: Au moins une clé autorisée (tags seulement)
-        if: startsWith(github.ref, 'refs/tags/')
-        run: bash .github/scripts/signataires.sh --exiger deploy/signataires-autorises
 
   natif:
     runs-on: ubuntu-24.04

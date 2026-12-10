@@ -29,8 +29,8 @@
 # Relancer la même commande met à jour ou répare (jeton, configuration, données conservés).
 # Changer d'adresse ou de certificat : relancer avec les nouvelles variables (ex. VAEOM_DOMAIN=…, VAEOM_CERT=…).
 # Un tag publié n'est jamais déplacé : s'il l'a été dans GitHub, le script s'arrête (voir docs/MISE-A-JOUR.md).
-# Seuls les tags SIGNÉS par une clé autorisée (deploy/signataires-autorises, recopiée plus bas) sont installés ; vérifier
-# ce script lui-même avant de le lancer : docs/MISE-A-JOUR.md, « Vérifier install.sh ».
+# Seuls les tags annotés de la branche production sont installés. Signature facultative tant qu'aucune clé n'est inscrite
+# dans deploy/signataires-autorises (recopiée plus bas) ; une clé inscrite la rend obligatoire (docs/MISE-A-JOUR.md).
 # Désinstaller : sudo bash install.sh --desinstaller   (données conservées, sauf VAEOM_PURGE=oui)
 #
 # Tout est dans main(), appelée à la dernière ligne : un téléchargement interrompu n'exécute rien.
@@ -84,6 +84,8 @@ INSTALL_ENV=$ETC/installation.env
 TOKEN_FILE=$ETC/updater-token
 # Clés autorisées à signer les tags (S-01), copie de la liste embarquée dans ce script ; lue par l'updater.
 SIGNERS_FILE=$ETC/signataires-autorises
+# Nombre de clés inscrites (write_signers) : 0 = signature non exigée.
+SIGNER_KEYS=0
 # Tags déjà vérifiés par ce script sur ce serveur (S-42) : « vX.Y.Z <objet du tag> » ; un tag recréé est refusé.
 SEEN_TAGS=$INSTALL_STATE/tags-verifies
 # Version des fichiers d'installation que CE script sait poser (= deploy/DEPLOY_VERSION de sa version ; test
@@ -810,14 +812,18 @@ signataires_embarques() {
 # puis retirer l'ancienne ligne dans une version suivante.
 # Ce fichier est recopié À L'IDENTIQUE dans deploy/install.sh (fonction signataires_embarques ; test signataires.test.ts),
 # qui le pose dans /etc/vaeom/signataires-autorises (root:root 0644). L'updater ne lit QUE cette copie.
-# AUCUNE CLÉ pour l'instant : à remplir avant la première publication signée (la CI d'un tag échoue sans clé).
+# AUCUNE CLÉ pour l'instant : signature des versions non exigée. Inscrire une clé la rend obligatoire partout.
 # CLÉ À AJOUTER ICI (une ligne, sans « # » devant) :
 SIGNATAIRES
 }
 write_signers() {
   local n
-  n=$(signataires_embarques | grep -cE '^[^#[:space:]]+[[:space:]]+(.+[[:space:]]+)?(ssh-ed25519|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/]+=*([[:space:]].*)?$' || true)
-  (( n > 0 )) || die "ce install.sh ne contient aucune clé de signature autorisée (copie de développement, non publiée) : télécharger le install.sh publié et le vérifier (docs/MISE-A-JOUR.md, « Vérifier install.sh »)"
+  # Toute ligne non vide hors commentaire compte (même règle que l'updater et release.yml) : une ligne mal formée rend
+  # la signature obligatoire (et fait échouer verify-tag) au lieu de la désactiver.
+  n=$(signataires_embarques | grep -cE '^[[:space:]]*[^#[:space:]]' || true)
+  # Aucune clé inscrite : signature des versions facultative (tags annotés, branche production) ; une clé inscrite la rend obligatoire.
+  SIGNER_KEYS=$n
+  (( n > 0 )) || echo "Aucune clé de signature inscrite : les versions sont installées sans vérification de signature."
   signataires_embarques | put_file root root 0644 "$SIGNERS_FILE"
   # git vérifie les signatures SSH avec ssh-keygen (paquet openssh-client), pour ce script comme pour l'updater.
   command -v ssh-keygen >/dev/null || die "ssh-keygen introuvable : sudo apt install openssh-client, puis relancer"
@@ -838,8 +844,8 @@ verify_source() {
     obj=$(mirror_git rev-parse -q --verify "$ref" || true)
     [[ "$obj" =~ ^[0-9a-f]{40}$ ]] || die "tag $name introuvable"
     [[ "$(mirror_git cat-file -t "$obj")" == tag ]] \
-      || die "tag $name léger (sans signature possible) : refusé. Seuls les tags signés sont installables (versions antérieures à la signature : docs/MISE-A-JOUR.md)"
-    if ! out=$(signed_git verify-tag "$obj" 2>&1); then
+      || die "tag $name léger : refusé (seuls les tags annotés sont publiés)"
+    if (( SIGNER_KEYS > 0 )) && ! out=$(signed_git verify-tag "$obj" 2>&1); then
       printf '%s\n' "$out" | tail -n 3 | filtre >&2
       die "signature du tag $name absente, invalide ou d'une clé non autorisée : refusé (version précise : VAEOM_REF=vX.Y.Z d'une version signée)"
     fi
@@ -855,8 +861,9 @@ verify_source() {
       die "tag $name recréé ou déplacé depuis sa première vérification sur ce serveur : refusé"
     fi
     if [[ -z "$seen" ]]; then (umask 077; printf '%s %s\n' "$name" "$obj" >>"$SEEN_TAGS"); fi
-    echo "Signature du tag $name vérifiée (clé autorisée, branche production)."
+    if (( SIGNER_KEYS > 0 )); then echo "Signature du tag $name vérifiée (clé autorisée, branche production)."; else echo "Tag $name vérifié (annoté, branche production ; signature non exigée)."; fi
   else
+    (( SIGNER_KEYS > 0 )) || die "installation d'une branche (${ref#refs/heads/}) refusée : aucune clé de signature inscrite, seuls les tags vX.Y.Z publiés sont installables"
     if ! out=$(signed_git verify-commit "$SHA" 2>&1); then
       printf '%s\n' "$out" | tail -n 3 | filtre >&2
       die "branche ${ref#refs/heads/} : commit ${SHA:0:7} non signé par une clé autorisée : refusé"

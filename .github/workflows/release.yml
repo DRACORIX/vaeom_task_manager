@@ -2,11 +2,11 @@ name: Release
 
 # Installation native (sans Docker) : le serveur suit les tags vX.Y.Z du dépôt et compile lui-même.
 # La release GitHub ne porte donc que le script d'installation et la nomenclature (SBOM) des dépendances npm, signée.
-# Ordre : signature du tag vérifiée AVANT tout le reste (tag léger, non signé ou signé par une clé non autorisée = arrêt).
+# Ordre : tag contrôlé AVANT tout le reste (tag léger = arrêt ; signature exigée seulement si une clé est inscrite).
 # Séparation des droits : tout ce qui exécute du code tiers (npm) tourne en lecture seule ; la signature de la SBOM
 # (jeton OIDC) et l'écriture (release, miroir) se font dans des jobs sans npm ni cache.
 # Le job miroir pousse ensuite production et le tag sur le dépôt public DRACORIX/vaeom_task_manager, d'où les serveurs
-# récupèrent les sources en HTTPS anonyme, avec un jeton éphémère de la GitHub App du miroir (environnement « miroir »).
+# récupèrent les sources en HTTPS anonyme, avec la clé de déploiement du miroir (secret MIROIR_CLE).
 # Aucune expression ${{ }} dans les blocs run : les valeurs passent par env (pas d'injection dans le shell).
 
 on:
@@ -26,27 +26,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Historique complet : le tag annoté (objet tag et sa signature) est récupéré tel quel.
         with: { fetch-depth: 0, persist-credentials: false }
-      - name: Clés autorisées présentes et valides (FIDO2 seulement)
-        run: bash .github/scripts/signataires.sh --exiger deploy/signataires-autorises
-      - name: Le tag est annoté, signé en SSH, par une clé autorisée
+      - name: Clés autorisées valides (FIDO2 seulement)
+        run: bash .github/scripts/signataires.sh deploy/signataires-autorises
+      - name: Le tag est annoté et désigne le commit construit
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag inattendu : $GITHUB_REF_NAME"; exit 1; }
           ref="refs/tags/$GITHUB_REF_NAME"
-          test "$(git cat-file -t "$ref")" = tag || { echo "::error::$GITHUB_REF_NAME est un tag léger : seul un tag annoté signé est publié"; exit 1; }
-          objet="$(git cat-file tag "$ref")"
-          test "$(printf '%s\n' "$objet" | sed -n 's/^tag //p' | head -n 1)" = "$GITHUB_REF_NAME" \
+          test "$(git cat-file -t "$ref")" = tag || { echo "::error::$GITHUB_REF_NAME est un tag léger : seul un tag annoté est publié"; exit 1; }
+          test "$(git cat-file tag "$ref" | sed -n 's/^tag //p' | head -n 1)" = "$GITHUB_REF_NAME" \
             || { echo "::error::le nom inscrit dans l'objet tag ne correspond pas à $GITHUB_REF_NAME"; exit 1; }
-          printf '%s\n' "$objet" | grep -q -- '-----BEGIN SSH SIGNATURE-----' \
-            || { echo "::error::$GITHUB_REF_NAME n'est pas signé avec une clé SSH (git tag -s, gpg.format=ssh)"; exit 1; }
           test "$(git rev-parse "$ref^{commit}")" = "$GITHUB_SHA" || { echo "::error::le tag ne désigne pas le commit construit"; exit 1; }
-          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/deploy/signataires-autorises" verify-tag -v "$GITHUB_REF_NAME" \
-            || { echo "::error::signature de $GITHUB_REF_NAME invalide ou clé non autorisée (deploy/signataires-autorises)"; exit 1; }
-      # Signature détachée d'install.sh (namespace vaeom-install) : obligatoire, c'est la racine de confiance du serveur.
-      - name: Signature d'install.sh
+      # Signature facultative tant qu'aucune clé n'est inscrite (choix du 2026-12-10). Dès qu'une clé l'est, le tag et
+      # install.sh (signature détachée, namespace vaeom-install) doivent être signés par une clé autorisée.
+      - name: Signature du tag et d'install.sh (si une clé est inscrite)
         run: |
+          f="$PWD/deploy/signataires-autorises"
+          # Même règle que l'updater et install.sh : toute ligne non vide hors commentaire rend la signature obligatoire.
+          if ! grep -qE '^[[:space:]]*[^#[:space:]]' "$f"; then echo "::notice::aucune clé inscrite : signature non exigée"; exit 0; fi
+          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$f" verify-tag -v "$GITHUB_REF_NAME" \
+            || { echo "::error::signature de $GITHUB_REF_NAME invalide ou clé non autorisée (deploy/signataires-autorises)"; exit 1; }
           s=deploy/install.sh.sig
           if [[ ! -f "$s" ]]; then echo "::error::$s absente : signer install.sh avant de taguer (docs/MISE-A-JOUR.md)"; exit 1; fi
-          f="$PWD/deploy/signataires-autorises"
           principal="$(ssh-keygen -Y find-principals -f "$f" -s "$s" -n vaeom-install | head -n 1)" \
             || { echo "::error::$s n'est signée par aucune clé autorisée"; exit 1; }
           ssh-keygen -Y verify -f "$f" -I "$principal" -n vaeom-install -s "$s" < deploy/install.sh \
@@ -131,21 +131,16 @@ jobs:
           files: publier/*
 
   # Publication sur le dépôt PUBLIC miroir DRACORIX/vaeom_task_manager, seule source des serveurs (HTTPS anonyme).
-  # Écriture par la GitHub App du miroir : jeton éphémère (1 h au plus, révoqué en fin de job), limité au seul dépôt
-  # miroir et au droit contents:write. Secrets MIROIR_APP_ID (Client ID de l'App) et MIROIR_APP_CLE (clé privée)
-  # rangés dans l'environnement « miroir » (docs/DEPOT-GITHUB.md). Ni npm, ni cache, ni code du dépôt exécuté.
-  # Rulesets du miroir : branche production et tags v* modifiables par l'App seulement, aucune autre branche.
+  # Écriture par la clé de déploiement du miroir (secret MIROIR_CLE, écriture sur ce seul dépôt). Ni npm, ni cache,
+  # ni code du dépôt exécuté. install.sh est récupéré par les serveurs sur la branche production du miroir.
   miroir:
     needs: github-release
     runs-on: ubuntu-24.04
-    environment: miroir
     # contents: read seulement parce que le dépôt de travail est privé (checkout) ; rien d'autre.
     permissions: { contents: read }
     timeout-minutes: 10
     # Une publication à la fois, dans l'ordre (jamais annulée en cours)
     concurrency: { group: miroir, cancel-in-progress: false }
-    env:
-      MIROIR: DRACORIX/vaeom_task_manager
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Historique complet : toutes les branches (origin/*) et tous les tags du dépôt de travail.
@@ -155,49 +150,36 @@ jobs:
       - name: Le commit du tag doit être sur production
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag inattendu : $GITHUB_REF_NAME"; exit 1; }
-          # origin/production vient du checkout ci-dessus (fetch-depth: 0, toutes les branches), sans identifiant conservé.
           git rev-parse --verify -q refs/remotes/origin/production >/dev/null || { echo "origin/production absente"; exit 1; }
           test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/production \
             || { echo "le commit $GITHUB_SHA du tag $GITHUB_REF_NAME n'est pas sur production : publication refusée"; exit 1; }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: release-fichiers, path: publier }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: release-signatures, path: publier }
-      - name: Jeton éphémère de la GitHub App (miroir seul, contents:write)
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.MIROIR_APP_ID }}
-          private-key: ${{ secrets.MIROIR_APP_CLE }}
-          owner: DRACORIX
-          repositories: vaeom_task_manager
-          permission-contents: write
+      - name: Clé du miroir et clés d'hôte de GitHub épinglées
+        env:
+          MIROIR_CLE: ${{ secrets.MIROIR_CLE }}
+        run: |
+          umask 077
+          d="$RUNNER_TEMP/miroir"
+          mkdir -p "$d"
+          test -n "$MIROIR_CLE" || { echo "secret MIROIR_CLE absent"; exit 1; }
+          printf '%s\n' "$MIROIR_CLE" > "$d/cle"
+          # Clés d'hôte publiées par GitHub (docs « GitHub's SSH key fingerprints », api.github.com/meta), relevées le 2026-11-24.
+          cat > "$d/known_hosts" <<'EOF'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          EOF
+          for fp in SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s; do
+            ssh-keygen -l -f "$d/known_hosts" | grep -qF " $fp " || { echo "clé d'hôte GitHub altérée ($fp absente)"; exit 1; }
+          done
       - name: Publication sur le miroir (production + tag, atomique, jamais forcée)
-        env:
-          JETON: ${{ steps.app.outputs.token }}
         run: |
-          test -n "$JETON" || { echo "::error::jeton de la GitHub App absent"; exit 1; }
+          d="$RUNNER_TEMP/miroir"
           export GIT_TERMINAL_PROMPT=0
-          entete="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$JETON" | base64 -w0)"
-          echo "::add-mask::$entete"
-          # Jeton passé par l'environnement de git (GIT_CONFIG_*), jamais sur la ligne de commande ni sur disque.
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$entete"
-          # Jamais de poussée forcée : ni --force, ni refspec en « + ». --atomic : production et le tag ensemble ou rien.
-          refs=("$GITHUB_SHA:refs/heads/production" "refs/tags/$GITHUB_REF_NAME")
-          for r in "${refs[@]}"; do [[ "$r" != +* ]] || { echo "::error::refspec forcée refusée : $r"; exit 1; }; done
-          git -c credential.helper= -c core.hooksPath=/dev/null -c http.sslVerify=true \
-            push --atomic "https://github.com/$MIROIR.git" "${refs[@]}"
-      # Release du miroir : là où l'on télécharge install.sh, avec la SBOM et sa signature (jamais réécrite).
-      - name: Release sur le miroir (install.sh, SBOM signée)
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: |
-          cp deploy/install.sh publier/
-          if [[ -f deploy/install.sh.sig ]]; then cp deploy/install.sh.sig publier/; fi
-          if gh release view "$GITHUB_REF_NAME" --repo "$MIROIR" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME déjà présente sur le miroir : laissée telle quelle"; exit 0
-          fi
-          gh release create "$GITHUB_REF_NAME" --repo "$MIROIR" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes "Vaeom $GITHUB_REF_NAME. Vérification du tag, d'install.sh et de la SBOM : docs/DEPOT-GITHUB.md, section « Vérifier une version »." \
-            publier/*
+          export GIT_SSH_COMMAND="ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=$d/known_hosts -i $d/cle"
+          # --atomic : production et le tag ensemble ou rien ; jamais de --force ni de refspec en « + ».
+          git -c credential.helper= -c core.hooksPath=/dev/null push --atomic git@github.com:DRACORIX/vaeom_task_manager.git \
+            "$GITHUB_SHA:refs/heads/production" "refs/tags/$GITHUB_REF_NAME"
+      - name: Effacement de la clé
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/miroir"

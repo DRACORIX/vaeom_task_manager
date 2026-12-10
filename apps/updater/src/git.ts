@@ -99,14 +99,15 @@ export type SignersOptions = {
   strictOwner?: boolean;
 };
 
-/** Fichier des signataires absent ou sans clé : rien n'est vérifiable, aucune version ne peut être installée. */
+/** Fichier des signataires absent ou anormal : aucune version ne peut être installée (relancer install.sh). */
 export class SignersError extends Error {}
 const signersHelp = (file: string, why: string) =>
   new SignersError(`aucune clé de signature autorisée utilisable (${file} : ${why}) : relancez « sudo bash install.sh » (retéléchargé) ; aucune version n'est installée sans signature vérifiée`);
 
 /**
- * Contrôle du fichier des signataires : fichier ordinaire (jamais un lien), petit, au moins une clé ; en service,
- * propriété de root et non modifiable par un autre compte. Renvoie le nombre de clés.
+ * Contrôle du fichier des signataires : fichier ordinaire (jamais un lien), petit ; en service, propriété de root et
+ * non modifiable par un autre compte. Renvoie le nombre de clés : 0 = signature facultative (aucune clé inscrite à la
+ * publication) ; dès qu'une clé est inscrite (install.sh relancé), seuls les tags signés par une clé autorisée passent.
  */
 export function checkSigners(o: SignersOptions): number {
   const file = o.allowedSignersFile;
@@ -126,10 +127,14 @@ export function checkSigners(o: SignersOptions): number {
   } finally {
     closeSync(fd);
   }
-  const keys = countSignerKeys(text);
-  if (keys === 0) throw signersHelp(file, "aucune clé");
-  return keys;
+  // Décision « signature exigée » prise du côté qui bloque : toute ligne non vide hors commentaire compte (même mal
+  // formée ou indentée) ; une ligne illisible fait alors échouer verify-tag au lieu de désactiver la vérification.
+  return declaredSignerLines(text);
 }
+
+/** Lignes déclarées (ni vides ni commentaires) : même règle qu'install.sh et release.yml. */
+export const declaredSignerLines = (text: string) =>
+  text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).length;
 
 /** Nombre de lignes de clé (hors commentaires et lignes vides). */
 export const countSignerKeys = (text: string) =>
@@ -173,14 +178,14 @@ export function gitRepo(repoDir: string, repoUrl: string, signers: SignersOption
     async verify(version) {
       assertVersion(version);
       const name = `v${version}`;
-      // Fichier des signataires contrôlé d'abord : sans clé, rien n'est vérifiable, rien n'est installé.
-      checkSigners(signers);
+      // Fichier des signataires contrôlé d'abord (absent ou anormal = rien n'est installé) ; sans clé, signature facultative.
+      const keys = checkSigners(signers);
       // Tout se fait ensuite sur l'identifiant de l'objet, jamais sur le nom (qui pourrait changer entre deux commandes).
       const tagObject = (await git("rev-parse", ["rev-parse", "--verify", "--quiet", `refs/tags/${name}`]).catch(() => "")).trim();
       if (!SHA_RE.test(tagObject)) throw new Error(`tag ${name} introuvable`);
       const kind = (await git("cat-file", ["cat-file", "-t", tagObject])).trim();
-      if (kind !== "tag") throw new Error(`tag ${name} léger (sans signature possible) : refusé`);
-      await git("verify-tag", ["verify-tag", tagObject], 60_000, signatureOpts(signers.allowedSignersFile)).catch((e: unknown) => {
+      if (kind !== "tag") throw new Error(`tag ${name} léger : refusé (seuls les tags annotés sont publiés)`);
+      if (keys > 0) await git("verify-tag", ["verify-tag", tagObject], 60_000, signatureOpts(signers.allowedSignersFile)).catch((e: unknown) => {
         const m = e instanceof Error ? e.message : String(e);
         throw new Error(`signature du tag ${name} absente, invalide ou d'une clé non autorisée : refusé (${m.slice(0, 160)})`);
       });
